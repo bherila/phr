@@ -266,6 +266,7 @@ export default function OfficeVisitsPage({ patientId, onDrill, openRecord }: Phr
   useEffect(() => { void load() }, [load])
   useRecordChanges('procedures', patientId, 'detail', () => { void load() })
   useRecordChanges('procedures', patientId, 'list', () => { void load() })
+  useRecordChanges('immunizations', patientId, 'detail', () => { void load() })
 
   const allEvents = useMemo(
     () => eventsFromRecords(visits, procedures, immunizations),
