@@ -1,0 +1,306 @@
+<?php
+
+namespace Tests\Feature\PHR;
+
+use App\Models\PhrAllergy;
+use App\Models\PhrDocument;
+use App\Models\PhrHealthLog;
+use App\Models\PhrHealthLogEntry;
+use App\Models\PhrMedication;
+use App\Models\PhrMedicationFill;
+use App\Models\PhrPatient;
+use App\Models\PhrPatientUserAccess;
+use App\Models\User;
+use App\Services\PHR\HealthLog\PhrHealthLogService;
+use App\Services\PHR\Import\PhrImportModelUpserter;
+use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrRowLock;
+use Closure;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use LogicException;
+use Tests\Support\FakesOpenFda;
+use Tests\TestCase;
+
+/**
+ * Read-then-write races (#470). Each test lets a write read its row, then commits a change
+ * as another request would, then lets the first write go on with the model it read. SQLite
+ * has no row locks and serializes writers, so these exercise the stale-model path: the write
+ * must re-read the row under its lock (PhrRowLock) and be refused or re-based on it.
+ */
+final class PhrConcurrentWriteTest extends TestCase
+{
+    use FakesOpenFda;
+
+    private User $owner;
+
+    private PhrPatient $patient;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Cache::flush();
+        Storage::fake(PhrDocument::STORAGE_DISK);
+        $this->owner = $this->createUser();
+        $this->patient = PhrPatient::query()->create([
+            'owner_user_id' => $this->owner->id, 'display_name' => 'Synthetic Patient', 'relationship' => 'self',
+        ]);
+        PhrPatientUserAccess::query()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'access_level' => PhrPatientUserAccess::LEVEL_OWNER,
+            'granted_by_user_id' => $this->owner->id, 'granted_at' => now(),
+        ]);
+    }
+
+    public function test_the_helper_refuses_a_row_deleted_or_retracted_since_it_was_read(): void
+    {
+        $deleted = $this->document('Synthetic deleted');
+        $retracted = $this->document('Synthetic retracted');
+        $alreadyRetracted = $this->document('Synthetic retracted before the read', ['retracted_at' => now()]);
+        $live = $this->document('Synthetic live');
+        PhrDocument::query()->whereKey($deleted->id)->delete();
+        PhrDocument::query()->whereKey($retracted->id)->update(['retracted_at' => now()]);
+        PhrDocument::query()->whereKey($live->id)->update(['title' => 'Synthetic live, edited']);
+
+        DB::transaction(function () use ($deleted, $retracted, $alreadyRetracted, $live): void {
+            foreach ([$deleted, $retracted] as $stale) {
+                try {
+                    PhrRowLock::refresh($stale);
+                    $this->fail('A row withdrawn since the read must be refused.');
+                } catch (ModelNotFoundException) {
+                }
+            }
+            // A row that was already retracted when read is as writable as it was.
+            $this->assertSame($alreadyRetracted->id, PhrRowLock::refresh($alreadyRetracted)->id);
+            $this->assertSame('Synthetic live, edited', PhrRowLock::refresh($live)->title);
+        });
+    }
+
+    public function test_the_helper_locks_a_parent_and_refuses_one_deleted_since(): void
+    {
+        $logId = $this->healthLog('Synthetic parent log');
+        $entry = $this->healthLogEntry($logId);
+        PhrHealthLog::query()->whereKey($logId)->firstOrFail()->delete();
+
+        $this->expectException(ModelNotFoundException::class);
+        DB::transaction(static fn () => PhrRowLock::parent($entry, 'healthLog'));
+    }
+
+    public function test_the_helper_refuses_to_run_outside_a_transaction(): void
+    {
+        $document = $this->document('Synthetic outside a transaction');
+        // The test case's own transaction is not one a write would hold its lock in.
+        DB::rollBack();
+        try {
+            $this->expectException(LogicException::class);
+            PhrRowLock::refresh($document);
+        } finally {
+            DB::beginTransaction();
+        }
+    }
+
+    public function test_a_browser_document_edit_applies_to_the_document_as_it_now_stands(): void
+    {
+        $document = $this->document('Synthetic original title');
+        $this->afterFirstRead(PhrDocument::class, $document->id, static function () use ($document): void {
+            PhrDocument::query()->whereKey($document->id)->update(['title' => 'Synthetic agent title']);
+        });
+
+        // The person sets the title the form showed. Compared with the stale read it is no
+        // change, so it would be dropped; compared with the stored row it is one.
+        $this->actingAs($this->owner)->patchJson($this->documentUrl($document), ['title' => 'Synthetic original title'])
+            ->assertOk()->assertJsonPath('document.title', 'Synthetic original title');
+        $this->assertSame('Synthetic original title', $document->refresh()->title);
+    }
+
+    public function test_a_browser_document_edit_does_not_link_a_document_deleted_since_it_was_read(): void
+    {
+        $document = $this->document('Synthetic addendum');
+        $target = $this->document('Synthetic note');
+        $this->afterFirstRead(PhrDocument::class, $document->id, static function () use ($document): void {
+            PhrDocument::query()->whereKey($document->id)->update(['deleted_at' => now()]);
+        });
+
+        $this->actingAs($this->owner)->patchJson($this->documentUrl($document), [
+            'relates_to' => ['document_id' => $target->id, 'relation' => 'appends'],
+        ])->assertNotFound();
+        $this->assertDatabaseMissing('phr_document_relations', ['document_id' => $document->id]);
+    }
+
+    public function test_a_browser_document_delete_keeps_the_tombstone_of_a_delete_committed_since(): void
+    {
+        $document = $this->document('Synthetic deleted twice');
+        $this->afterFirstRead(PhrDocument::class, $document->id, function () use ($document): void {
+            PhrDocument::query()->whereKey($document->id)->update(['deleted_at' => '2026-01-01 00:00:00']);
+        });
+
+        $this->actingAs($this->owner)->deleteJson($this->documentUrl($document))->assertNotFound();
+        $this->assertSame('2026-01-01 00:00:00', (string) DB::table('phr_documents')->where('id', $document->id)->value('deleted_at'));
+    }
+
+    public function test_a_browser_record_delete_keeps_the_tombstone_of_a_delete_committed_since(): void
+    {
+        $allergy = PhrAllergy::query()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'substance' => 'Synthetic pollen',
+        ]);
+        $this->afterFirstRead(PhrAllergy::class, $allergy->id, static function () use ($allergy): void {
+            PhrAllergy::query()->whereKey($allergy->id)->update(['deleted_at' => '2026-01-01 00:00:00']);
+        });
+
+        $this->actingAs($this->owner)->deleteJson("/api/phr/patients/{$this->patient->id}/allergies/{$allergy->id}")->assertNotFound();
+        $this->assertSame('2026-01-01 00:00:00', (string) DB::table('phr_allergies')->where('id', $allergy->id)->value('deleted_at'));
+    }
+
+    public function test_a_browser_fill_delete_releases_the_medication_the_fill_is_on_now(): void
+    {
+        $this->fakeOpenFda(['00020-800-01']);
+        $fill = $this->actingAs($this->owner)->postJson("/api/phr/patients/{$this->patient->id}/medication-fills", [
+            'ndc' => '58151-0155-77', 'filled_on' => '2026-10-28', 'quantity' => '90', 'quantity_unit' => 'tablet', 'pharmacy_name' => 'Example Pharmacy',
+        ])->assertCreated()->json('medication_fill');
+        $first = (int) $fill['medication_id'];
+        // Another unreviewed entry the linker made, which the fill moves to after the read below.
+        $moved = PhrMedication::query()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'name' => 'Synthetic moved-to medication',
+            'import_source' => 'phr-fill', 'external_id' => 'fill:synthetic-moved', 'review_status' => PhrReviewStatus::PENDING,
+        ]);
+        $this->afterFirstRead(PhrMedicationFill::class, (int) $fill['id'], static function () use ($fill, $first, $moved): void {
+            PhrMedicationFill::query()->whereKey($fill['id'])->update(['medication_id' => $moved->id]);
+            // That request's own link change already withdrew the entry the fill left.
+            PhrMedication::query()->whereKey($first)->delete();
+        });
+
+        $this->actingAs($this->owner)->deleteJson("/api/phr/patients/{$this->patient->id}/medication-fills/{$fill['id']}")->assertNoContent();
+        $this->assertSoftDeleted('phr_medications', ['id' => $moved->id]);
+    }
+
+    public function test_a_browser_health_log_edit_applies_to_the_log_as_it_now_stands(): void
+    {
+        $logId = $this->healthLog('Synthetic original log');
+        $this->afterFirstRead(PhrHealthLog::class, $logId, static function () use ($logId): void {
+            PhrHealthLog::query()->whereKey($logId)->update(['name' => 'Synthetic renamed log']);
+        });
+
+        $this->actingAs($this->owner)->patchJson("/api/phr/patients/{$this->patient->id}/health-logs/{$logId}", ['name' => 'Synthetic original log'])
+            ->assertOk()->assertJsonPath('health_log.name', 'Synthetic original log');
+        $this->assertSame('Synthetic original log', PhrHealthLog::query()->findOrFail($logId)->name);
+    }
+
+    public function test_a_browser_health_log_entry_edit_is_refused_once_its_log_is_deleted(): void
+    {
+        $logId = $this->healthLog('Synthetic deleted log');
+        $entryId = $this->healthLogEntry($logId)->id;
+        $this->afterFirstRead(PhrHealthLogEntry::class, $entryId, $this->deleteLog($logId));
+
+        $this->actingAs($this->owner)->patchJson("/api/phr/patients/{$this->patient->id}/health-logs/{$logId}/entries/{$entryId}", ['title' => 'Synthetic late edit'])
+            ->assertNotFound();
+        $this->assertSame('Synthetic entry', DB::table('phr_health_log_entries')->where('id', $entryId)->value('title'));
+    }
+
+    public function test_a_browser_health_log_entry_delete_keeps_the_tombstone_its_logs_delete_set(): void
+    {
+        $logId = $this->healthLog('Synthetic deleted log');
+        $entryId = $this->healthLogEntry($logId)->id;
+        Carbon::setTestNow('2026-01-01 00:00:00');
+        $deleteLog = $this->deleteLog($logId);
+        $this->afterFirstRead(PhrHealthLogEntry::class, $entryId, static function () use ($deleteLog): void {
+            $deleteLog();
+            // The stale request's own delete runs later.
+            Carbon::setTestNow('2026-01-02 00:00:00');
+        });
+
+        try {
+            $this->actingAs($this->owner)->deleteJson("/api/phr/patients/{$this->patient->id}/health-logs/{$logId}/entries/{$entryId}")
+                ->assertNotFound();
+        } finally {
+            Carbon::setTestNow();
+        }
+        $this->assertSame('2026-01-01 00:00:00', (string) DB::table('phr_health_log_entries')->where('id', $entryId)->value('deleted_at'));
+    }
+
+    public function test_an_import_reopens_the_review_a_person_gave_since_it_read_the_record(): void
+    {
+        $identity = ['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'import_source' => 'genai', 'external_id' => 'synthetic-allergy-1'];
+        $allergy = PhrAllergy::query()->create([...$identity, 'substance' => 'Synthetic pollen', 'review_status' => PhrReviewStatus::PENDING]);
+        $this->afterFirstRead(PhrAllergy::class, $allergy->id, static function () use ($allergy): void {
+            // A person confirms what they saw: the content before this import.
+            PhrAllergy::query()->whereKey($allergy->id)->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        });
+
+        app(PhrImportModelUpserter::class)->upsert(PhrAllergy::class, [...$identity, 'substance' => 'Synthetic tree pollen'], PhrReviewStatus::PENDING);
+
+        $allergy->refresh();
+        $this->assertSame('Synthetic tree pollen', $allergy->substance);
+        $this->assertSame(PhrReviewStatus::PENDING, $allergy->review_status, 'the confirmation was of the old content');
+    }
+
+    public function test_a_browser_patient_edit_applies_to_the_patient_as_it_now_stands(): void
+    {
+        $this->afterFirstRead(PhrPatient::class, $this->patient->id, function (): void {
+            PhrPatient::query()->whereKey($this->patient->id)->update(['relationship' => 'parent']);
+        }, onlyWhen: static fn (): bool => request()->isMethod('PATCH'));
+
+        $this->actingAs($this->owner)->patchJson("/api/phr/patients/{$this->patient->id}", ['display_name' => 'Synthetic Patient', 'relationship' => 'self'])
+            ->assertOk()->assertJsonPath('patient.relationship', 'self');
+        $this->assertSame('self', $this->patient->refresh()->relationship);
+    }
+
+    /**
+     * Commit `$change`, as another request, right after the request under test first reads
+     * the row: what it then writes is decided from a model that is already stale.
+     *
+     * @param  class-string<Model>  $class
+     * @param  (Closure(): bool)|null  $onlyWhen  narrows which read counts as the request's
+     */
+    private function afterFirstRead(string $class, int $id, Closure $change, ?Closure $onlyWhen = null): void
+    {
+        $done = false;
+        $class::retrieved(static function (Model $model) use (&$done, $id, $change, $onlyWhen): void {
+            if ($done || (int) $model->getKey() !== $id || ($onlyWhen !== null && ! $onlyWhen())) {
+                return;
+            }
+            $done = true;
+            $change();
+        });
+    }
+
+    /** Another request's delete of the log, which deletes its entries with it. */
+    private function deleteLog(int $logId): Closure
+    {
+        return static function () use ($logId): void {
+            app(PhrHealthLogService::class)->deleteLog(PhrHealthLog::query()->findOrFail($logId));
+        };
+    }
+
+    /** @param array<string, mixed> $attributes */
+    private function document(string $title, array $attributes = []): PhrDocument
+    {
+        return PhrDocument::query()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'uploaded_by_user_id' => $this->owner->id,
+            'title' => $title, 'document_type' => 'other', 'storage_disk' => PhrDocument::STORAGE_DISK, 'byte_size' => 0,
+            'source' => 'manual_upload', ...$attributes,
+        ]);
+    }
+
+    private function documentUrl(PhrDocument $document): string
+    {
+        return "/api/phr/patients/{$this->patient->id}/documents/{$document->id}";
+    }
+
+    private function healthLog(string $name): int
+    {
+        return (int) $this->actingAs($this->owner)->postJson("/api/phr/patients/{$this->patient->id}/health-logs", ['name' => $name, 'kind' => 'custom'])
+            ->assertCreated()->json('health_log.id');
+    }
+
+    private function healthLogEntry(int $logId): PhrHealthLogEntry
+    {
+        $id = (int) $this->actingAs($this->owner)->postJson("/api/phr/patients/{$this->patient->id}/health-logs/{$logId}/entries", [
+            'occurred_at' => '2026-07-13 14:00:00', 'title' => 'Synthetic entry',
+        ])->assertCreated()->json('entry.id');
+
+        return PhrHealthLogEntry::query()->findOrFail($id);
+    }
+}

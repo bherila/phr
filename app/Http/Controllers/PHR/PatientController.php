@@ -13,6 +13,7 @@ use App\Services\PHR\Access\PhrPatientPresenter;
 use App\Services\PHR\DataHub\PhrPatientDeletionException;
 use App\Services\PHR\DataHub\PhrPatientDeletionPresenter;
 use App\Services\PHR\DataHub\PhrPatientDeletionService;
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -75,9 +76,13 @@ class PatientController extends Controller
         $userId = (int) $request->user()?->id;
         $resolvedPatient = $this->accessService->writablePatient($patient, $userId);
 
-        $resolvedPatient->update($request->validated());
+        // Applied to the patient as it now stands: a change committed since the read above
+        // must not make this edit look like a no-op (a dirty check against the old values).
+        DB::transaction(static function () use ($resolvedPatient, $request): void {
+            PhrRowLock::refresh($resolvedPatient)->update($request->validated());
+        });
 
-        return response()->json(['patient' => $this->presenter->payload($resolvedPatient, $userId)]);
+        return response()->json(['patient' => $this->presenter->payload($resolvedPatient->refresh(), $userId)]);
     }
 
     public function destroy(Request $request, int $patient): JsonResponse

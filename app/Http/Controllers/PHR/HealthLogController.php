@@ -11,9 +11,11 @@ use App\Models\PhrPatient;
 use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Services\PHR\HealthLog\PhrHealthLogDao;
 use App\Services\PHR\HealthLog\PhrHealthLogService;
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 
 class HealthLogController extends Controller
 {
@@ -58,7 +60,9 @@ class HealthLogController extends Controller
     {
         $resolvedPatient = $this->writablePatient($request, $patient);
         $resolvedLog = $this->resolveHealthLog($resolvedPatient, $healthLog);
-        $updated = $this->healthLogService->updateLog($resolvedLog, $request->validated());
+        // Applied to the log as it now stands, so a rename committed since the read above
+        // cannot turn this edit into a no-op, and a deleted log is refused.
+        $updated = DB::transaction(fn (): PhrHealthLog => $this->healthLogService->updateLog(PhrRowLock::refresh($resolvedLog), $request->validated()));
 
         return response()->json(['health_log' => $this->payload($updated)]);
     }

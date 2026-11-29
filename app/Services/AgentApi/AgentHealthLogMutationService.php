@@ -15,6 +15,7 @@ use App\Services\PHR\HealthLog\PhrHealthLogService;
 use App\Support\AgentApi\AgentApiClientIdentity;
 use App\Support\AgentApi\AgentApiRequestFingerprint;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -104,6 +105,8 @@ final readonly class AgentHealthLogMutationService
     public function updateEntry(PhrPatient $patient, PhrHealthLog $healthLog, int $entryId, string $expectedVersion, array $changes): ClinicalUpsertResult
     {
         return DB::transaction(function () use ($patient, $healthLog, $entryId, $expectedVersion, $changes): ClinicalUpsertResult {
+            // The log before its entry, the order its delete and the browser's edit take.
+            PhrRowLock::refresh($healthLog);
             $entry = $this->healthLogs->entriesQuery($patient->id, $healthLog->id)->lockForUpdate()->findOrFail($entryId);
             $current = $this->assertVersion($entry, $expectedVersion);
             $entry->fill($changes);

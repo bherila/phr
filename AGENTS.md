@@ -102,6 +102,23 @@ supported too: a CI job runs the PHP suite on it, and that job gates deploys. Wr
 that works on all three, branching on the driver when it can't. README covers running
 the suite on PostgreSQL locally.
 
+## Concurrent writes
+
+A model read earlier in a request is a snapshot. Before a write that depends on it (a
+child under a parent, a version comparison, a review status, a dirty check, a delete),
+re-read the row under its lock in the same transaction with
+`App\Support\PHR\PhrRowLock`: `refresh($model)` for the row itself, `parent($child,
+'relation')` for its parent. Both refuse (404) a row deleted, or retracted, since it was
+read. Compare versions only on the locked copy. Lock a parent before its children, the
+order deletes take. Lock single rows by key: PostgreSQL refuses `FOR UPDATE` with
+aggregates, `DISTINCT`, `GROUP BY`, or on the nullable side of an outer join.
+
+Test each such write with an interleaving: let it read the row, change the row as another
+request would (a query, or a `retrieved` listener that fires once for a read inside an HTTP
+request; see `PhrConcurrentWriteTest`), then let it continue and assert it is refused or
+re-based. SQLite has no row locks, so the test exercises the re-read, and it must fail
+without it.
+
 ## Storage rules
 
 Any PHR file may be on an object store (`PHR_STORAGE`, see `docs/storage.md`), so never

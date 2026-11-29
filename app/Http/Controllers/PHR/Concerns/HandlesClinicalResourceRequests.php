@@ -8,6 +8,7 @@ use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Services\PHR\Review\ClinicalReviewDecisions;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Http\FormRequest;
@@ -173,7 +174,9 @@ trait HandlesClinicalResourceRequests
     {
         $userId = (int) $request->user()?->id;
         $resolvedPatient = $this->accessService()->writablePatient($patient, $userId);
-        $this->resolveClinicalResource($resolvedPatient, $record)->delete();
+        $resolved = $this->resolveClinicalResource($resolvedPatient, $record);
+        // Re-read under the lock, so a row deleted since the read is not deleted again.
+        DB::transaction(static fn () => PhrRowLock::refresh($resolved)->delete());
 
         return response()->noContent();
     }
