@@ -5,6 +5,7 @@ namespace App\Services\PHR\HealthLog;
 use App\Models\PhrHealthLog;
 use App\Models\PhrHealthLogEntry;
 use App\Models\PhrPatient;
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -73,8 +74,7 @@ class PhrHealthLogService
         return DB::transaction(function () use ($patient, $healthLog, $actorId, $attributes): PhrHealthLogEntry {
             // Serialize with both the browser and agent delete, and reject a stale model
             // whose parent was soft-deleted after the controller read it.
-            $lockedLog = PhrHealthLog::query()->where('patient_id', $patient->id)
-                ->lockForUpdate()->findOrFail($healthLog->id);
+            $lockedLog = PhrRowLock::refresh($healthLog);
 
             return $this->dao->createEntry([
                 ...$attributes,
@@ -90,17 +90,31 @@ class PhrHealthLogService
     {
         // Hold the same parent lock as createEntry until the model's cascade finishes.
         DB::transaction(function () use ($healthLog): void {
-            PhrHealthLog::query()->where('patient_id', $healthLog->patient_id)
-                ->lockForUpdate()->findOrFail($healthLog->id)->delete();
+            PhrRowLock::refresh($healthLog)->delete();
         });
     }
 
     /** @param array<string, mixed> $attributes */
     public function updateEntry(PhrHealthLogEntry $entry, array $attributes): PhrHealthLogEntry
     {
-        $entry->update($attributes);
+        return DB::transaction(function () use ($entry, $attributes): PhrHealthLogEntry {
+            // The log first, as createEntry and deleteLog take it: an entry whose log (and so
+            // the entry) was deleted after the caller read it is refused, not edited.
+            PhrRowLock::parent($entry, 'healthLog');
+            $locked = PhrRowLock::refresh($entry);
+            $locked->update($attributes);
 
-        return $entry->refresh();
+            return $locked->refresh();
+        }, 3);
+    }
+
+    public function deleteEntry(PhrHealthLogEntry $entry): void
+    {
+        // Under the log's lock, so a stale entry never moves the tombstone its log's delete set.
+        DB::transaction(function () use ($entry): void {
+            PhrRowLock::parent($entry, 'healthLog');
+            PhrRowLock::refresh($entry)->delete();
+        }, 3);
     }
 
     private function ensureLogBelongsToPatient(PhrHealthLog $healthLog, PhrPatient $patient): void

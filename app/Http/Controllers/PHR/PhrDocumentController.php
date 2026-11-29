@@ -23,6 +23,7 @@ use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrDocumentTags;
 use App\Support\PHR\PhrDocumentUploadLimits;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -144,13 +145,19 @@ class PhrDocumentController extends Controller
         $relatesTo = $validated['relates_to'] ?? null;
         unset($validated['relates_to']);
 
-        DB::transaction(function () use ($resolvedDocument, $validated, $relates, $relatesTo): void {
+        $resolvedDocument = DB::transaction(function () use ($resolvedDocument, $validated, $relates, $relatesTo): PhrDocument {
+            // The document as it now stands, under the lock its review and agent edits take:
+            // a deleted document takes no link, and the dirty check below compares against
+            // what is stored, not against what the read above saw.
+            $resolvedDocument = PhrRowLock::refresh($resolvedDocument);
             $resolvedDocument->fill($validated);
             if ($relates && app(PhrDocumentRelations::class)->set($resolvedDocument, $relatesTo === null ? null : ['document_id' => (int) $relatesTo['document_id'], 'relation' => (string) $relatesTo['relation']]) && ! $resolvedDocument->isDirty()) {
                 // The link is the document's: a client syncing on updated_at sees it.
                 $resolvedDocument->touch();
             }
             $resolvedDocument->save();
+
+            return $resolvedDocument;
         });
 
         return response()->json(['document' => $this->payload($resolvedDocument->refresh())]);
@@ -182,7 +189,8 @@ class PhrDocumentController extends Controller
     public function destroy(Request $request, int $patient, int $document): JsonResponse
     {
         $resolvedDocument = $this->resolveWritableDocument($request, $patient, $document);
-        $resolvedDocument->delete();
+        // A stale model's delete would run again on a row deleted since, moving its tombstone.
+        DB::transaction(static fn () => PhrRowLock::refresh($resolvedDocument)->delete());
 
         return response()->json(null, 204);
     }

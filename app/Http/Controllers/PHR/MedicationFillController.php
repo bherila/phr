@@ -20,6 +20,7 @@ use App\Services\PHR\Ndc\NdcDrugDetail;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -138,6 +139,8 @@ class MedicationFillController extends Controller
         $resolvedPatient = $this->accessService->writablePatient($patient, (int) $request->user()?->id);
         $record = PhrMedicationFill::query()->where('patient_id', $resolvedPatient->id)->findOrFail($fill);
         DB::transaction(function () use ($record): void {
+            // As it now stands: the medication released is the one the fill is on now.
+            $record = PhrRowLock::refresh($record);
             $record->delete();
             // A medication this fill alone kept alive (an unreviewed, auto-created entry) goes with it.
             $this->writer->release($record);

@@ -2,7 +2,9 @@
 
 namespace App\Services\PHR\Import;
 
+use App\Support\PHR\PhrRowLock;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class PhrImportModelUpserter
 {
@@ -45,7 +47,14 @@ class PhrImportModelUpserter
         }
 
         $existing = $modelClass::query()->where($queryAttributes)->first();
-        if ($existing !== null) {
+        if ($existing === null) {
+            return $modelClass::query()->create($attributes);
+        }
+
+        return DB::transaction(function () use ($existing, $attributes, $reviewOnChange, $keepIfSet): Model {
+            // Compared and written as the row now stands, under the lock a person's review
+            // takes (#470): a review given to the old content never stands for the new.
+            $existing = PhrRowLock::refresh($existing);
             $volatile = array_intersect_key($attributes, array_flip(self::VOLATILE));
             $kept = array_intersect_key($attributes, array_flip($keepIfSet));
             $existing->fill(array_diff_key($attributes, ['review_status' => true], $volatile, $kept));
@@ -69,9 +78,7 @@ class PhrImportModelUpserter
             $existing->wasRecentlyCreated = false;
 
             return $existing;
-        }
-
-        return $modelClass::query()->create($attributes);
+        });
     }
 
     private static function isBlank(mixed $value): bool

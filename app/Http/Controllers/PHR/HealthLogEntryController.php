@@ -81,7 +81,7 @@ class HealthLogEntryController extends Controller
     {
         $resolvedPatient = $this->writablePatient($request, $patient);
         $resolvedLog = $this->resolveHealthLog($resolvedPatient, $healthLog);
-        $this->resolveEntry($resolvedPatient, $resolvedLog, $entry)->delete();
+        $this->healthLogService->deleteEntry($this->resolveEntry($resolvedPatient, $resolvedLog, $entry));
 
         return response()->noContent();
     }

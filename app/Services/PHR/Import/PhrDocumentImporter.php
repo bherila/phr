@@ -8,6 +8,7 @@ use App\Models\PhrPatient;
 use App\Services\PHR\DataHub\PhrPatientArtifactWriteGuard;
 use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrRowLock;
 use App\Support\Storage\PhrStorageKey;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -158,8 +159,7 @@ class PhrDocumentImporter
         return DB::transaction(function () use ($document, $job, $payload, $reopenReviewOnChange): PhrDocument {
             // Re-read under the same lock as browser approval. A stale pending model must
             // never preserve an approval committed before these unseen content changes.
-            $document = PhrDocument::query()->where('patient_id', $document->patient_id)
-                ->lockForUpdate()->findOrFail($document->id);
+            $document = PhrRowLock::refresh($document);
             $payload = $this->documentPayload($payload);
 
             $document->fill([
