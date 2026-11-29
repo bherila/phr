@@ -78,7 +78,7 @@ class PhrNativeRestorePlannerLookupsTest extends TestCase
         self::assertSame(520, $plan->tables['phr_documents']['skip']);
         self::assertSame(2, $plan->tables['phr_eobs']['skip']);
         self::assertSame([500, 20, 2], array_map('count', $reads));
-        self::assertSame([$first, $last], $reads[2], 'A later page resolves only its actual distant references.');
+        self::assertEqualsCanonicalizing([$first, $last], $reads[2], 'A later page resolves only its actual distant references, in whatever order the EOBs are read.');
         self::assertEqualsCanonicalizing($documents->all(), [...$reads[0], ...$reads[1]], 'Pages request exactly the document IDs, regardless of unordered SQL result order.');
     }
 
