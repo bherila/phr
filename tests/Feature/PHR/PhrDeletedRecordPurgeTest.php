@@ -21,6 +21,7 @@ use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -368,7 +369,7 @@ final class PhrDeletedRecordPurgeTest extends TestCase
         $allergy = $this->record('allergies', now()->subDays(31));
         $restored = false;
         DB::listen(static function (QueryExecuted $query) use (&$restored, $allergy): void {
-            if (! $restored && str_starts_with(self::unquoted($query->sql), 'select phr_allergies.id from phr_allergies')) {
+            if (! $restored && str_starts_with(self::unquoted($query->sql), 'select phr_allergies.id, phr_allergies.patient_id from phr_allergies')) {
                 $restored = true;
                 DB::table('phr_allergies')->where('id', $allergy)->update(['deleted_at' => null]);
             }
@@ -536,7 +537,7 @@ final class PhrDeletedRecordPurgeTest extends TestCase
         $condition = $this->record('conditions', now()->subDays(31));
         $admitted = false;
         DB::listen(function (QueryExecuted $query) use (&$admitted): void {
-            if (! $admitted && str_starts_with(self::unquoted($query->sql), 'select phr_conditions.id from phr_conditions')) {
+            if (! $admitted && str_starts_with(self::unquoted($query->sql), 'select phr_conditions.id, phr_conditions.patient_id from phr_conditions')) {
                 $admitted = true;
                 DB::table('phr_native_backups')->insert([
                     'patient_id' => $this->patient->id, 'requested_by_user_id' => $this->owner->id, 'status' => PhrNativeBackup::STATUS_PROCESSING,
@@ -666,6 +667,46 @@ final class PhrDeletedRecordPurgeTest extends TestCase
 
         $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fills']);
         $this->assertSame(['statement'], DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->pluck('source_kind')->all());
+    }
+
+    /**
+     * Each purge transaction reads the patient under its lock before anything else, and the
+     * rows it moves under theirs (#482). On MariaDB the first plain read fixes a REPEATABLE
+     * READ snapshot, so a plain read first, or a plain read of a moved row, could record an
+     * updated_at another purge had already moved. SQLite has no such snapshot, so the reads
+     * are checked as built.
+     */
+    public function test_a_purge_takes_the_patient_lock_first_and_reads_the_rows_it_moves_with_locking_reads(): void
+    {
+        $this->assertTrue(PhrDeletedRecordPurger::touchedRowsQuery('phr_eobs', [1], 1)->lock);
+        $this->assertTrue(PhrDeletedRecordPurger::touchedRowsQuery('phr_medication_fills', [1], 1, standingOnly: true)->lock);
+        $source = (string) file_get_contents(app_path('Services/PHR/Records/PhrDeletedRecordPurger.php'));
+        $this->assertStringContainsString('PhrPatient::query()->whereKey($patientId)->lockForUpdate()->first()', $source);
+
+        $fill = $this->record('medication-fills', null);
+        $document = $this->record('documents', now()->subDays(31));
+        $this->evidence($fill, ['document_id' => $document, 'source_kind' => 'receipt']);
+        $this->evidence($fill, ['source_kind' => 'statement']);
+        // The test's own transaction wraps the run, so each purge transaction is a savepoint.
+        $firstReads = [];
+        $opened = false;
+        Event::listen(TransactionBeginning::class, static function () use (&$opened): void {
+            $opened = true;
+        });
+        DB::listen(static function (QueryExecuted $query) use (&$firstReads, &$opened): void {
+            if ($opened) {
+                $opened = false;
+                $firstReads[] = $query->sql;
+            }
+        });
+
+        app(PhrDeletedRecordPurger::class)->run();
+
+        $this->assertSame(1, DB::table('phr_purged_records')->where('resource_type', 'documents')->count());
+        $this->assertNotEmpty($firstReads);
+        foreach ($firstReads as $sql) {
+            $this->assertMatchesRegularExpression('/^select .* from [`"]?phr_patients[`"]? where/i', $sql);
+        }
     }
 
     /**

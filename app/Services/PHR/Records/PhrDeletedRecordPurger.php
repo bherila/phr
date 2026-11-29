@@ -8,7 +8,6 @@ use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrDeletedRecordRetention;
-use App\Support\PHR\PhrRowLock;
 use App\Support\Storage\PhrStorageMap;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
@@ -24,8 +23,8 @@ use Throwable;
  *
  * Every type changes.list follows is covered, children before the parents they cascade
  * from (ORDER). Each record is purged in its own transaction: the patient row is locked
- * first (PhrRowLock), then the record by key (it is deleted, which PhrRowLock refuses),
- * and it is re-read there: one restored, or deleted again more recently, since it was
+ * first, as the transaction's first read, then the record by key (it is deleted, which
+ * PhrRowLock refuses), and it is re-read there: one restored, or deleted again more recently, since it was
  * listed is left alone. A patient with a native restore in progress or awaiting
  * confirmation is skipped, so the restore's plan still matches, and so is a patient whose
  * native backup is being built (#478): the build reads documents' objects after its
@@ -162,14 +161,15 @@ final class PhrDeletedRecordPurger
 
             $afterId = 0;
             while ($remaining > 0) {
-                $ids = $this->purgeable($table, $cutoff, $patientId)->where($table.'.id', '>', $afterId)
-                    ->orderBy($table.'.id')->limit(min(self::CHUNK, $remaining))->pluck($table.'.id')->map(static fn (mixed $id): int => (int) $id)->all();
-                if ($ids === []) {
+                $listed = $this->purgeable($table, $cutoff, $patientId)->where($table.'.id', '>', $afterId)
+                    ->orderBy($table.'.id')->limit(min(self::CHUNK, $remaining))->get([$table.'.id', $table.'.patient_id']);
+                if ($listed->isEmpty()) {
                     break;
                 }
-                foreach ($ids as $id) {
+                foreach ($listed as $record) {
+                    $id = (int) $record->id;
                     $afterId = $id;
-                    $outcome = $this->purgeOne($type, $id, $cutoff);
+                    $outcome = $this->purgeOne($type, $id, (int) $record->patient_id, $cutoff);
                     if (is_int($outcome)) {
                         // Purged, with this many entries of a log.
                         $remaining--;
@@ -276,24 +276,29 @@ final class PhrDeletedRecordPurger
      *
      * @return int|string the number of a log's entries purged with it, or why it was not purged
      */
-    private function purgeOne(string $type, int $id, Carbon $cutoff): int|string
+    private function purgeOne(string $type, int $id, int $patientId, Carbon $cutoff): int|string
     {
         $table = self::table($type);
         try {
-            return DB::transaction(function () use ($type, $table, $id, $cutoff): int|string {
-                $listed = DB::table($table)->where('id', $id)->first($type === 'health-log-entries' ? ['patient_id', 'health_log_id'] : ['patient_id']);
-                $patient = $listed === null ? null : PhrPatient::query()->find((int) $listed->patient_id);
+            return DB::transaction(function () use ($type, $table, $id, $patientId, $cutoff): int|string {
+                // The patient first, as a native restore does, then the record (an entry's log
+                // before it). The patient's lock is the transaction's first read (#482): on
+                // MariaDB the first plain read fixes a REPEATABLE READ snapshot, and one fixed
+                // before another purge of this patient committed would not see what it moved.
+                $patient = PhrPatient::query()->whereKey($patientId)->lockForUpdate()->first();
                 if ($patient === null) {
                     return self::SKIPPED;
                 }
-                // The patient first, as a native restore does, then the record (an entry's log before it).
-                PhrRowLock::refresh($patient);
                 if ($this->restoringPatients()->where('target_patient_root_id', $patient->id)->exists()
                     || $this->backingUpPatients()->where('patient_id', $patient->id)->exists()) {
                     return self::SKIPPED;
                 }
                 if ($type === 'health-log-entries') {
-                    DB::table('phr_health_logs')->where('id', (int) $listed->health_log_id)->where('patient_id', $patient->id)->lockForUpdate()->first(['id']);
+                    $logId = DB::table($table)->where('id', $id)->where('patient_id', $patient->id)->value('health_log_id');
+                    if ($logId === null) {
+                        return self::SKIPPED;
+                    }
+                    DB::table('phr_health_logs')->where('id', (int) $logId)->where('patient_id', $patient->id)->lockForUpdate()->first(['id']);
                 }
                 // Deleted, so locked by key: PhrRowLock refuses deleted rows by design.
                 $row = DB::table($table)->where('id', $id)->where('patient_id', $patient->id)
@@ -388,9 +393,7 @@ final class PhrDeletedRecordPurger
     {
         $now = now();
         foreach (array_chunk($ids, 500) as $chunk) {
-            $rows = DB::table($table)->where('patient_id', $patientId)->whereIn('id', $chunk)
-                ->when($standingOnly, static fn (Builder $standing) => $standing->whereNull('deleted_at'))
-                ->get(['id', 'updated_at']);
+            $rows = self::touchedRowsQuery($table, $chunk, $patientId, $standingOnly)->get(['id', 'updated_at']);
             if ($rows->isEmpty()) {
                 continue;
             }
@@ -401,6 +404,21 @@ final class PhrDeletedRecordPurger
                 'updated_at_before' => $row->updated_at, 'updated_at_after' => $now,
             ])->all());
         }
+    }
+
+    /**
+     * The rows touch() moves, read by key under their locks, held to the end of the purge's
+     * transaction (#482). The updated_at recorded as before the move is then the latest
+     * committed one, not a REPEATABLE READ snapshot's, so a move another purge committed
+     * meanwhile stays in the chain a native restore unwinds.
+     *
+     * @param  list<int>  $ids
+     */
+    public static function touchedRowsQuery(string $table, array $ids, int $patientId, bool $standingOnly = false): Builder
+    {
+        return DB::table($table)->where('patient_id', $patientId)->whereIn('id', $ids)
+            ->when($standingOnly, static fn (Builder $standing) => $standing->whereNull('deleted_at'))
+            ->orderBy('id')->lockForUpdate();
     }
 
     private function deleteDependents(string $table, int $id, int $patientId): void
