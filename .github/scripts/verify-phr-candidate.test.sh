@@ -51,12 +51,65 @@ case "${2:-}" in
         [[ "${3:-}" == check ]] || exit 2
         exit "${PHR_TEST_CUTOVER_CHECK_STATUS:-0}"
         ;;
+    about)
+        routes=false events=false
+        [[ -f "$PHR_TEST_CACHE_DIR/routes" ]] && routes=true
+        [[ -f "$PHR_TEST_CACHE_DIR/events" ]] && events=true
+        printf '{"cache":{"config":true,"events":%s,"routes":%s,"views":true}}\n' "$events" "$routes"
+        ;;
+    route:cache)
+        printf 'route:cache\n' >>"$PHR_TEST_CACHE_DIR/calls"
+        [[ "${PHR_TEST_ROUTE_CACHE_STATUS:-0}" == 0 ]] || exit "$PHR_TEST_ROUTE_CACHE_STATUS"
+        touch "$PHR_TEST_CACHE_DIR/routes"
+        ;;
+    event:cache)
+        printf 'event:cache\n' >>"$PHR_TEST_CACHE_DIR/calls"
+        touch "$PHR_TEST_CACHE_DIR/events"
+        ;;
+    route:list)
+        routes='[{"uri":"up"}]'
+        printf '%s\n' "${PHR_TEST_ROUTE_LIST:-$routes}"
+        ;;
     *) exit 2 ;;
 esac
 SCRIPT
 chmod +x "$fake_php"
 
+export PHR_TEST_CACHE_DIR="$test_root/cache"
+reset_caches() {
+    rm -rf "$PHR_TEST_CACHE_DIR"
+    mkdir -p "$PHR_TEST_CACHE_DIR"
+    touch "$PHR_TEST_CACHE_DIR/calls"
+}
+reset_caches
+
+# A candidate the deployment left without route and event caches gets both (#471).
 "$verifier" "$candidate_path" "$fake_php" "$stable_path" >/dev/null
+[[ -f "$PHR_TEST_CACHE_DIR/routes" && -f "$PHR_TEST_CACHE_DIR/events" ]] || {
+    echo 'Expected the candidate verifier to cache routes and events.' >&2; exit 1;
+}
+
+# A candidate that already has them is left as it is.
+: >"$PHR_TEST_CACHE_DIR/calls"
+"$verifier" "$candidate_path" "$fake_php" "$stable_path" >/dev/null
+[[ ! -s "$PHR_TEST_CACHE_DIR/calls" ]] || {
+    echo 'Expected existing route and event caches to be left alone.' >&2; exit 1;
+}
+
+# A candidate whose routes cannot be cached fails before selection.
+reset_caches
+if PHR_TEST_ROUTE_CACHE_STATUS=1 "$verifier" "$candidate_path" "$fake_php" "$stable_path" >/dev/null 2>&1; then
+    echo 'Expected a candidate whose routes cannot be cached to fail.' >&2
+    exit 1
+fi
+
+# So does a route cache that loads no routes.
+reset_caches
+if PHR_TEST_ROUTE_LIST='[]' "$verifier" "$candidate_path" "$fake_php" "$stable_path" >/dev/null 2>&1; then
+    echo 'Expected an empty route cache to fail.' >&2
+    exit 1
+fi
+reset_caches
 
 printf 'APP_KEY=synthetic-app-key\nAGENT_API_MUTATION_DIGEST_KEY=base64:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=\n' >"$candidate_root/.env"
 if "$verifier" "$candidate_path" "$fake_php" "$stable_path" >/dev/null 2>&1; then

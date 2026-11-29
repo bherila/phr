@@ -380,6 +380,20 @@ asks for confirmation), then turn the setting off and deploy. Restoring the data
 from a backup taken before the cutover removes the record with it: run `record` again
 after such a restore. See auth-laravel's `docs/provider-identity-cutover.md`.
 
+### Cached routes and events
+
+Every release serves cached routes and events. An uncached request registers every
+route again, which costs about a quarter of a small request's time. The candidate
+verifier (`.github/scripts/verify-phr-candidate.sh`) runs `route:cache` and
+`event:cache` on a candidate the deployment left without them. It then checks that
+`about --only=cache` reports both cached and that `route:list` loads from the cache.
+A candidate whose routes can't be cached, such as one with a duplicate route name,
+fails there and is rolled back before it is selected. `tests/Feature/RouteCacheTest.php`
+catches the same failure in CI. Each release has its own `bootstrap/cache`, so a cache
+never outlives its release. In an emergency, `php artisan route:clear` and
+`php artisan event:clear` in the stable directory switch the live release back to
+uncached routes until the next deploy.
+
 ### Connect a finance app
 
 For patient-scoped delegation, use [patient selection and delegated billing consent](docs/agent-api-security.md#patient-selection-and-delegated-billing-consent).

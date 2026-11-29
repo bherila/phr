@@ -133,4 +133,29 @@ fi
 # before it is selected, instead of serving a release that answers every protected request 503.
 # The migrations have already run, so the cutover table exists; passes while nothing is recorded.
 "$php_bin" -d "memory_limit=$memory_limit" artisan bherila-auth:provider-identity-cutover check --no-ansi
-echo 'PHR candidate schedule, queue, OAuth, provider identity, memory, and mutation digest invariants are valid.'
+
+# Serve every release from cached routes and events (#471): an uncached request registers
+# all of the routes again. Build the caches here, in the candidate, if the deployment did
+# not; a release whose routes cannot be cached fails before selection and is rolled back.
+cache_state() {
+    "$php_bin" -d "memory_limit=$memory_limit" artisan about --only=cache --json --no-ansi
+}
+cache_state_output="$(cache_state)"
+if ! grep -Fq '"routes":true' <<<"$cache_state_output"; then
+    "$php_bin" -d "memory_limit=$memory_limit" artisan route:cache --no-ansi >/dev/null
+fi
+if ! grep -Fq '"events":true' <<<"$cache_state_output"; then
+    "$php_bin" -d "memory_limit=$memory_limit" artisan event:cache --no-ansi >/dev/null
+fi
+cache_state_output="$(cache_state)"
+if ! grep -Fq '"routes":true' <<<"$cache_state_output" || ! grep -Fq '"events":true' <<<"$cache_state_output"; then
+    echo 'The candidate does not serve cached routes and events.' >&2
+    exit 1
+fi
+# The cached routes must load.
+route_list_output="$("$php_bin" -d "memory_limit=$memory_limit" artisan route:list --json --no-ansi)"
+if [[ "$route_list_output" != '['*']' || "$route_list_output" == '[]' ]]; then
+    echo 'The candidate route cache does not load any routes.' >&2
+    exit 1
+fi
+echo 'PHR candidate schedule, queue, OAuth, provider identity, memory, mutation digest and route cache invariants are valid.'
