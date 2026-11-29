@@ -36,6 +36,13 @@ class PhrNativeBackup extends Model
 
     public const string STATUS_FAILED = 'failed';
 
+    /**
+     * How long a processing backup counts as being built since it last moved: a build is
+     * shorter than this, so an older one was lost with its worker. Patient deletion and the
+     * deleted-record purge wait for a build that is still within it.
+     */
+    public const int BUILD_LEASE_MINUTES = 15;
+
     protected $fillable = [
         'patient_id',
         'requested_by_user_id',

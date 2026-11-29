@@ -13,7 +13,7 @@ const publicFields = new Set([
   'id', 'display_name', 'relationship', 'last_updated_at', 'active_share_count', 'operations', 'access_level',
   'clinical_export', 'native_backup', 'aggregate_delete', 'eligible', 'status', 'format', 'schema_version',
   'source_file_size_bytes', 'uploaded_bytes', 'chunk_size_bytes', 'target', 'artifacts', 'create', 'skip', 'block', 'bytes',
-  'access_grant_count', 'restore_access_grants', 'blockers', 'plan_digest', 'confirmation_text', 'failure_category',
+  'access_grant_count', 'restore_access_grants', 'blockers', 'purged_count', 'plan_digest', 'confirmation_text', 'failure_category',
   'completed_at', 'expires_at', 'documents', 'original_dicom', 'ehi', 'total',
 ])
 

@@ -199,8 +199,9 @@ gone before the row, inside the record's transaction, so a run that stops in bet
 a deleted row whose object is missing, and the next run finishes it; `phr:storage:verify`
 reports such a row as `missing` until then. An object another row still names (any column
 in `PhrStorageMap`) is never deleted: its document is held and counted. `--dry-run` counts
-what is due per type and changes nothing. See `docs/agent-api-security.md` for what goes
-with each record.
+what is due per type and changes nothing. A patient whose native backup is being built is
+skipped until it is done, since the build reads documents' objects after its snapshot (#478).
+See `docs/agent-api-security.md` for what goes with each record.
 
 ## Uploads
 

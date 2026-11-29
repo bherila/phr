@@ -11,6 +11,7 @@ use App\Services\PHR\Records\RecordRestoreRefused;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrDeletedRecordRetention;
+use App\Support\PHR\PhrDeletionCascade;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -215,9 +216,10 @@ final class RecordHistoryController extends Controller
             ->where($table.'.patient_id', $patient->id)->select($columns);
         if ($type === 'health-log-entries') {
             // The entries deleted with their log come back with it, so the log stands for them.
-            $query->whereNotExists(static fn (QueryBuilder $logs) => $logs->selectRaw('1')->from('phr_health_logs')
+            // One deleted on its own, even in the same second, is listed (#476).
+            $query->whereNotExists(static fn (QueryBuilder $logs) => PhrDeletionCascade::joins($logs->selectRaw('1')->from('phr_health_logs')
                 ->whereColumn('phr_health_logs.id', $table.'.health_log_id')
-                ->whereColumn('phr_health_logs.deleted_at', $table.'.deleted_at'))
+                ->whereNotNull('phr_health_logs.deleted_at'), $table, 'phr_health_logs'))
                 ->selectSub(static fn (QueryBuilder $logs) => $logs->selectRaw('COUNT(*)')->from('phr_health_logs')
                     ->whereColumn('phr_health_logs.id', $table.'.health_log_id')->whereNotNull('phr_health_logs.deleted_at'), 'log_deleted');
         }
@@ -234,10 +236,9 @@ final class RecordHistoryController extends Controller
         if ($logIds === []) {
             return [];
         }
-        $counts = DB::table('phr_health_log_entries as entries')
-            ->join('phr_health_logs as logs', static function ($join): void {
-                $join->on('logs.id', '=', 'entries.health_log_id')->on('logs.deleted_at', '=', 'entries.deleted_at');
-            })
+        $counts = PhrDeletionCascade::joins(DB::table('phr_health_log_entries as entries')
+            ->join('phr_health_logs as logs', 'logs.id', '=', 'entries.health_log_id')
+            ->whereNotNull('entries.deleted_at')->whereNotNull('logs.deleted_at'), 'entries', 'logs')
             ->where('entries.patient_id', $patientId)
             ->whereIn('entries.health_log_id', $logIds)
             ->groupBy('entries.health_log_id')
@@ -286,7 +287,7 @@ final class RecordHistoryController extends Controller
             $table = (new $modelClass)->getTable();
             $trashed = $modelClass::query()->withoutGlobalScope(SoftDeletingScope::class)->whereNotNull($table.'.deleted_at')->where($table.'.patient_id', $patientId)
                 ->whereIn('id', array_map(static fn (PhrAgentRecordChange $change): int => (int) $change->record_id, $rows))
-                ->get([$table.'.id', $table.'.deleted_at'])->keyBy('id');
+                ->get([$table.'.id', $table.'.deleted_at', $table.'.deletion_id'])->keyBy('id');
             foreach ($rows as $change) {
                 $record = $trashed->get($change->record_id);
                 if ($record instanceof Model && hash_equals($this->versions->tombstone($type, $record), (string) $change->version_after)) {

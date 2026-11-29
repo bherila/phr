@@ -268,7 +268,9 @@ final class EobDeletionTest extends TestCase
     {
         $snapshot = [];
         foreach (collect(Schema::getTables())->pluck('name')->filter(static fn (string $table): bool => str_starts_with($table, 'phr_') && $table !== 'phr_agent_record_changes')->unique()->sort() as $table) {
-            $snapshot[$table] = DB::table($table)->get()->map(static fn (object $row): array => (array) $row)
+            // Each delete names itself with a new deletion_id (#476); whether a row was deleted is what must match.
+            $snapshot[$table] = DB::table($table)->get()
+                ->map(static fn (object $row): array => is_string($row->deletion_id ?? null) ? ['deletion_id' => 'deleted'] + (array) $row : (array) $row)
                 ->sortBy(static fn (array $row): string => (string) json_encode($row))->values()->all();
         }
 

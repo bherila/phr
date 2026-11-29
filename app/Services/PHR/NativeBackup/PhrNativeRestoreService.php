@@ -182,6 +182,7 @@ final class PhrNativeRestoreService
                     'tables' => $plan->tables,
                     'artifacts' => $plan->artifacts,
                     'blockers' => $plan->blockers,
+                    'purged' => $plan->purged,
                 ],
                 'access_grant_count' => $plan->accessGrantCount,
                 'status' => PhrNativeRestoreAttempt::STATUS_PREVIEW_READY,
@@ -481,7 +482,7 @@ final class PhrNativeRestoreService
                         // conversion may satisfy a planned history creation.
                         $action = 'skip';
                     }
-                    if ($action === 'omit') {
+                    if ($action === 'omit' || $action === PhrNativeRestorePlanner::PURGED) {
                         continue;
                     }
                     if ($action === 'block') {
@@ -508,6 +509,10 @@ final class PhrNativeRestoreService
                         $relatedNativeId = (string) $relationship['nativeId'];
                         if ($relationship['kind'] === 'actor') {
                             $data[$column] = $plan->actorIds[$relatedNativeId] ?? throw new NativeRestoreException('actor_mapping_missing');
+                        } elseif (($plan->actions[$relationship['table']][$relatedNativeId] ?? null) === PhrNativeRestorePlanner::PURGED) {
+                            // An optional link to a record purged for good (#478) restores as none,
+                            // as the purge left the rows that stood; a required one was not planned.
+                            $data[$column] = null;
                         } else {
                             $data[$column] = $recordIds[$relationship['table']][$relatedNativeId] ?? throw new NativeRestoreException('relationship_missing');
                         }

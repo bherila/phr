@@ -2,11 +2,11 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Traits\SerializesDatesAsLocal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
 /**
@@ -33,7 +33,7 @@ use Illuminate\Support\Carbon;
 class PhrEpisode extends Model
 {
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     protected $table = 'phr_episodes';
 

@@ -5,6 +5,7 @@ namespace App\Support\AgentApi;
 use App\Models\PhrDocument;
 use App\Models\PhrEob;
 use App\Models\PhrHealthLog;
+use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
 use App\Services\PHR\Documents\PhrDocumentRelations;
 use Illuminate\Database\Eloquent\Model;
@@ -20,7 +21,14 @@ final class AgentClinicalRecordVersion
             throw new LogicException('APP_KEY is required to version clinical records.');
         }
 
+        // A standing record has no deletion, and when its content was last edited is already
+        // in the content (#476): neither moves the version, so versions read before the
+        // columns existed still match.
         $attributes = $record->getAttributes();
+        unset($attributes['deletion_id']);
+        if ($record instanceof PhrMedication) {
+            unset($attributes['edited_at']);
+        }
         if ($record instanceof PhrEob) {
             // Moving legacy snapshots to bounded history rows is representation
             // only. Retain a monotonic revision, including before backfill, so
@@ -68,9 +76,11 @@ final class AgentClinicalRecordVersion
 
     /**
      * A deleted record's version, as its tombstone carries it (#468): records.restore takes
-     * it, so a restore acts only on the delete the caller saw. It names the record and when
-     * it was deleted, so it changes each time the record is deleted again, and a tombstone
-     * computes it from the columns changes.list already reads.
+     * it, so a restore acts only on the delete the caller saw. It names the record, when it
+     * was deleted and which deletion it is (deletion_id, #476), so it changes each time the
+     * record is deleted again, even within the second deleted_at resolves; a tombstone
+     * computes it from the columns changes.list already reads. A row deleted before
+     * deletion_id existed has none, and keeps the version it had.
      */
     public function tombstone(string $resourceType, Model $record): string
     {
@@ -80,7 +90,12 @@ final class AgentClinicalRecordVersion
         }
         $deletedAt = $record->getAttribute('deleted_at');
         $deletedAt = $deletedAt === null ? '' : Carbon::parse($deletedAt)->utc()->format('Y-m-d\TH:i:s');
+        $parts = ['tombstone', $resourceType, (string) $record->getKey(), $deletedAt];
+        $deletionId = $record->getAttribute('deletion_id');
+        if (is_string($deletionId) && $deletionId !== '') {
+            $parts[] = $deletionId;
+        }
 
-        return hash_hmac('sha256', implode('|', ['tombstone', $resourceType, (string) $record->getKey(), $deletedAt]), $key);
+        return hash_hmac('sha256', implode('|', $parts), $key);
     }
 }

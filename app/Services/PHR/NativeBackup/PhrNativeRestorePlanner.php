@@ -6,11 +6,18 @@ use App\Models\PhrDocument;
 use App\Models\PhrNativeRecordIdentity;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
+use App\Services\PHR\Records\PhrDeletedRecordPurger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 final class PhrNativeRestorePlanner
 {
+    /**
+     * The action for a record the deleted-record purge removed after the archive was
+     * written, and for the rows that exist only for it (#478): not recreated, and counted.
+     */
+    public const string PURGED = 'purged';
+
     /**
      * Unique keys a created row could collide on with a row the target already
      * holds under another identity (blob rows are content-addressed per patient,
@@ -102,6 +109,7 @@ final class PhrNativeRestorePlanner
         $shareCount = 0;
         $legacyMigrations = [];
         $legacyHistoryArchive = ! isset($archive->manifest['tables']['phr_eob_corrections']);
+        $purged = 0;
         foreach (PhrNativeBackupCatalog::included() as $table => $definition) {
             $tables[$table] = ['create' => 0, 'skip' => 0, 'block' => 0];
             foreach ($archive->recordPages($table) as $page) {
@@ -112,6 +120,12 @@ final class PhrNativeRestorePlanner
                         $nativeId = (string) $record['nativeId'];
                         $action = 'create';
                         $recordBlocked = false;
+                        // Blockers this record's relationships raise; dropped when it was purged.
+                        $recordBlockers = [];
+                        // It exists only for a purged record (a required relationship to one).
+                        $partOfPurged = false;
+                        // Optional relationships to a purged record, restored as none.
+                        $toPurged = [];
 
                         $isShare = false;
                         if ($table === 'phr_patient_user_access') {
@@ -139,9 +153,16 @@ final class PhrNativeRestorePlanner
                             }
                             $relatedNativeId = (string) $relationship['nativeId'];
                             if ($relationship['kind'] === 'record') {
-                                if (! isset($actions[$relationship['table']][$relatedNativeId])) {
+                                $relatedAction = $actions[$relationship['table']][$relatedNativeId] ?? null;
+                                if ($relatedAction === null) {
                                     $recordBlocked = true;
-                                    $blockers[] = 'relationship_missing';
+                                    $recordBlockers[] = 'relationship_missing';
+                                } elseif ($relatedAction === self::PURGED) {
+                                    if ($definition['relationships'][$column]['nullable'] ?? false) {
+                                        $toPurged[] = $column;
+                                    } else {
+                                        $partOfPurged = true;
+                                    }
                                 }
                             } elseif (! isset($actorIds[$relatedNativeId])) {
                                 $actorId = $targetPatientId === null ? null : $this->identities->existingRecordId($targetPatientId, 'users', $relatedNativeId);
@@ -152,12 +173,22 @@ final class PhrNativeRestorePlanner
                                 }
                                 if ($action !== 'omit') {
                                     $recordBlocked = true;
-                                    $blockers[] = 'actor_mapping_missing';
+                                    $recordBlockers[] = 'actor_mapping_missing';
                                 }
                             }
                         }
 
                         $recordId = $recordIds[$nativeId] ?? null;
+                        if ($action !== 'omit' && ($partOfPurged || ($recordId !== null && ! isset($currentRows[$recordId])
+                            && $this->wasPurged((int) $targetPatientId, $table, $recordId)))) {
+                            // The deleted-record purge removed it for good after this archive
+                            // was written (#478): the purge stands, so it is not brought back.
+                            $actions[$table][$nativeId] = self::PURGED;
+                            $purged++;
+
+                            continue;
+                        }
+                        array_push($blockers, ...$recordBlockers);
                         if ($recordBlocked && $action !== 'omit') {
                             $action = 'block';
                         } elseif ($action !== 'omit' && $recordId !== null) {
@@ -183,7 +214,8 @@ final class PhrNativeRestorePlanner
                                     } elseif ($legacyHistoryArchive && $table === 'phr_eob_corrections') {
                                         $projected = PhrNativeEobCorrectionCompatibility::legacyView($projected);
                                     }
-                                    $action = hash_equals((string) $projected['contentHash'], (string) $record['contentHash']) ? 'skip' : 'block';
+                                    $action = hash_equals((string) $projected['contentHash'], (string) $record['contentHash'])
+                                        || $this->matchesWithoutPurged($projected, $record, $toPurged) ? 'skip' : 'block';
                                     if ($action === 'block') {
                                         unset($legacyMigrations[$nativeId]);
                                     }
@@ -221,6 +253,10 @@ final class PhrNativeRestorePlanner
             $table = PhrNativeBackupCatalog::artifactKinds()[(string) $artifact['kind']] ?? throw new NativeRestoreException('invalid_archive');
             $nativeId = (string) $artifact['recordNativeId'];
             $recordAction = $actions[$table][$nativeId] ?? 'block';
+            if ($recordAction === self::PURGED) {
+                // The file went with its record for good; it is neither restored nor a conflict.
+                continue;
+            }
             $artifactAction = $recordAction === 'create' ? 'create' : ($recordAction === 'skip' ? 'skip' : 'block');
             if ($artifactAction === 'skip' && $targetPatientId !== null) {
                 $recordId = $this->identities->existingRecordId($targetPatientId, $table, $nativeId);
@@ -248,10 +284,45 @@ final class PhrNativeRestorePlanner
             'restoreAccessGrants' => $restoreAccessGrants,
             'blockers' => $blockers,
             'legacyMigrations' => $legacyMigrations,
+            'purged' => $purged,
         ];
         $digest = hash('sha256', PhrNativeRecordCodec::canonicalJson($digestPayload));
 
-        return new PhrNativeRestorePlan($patientNativeId, $targetPatientId, $tables, $artifactPlan, $shareCount, $restoreAccessGrants, $blockers, $digest, $actions, $actorIds, $legacyMigrations);
+        return new PhrNativeRestorePlan($patientNativeId, $targetPatientId, $tables, $artifactPlan, $shareCount, $restoreAccessGrants, $blockers, $digest, $actions, $actorIds, $legacyMigrations, $purged);
+    }
+
+    /**
+     * Whether the deleted-record purge removed this record of the target patient for good
+     * (phr_purged_records, #469). Only the types it purges are asked about.
+     */
+    private function wasPurged(int $patientId, string $table, int $recordId): bool
+    {
+        $type = PhrDeletedRecordPurger::typeOfTable($table);
+
+        return $type !== null && $patientId > 0 && DB::table('phr_purged_records')
+            ->where('patient_id', $patientId)->where('resource_type', $type)->where('record_id', $recordId)->exists();
+    }
+
+    /**
+     * Whether the current row is the archived record with its optional relationships to
+     * purged records taken away: a purged record's foreign keys cleared them on the row.
+     *
+     * @param  array<string, mixed>  $projected
+     * @param  array<string, mixed>  $record
+     * @param  list<string>  $columns
+     */
+    private function matchesWithoutPurged(array $projected, array $record, array $columns): bool
+    {
+        if ($columns === []) {
+            return false;
+        }
+        $relationships = $record['relationships'];
+        foreach ($columns as $column) {
+            $relationships[$column] = null;
+        }
+        $without = (new PhrNativeRecordCodec)->record((string) $record['nativeId'], $record['attributes'], $relationships);
+
+        return hash_equals((string) $projected['contentHash'], $without['contentHash']);
     }
 
     /**

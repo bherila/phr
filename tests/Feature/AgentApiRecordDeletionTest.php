@@ -668,6 +668,7 @@ final class AgentApiRecordDeletionTest extends TestCase
      */
     private function snapshot(): array
     {
+        self::$deletions = [];
         $tables = collect(Schema::getTables())
             ->pluck('name')
             // The browser writes no connected-app change log row; the agent's is asserted on its own.
@@ -678,13 +679,32 @@ final class AgentApiRecordDeletionTest extends TestCase
         $snapshot = [];
         foreach ($tables as $table) {
             $snapshot[$table] = DB::table($table)->get()
-                ->map(static fn (object $row): array => (array) $row)
+                // Each delete names itself with a new deletion_id (#476): what must match is
+                // whether a row was deleted, and which rows went in one deletion.
+                ->map(static fn (object $row): array => self::sameDeletion((array) $row))
                 ->sortBy(static fn (array $row): string => (string) json_encode($row))
                 ->values()
                 ->all();
         }
 
         return $snapshot;
+    }
+
+    /** @var array<string, string> deletion_id => its name within one snapshot */
+    private static array $deletions = [];
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array<string, mixed>
+     */
+    private static function sameDeletion(array $row): array
+    {
+        if (is_string($row['deletion_id'] ?? null)) {
+            // Named by the first row (table order, then id) that holds it.
+            $row['deletion_id'] = self::$deletions[$row['deletion_id']] ??= 'deletion-'.count(self::$deletions);
+        }
+
+        return $row;
     }
 
     /** @return array{0: User, 1: PhrPatient} */

@@ -82,10 +82,23 @@ final class PhrNativeBackupService
 
     public function generate(PhrNativeBackup $backup): PhrNativeBackup
     {
-        $backup->update([
-            'status' => PhrNativeBackup::STATUS_PROCESSING,
-            'failure_category' => null,
-        ]);
+        // The build is admitted under the patient lock, which the deleted-record purge holds
+        // while it removes one of the patient's records (#478): a build never starts in the
+        // middle of one, and the purge leaves the patient alone from then on, so no document
+        // object it reads after its snapshot can be purged under it.
+        try {
+            $this->artifactWriteGuard->run((int) $backup->patient_id, static function () use ($backup): void {
+                $backup->update([
+                    'status' => PhrNativeBackup::STATUS_PROCESSING,
+                    'failure_category' => null,
+                ]);
+            });
+        } catch (\Throwable) {
+            // The patient is gone (deleted meanwhile), or the lock could not be taken.
+            $this->markFailed($backup, 'internal_error');
+
+            throw new NativeBackupException('internal_error');
+        }
 
         $result = null;
         $storagePath = null;

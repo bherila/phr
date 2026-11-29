@@ -25,7 +25,8 @@ use WeakMap;
  * transaction: a write that is refused or rolls back leaves none. Links, which are rows of
  * their own tables and not record columns, and import review decisions are recorded by
  * the shared services that make them, through {@see self::link()} and
- * {@see self::importDecision()}. Outside an agent request (the browser, a queued job, a
+ * {@see self::importDecision()}; a document's addendum or amendment link, which is part
+ * of what the document says, through {@see self::around()}. Outside an agent request (the browser, a queued job, a
  * console command) nothing is recorded.
  *
  * One request touching a record several times (a restore saves it; an upsert creates then
@@ -111,6 +112,35 @@ final class AgentRecordChangeRecorder
     public function link(int $patientId, string $resourceType, int $recordId, string $relatedType, ?int $relatedId, bool $linked): void
     {
         $this->write($patientId, $resourceType, $recordId, $linked ? PhrAgentRecordChange::LINKED : PhrAgentRecordChange::UNLINKED, null, null, $relatedType, $relatedId);
+    }
+
+    /**
+     * Run `$change`, which changes a row of another table that is part of what `$record`
+     * says (a document's addendum or amendment link, PhrDocumentRelations), and record it
+     * as an update of the record (#476). The record's own columns may not change, and
+     * within the second updated_at resolves it may fire no event at all, so the versions
+     * are read from the stored rows before and after. A save of the record in the same
+     * request merges into this row, which keeps this version before.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $change
+     * @return T
+     */
+    public function around(Model $record, Closure $change): mixed
+    {
+        $type = self::typeOf($record);
+        if ($type === null || ! $record->exists || ! $this->recording()) {
+            return $change();
+        }
+        $before = $this->currentVersion($record);
+        $result = $change();
+        $after = $this->currentVersion($record);
+        if ($before !== $after) {
+            $this->write((int) $record->getAttribute('patient_id'), $type, (int) $record->getKey(), PhrAgentRecordChange::UPDATED, $before, $after);
+        }
+
+        return $result;
     }
 
     /** A decision about a record that changes none of its columns (a fill's answer about its claim). */

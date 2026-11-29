@@ -24,6 +24,8 @@ final class PhrNativeRestorePresenter
             'access_grant_count' => (int) $attempt->access_grant_count,
             'restore_access_grants' => (bool) $attempt->restore_access_grants,
             'blockers' => $attempt->plan_counts_json['blockers'] ?? [],
+            // Records purged for good after the archive was written, which it does not bring back (#478).
+            'purged_count' => (int) ($attempt->plan_counts_json['purged'] ?? 0),
             'plan_digest' => $attempt->plan_digest,
             'confirmation_text' => 'RESTORE',
             'failure_category' => $attempt->failure_category,

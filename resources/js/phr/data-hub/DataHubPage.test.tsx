@@ -309,6 +309,21 @@ describe('DataHubPage', () => {
     expect(await screen.findByRole('button', { name: 'Check restore status' })).toBeInTheDocument()
   })
 
+  it('says how many archived records were purged for good and are not brought back', async () => {
+    const getDefault = mockGet.getMockImplementation()
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === '/api/phr/data-hub/native-restores/31') return { restore: { ...restorePreview, target: 'existing_patient', purged_count: 2 } }
+      return getDefault?.(url)
+    })
+    render(<DataHubPage />)
+    const file = new File(['synthetic archive bytes'], 'synthetic-native.zip', { type: 'application/zip' })
+    fireEvent.change(await screen.findByLabelText('Native backup archive'), { target: { files: [file] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview restore' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Check restore status' }))
+
+    expect(await screen.findByText(/2 records in this archive were permanently removed after the backup was taken/)).toBeInTheDocument()
+  })
+
   it('refreshes inventory and the mounted patient picker when apply already completed', async () => {
     const originalGet = mockGet.getMockImplementation()!
     const originalPost = mockPost.getMockImplementation()!
