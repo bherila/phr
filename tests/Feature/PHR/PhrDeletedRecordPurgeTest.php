@@ -586,6 +586,103 @@ final class PhrDeletedRecordPurgeTest extends TestCase
     }
 
     /**
+     * A standing EOB read from a document that was deleted, backed up, and then purged: the
+     * purge cleared its source and moved its updated_at, which nobody edited (#480). The older
+     * backup restores without a conflict, and the EOB keeps no link to the purged document.
+     */
+    public function test_a_backup_restores_over_an_eob_whose_source_document_was_purged_since(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $eob = $this->record('eobs', null);
+        DB::table('phr_eobs')->where('id', $eob)->update(['source_document_id' => $document]);
+        $archive = $this->archiveCopy();
+        $this->travel(1)->hours();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertNull(DB::table('phr_eobs')->where('id', $eob)->value('source_document_id'));
+        $touched = (string) DB::table('phr_eobs')->where('id', $eob)->value('updated_at');
+
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_eobs']);
+        $this->assertSame(1, $attempt->plan_counts_json['purged'], 'The purged document is not recreated.');
+        $this->assertSame([$eob], DB::table('phr_eobs')->where('patient_id', $this->patient->id)->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+        $this->assertNull(DB::table('phr_eobs')->where('id', $eob)->value('source_document_id'), 'The link to the purged document stays cleared.');
+        $this->assertSame($touched, (string) DB::table('phr_eobs')->where('id', $eob)->value('updated_at'));
+        $this->assertSame(0, DB::table('phr_documents')->where('patient_id', $this->patient->id)->count());
+    }
+
+    /**
+     * The same for a fill that listed a purged document among its evidence (#480): the fill
+     * moved, but its content is the backup's, so it restores without a conflict, and the
+     * evidence that existed only for the purged document is not brought back.
+     */
+    public function test_a_backup_restores_over_a_fill_whose_document_evidence_was_purged_since(): void
+    {
+        $fill = $this->record('medication-fills', null);
+        $first = $this->record('documents', now()->subDays(32));
+        $second = $this->record('documents', now()->subDays(31));
+        $this->evidence($fill, ['document_id' => $first, 'source_kind' => 'receipt']);
+        $this->evidence($fill, ['document_id' => $second, 'source_kind' => 'label']);
+        $this->evidence($fill, ['source_kind' => 'statement']);
+        $archive = $this->archiveCopy();
+        $this->travel(1)->hours();
+        // Two runs, so the fill moves twice: each purge's change is discounted in turn.
+        app(PhrDeletedRecordPurger::class)->run(limit: 1);
+        $this->travel(1)->hours();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertSame(2, DB::table('phr_purged_records')->where('resource_type', 'documents')->count());
+        $this->assertSame(1, DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->count());
+
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fills']);
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fill_evidence']);
+        $this->assertSame(4, $attempt->plan_counts_json['purged'], 'Both documents and the evidence that existed only for them.');
+        $this->assertSame(['statement'], DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->pluck('source_kind')->all());
+    }
+
+    /**
+     * A purge's change is discounted only as the purge left the row (#480): an EOB a person
+     * changed after the backup still conflicts, whether the edit came before the purge or
+     * after it, and so does one whose source a person removed before the document was purged.
+     */
+    public function test_an_eob_edited_since_the_backup_still_conflicts_after_its_source_is_purged(): void
+    {
+        $edits = [
+            'edited before the purge' => ['before', ['claim_type' => 'pharmacy']],
+            'edited after the purge' => ['after', ['claim_type' => 'pharmacy']],
+            'unlinked by a person before the purge' => ['before', ['source_document_id' => null]],
+        ];
+        foreach ($edits as $case => [$when, $change]) {
+            $document = $this->record('documents', now()->subDays(31));
+            $eob = $this->record('eobs', null);
+            DB::table('phr_eobs')->where('id', $eob)->update(['source_document_id' => $document]);
+            $archive = $this->archiveCopy();
+            $this->travel(1)->hours();
+            $edit = static fn () => DB::table('phr_eobs')->where('id', $eob)->update([...$change, 'updated_at' => now()]);
+            if ($when === 'before') {
+                $edit();
+                $this->travel(1)->minutes();
+            }
+            $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+            $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists(), $case);
+            if ($when === 'after') {
+                $this->travel(1)->minutes();
+                $edit();
+            }
+
+            $service = app(PhrNativeRestoreService::class);
+            $attempt = $service->preview($service->createPreview(new UploadedFile($archive, 'synthetic-native.zip', 'application/zip', null, true), (int) $this->owner->id, false));
+            @unlink($archive);
+            $this->assertContains('record_conflict', $attempt->plan_counts_json['blockers'], "An EOB {$case}.");
+            $this->assertSame(1, $attempt->plan_counts_json['tables']['phr_eobs']['block'], "An EOB {$case}.");
+            // Out of the next case's way: its backup holds only its own EOB.
+            DB::table('phr_eobs')->where('id', $eob)->delete();
+            $attempt->delete();
+        }
+    }
+
+    /**
      * A deletion's identity (#476) is part of the record: a native backup carries it, and a
      * log restored from one still knows which entries went with its delete.
      */

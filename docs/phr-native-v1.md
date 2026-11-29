@@ -206,8 +206,15 @@ relationship difference fails closed.
   gives it the action `purged`: it is not recreated, whenever the backup was taken, and
   neither is a row with a required relationship to it (a log's entries, a claim's lines,
   link rows); an optional relationship to it restores as none, and a current row whose
-  foreign key the purge cleared still matches its archived record. Its file is neither
-  restored nor a conflict. The plan, and the restore the person sees, carry `purged_count`,
+  foreign key the purge cleared still matches its archived record. The purged record's
+  file is neither restored nor a conflict. Where the purge also moved a standing row's `updated_at` (an EOB
+  whose source document it purged, a fill whose document evidence it purged), it records the
+  move in `phr_purge_touches` (#480), and the plan compares the row with the `updated_at` it
+  had before, through an unbroken run of the purge's own moves ending at the row's current
+  value; every other column is compared as it stands, so an edit still conflicts. A fill's
+  evidence row the purge removed with a document or claim it named is not recreated.
+  `phr_purge_touches` is not archived: it names this installation's ids, and a restore reads
+  it from the target. The plan, and the restore the person sees, carry `purged_count`,
   how many records were left out this way (a count, never a value), and the count is part
   of the plan digest. Restoring into a new patient has no purge history and recreates
   everything.

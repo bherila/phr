@@ -7,6 +7,7 @@ use App\Models\PhrNativeRecordIdentity;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Services\PHR\Records\PhrDeletedRecordPurger;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -179,10 +180,13 @@ final class PhrNativeRestorePlanner
                         }
 
                         $recordId = $recordIds[$nativeId] ?? null;
-                        if ($action !== 'omit' && ($partOfPurged || ($recordId !== null && ! isset($currentRows[$recordId])
-                            && $this->wasPurged((int) $targetPatientId, $table, $recordId)))) {
+                        $gone = $recordId !== null && ! isset($currentRows[$recordId]);
+                        if ($action !== 'omit' && ($partOfPurged || ($gone && ($this->wasPurged((int) $targetPatientId, $table, $recordId)
+                            || array_intersect($toPurged, PhrDeletedRecordPurger::REMOVED_WITH[$table] ?? []) !== [])))) {
                             // The deleted-record purge removed it for good after this archive
-                            // was written (#478): the purge stands, so it is not brought back.
+                            // was written (#478), or removed it with a record it named (a fill's
+                            // evidence from a purged document, #480): the purge stands, so it is
+                            // not brought back.
                             $actions[$table][$nativeId] = self::PURGED;
                             $purged++;
 
@@ -214,8 +218,14 @@ final class PhrNativeRestorePlanner
                                     } elseif ($legacyHistoryArchive && $table === 'phr_eob_corrections') {
                                         $projected = PhrNativeEobCorrectionCompatibility::legacyView($projected);
                                     }
-                                    $action = hash_equals((string) $projected['contentHash'], (string) $record['contentHash'])
-                                        || $this->matchesWithoutPurged($projected, $record, $toPurged) ? 'skip' : 'block';
+                                    $matches = $this->matches($projected, $record, $toPurged);
+                                    if (! $matches) {
+                                        // The purge may have moved the row since (#480): compared as it
+                                        // was before, it may still be the archived record.
+                                        $beforePurge = $this->beforePurgeTouches((int) $targetPatientId, $table, $recordId, $projected, $current);
+                                        $matches = $beforePurge !== null && $this->matches($beforePurge, $record, $toPurged);
+                                    }
+                                    $action = $matches ? 'skip' : 'block';
                                     if ($action === 'block') {
                                         unset($legacyMigrations[$nativeId]);
                                     }
@@ -304,15 +314,19 @@ final class PhrNativeRestorePlanner
     }
 
     /**
-     * Whether the current row is the archived record with its optional relationships to
-     * purged records taken away: a purged record's foreign keys cleared them on the row.
+     * Whether the current row is the archived record, as it is or with its optional
+     * relationships to purged records taken away: a purged record's foreign keys cleared
+     * them on the row.
      *
      * @param  array<string, mixed>  $projected
      * @param  array<string, mixed>  $record
      * @param  list<string>  $columns
      */
-    private function matchesWithoutPurged(array $projected, array $record, array $columns): bool
+    private function matches(array $projected, array $record, array $columns): bool
     {
+        if (hash_equals((string) $projected['contentHash'], (string) $record['contentHash'])) {
+            return true;
+        }
         if ($columns === []) {
             return false;
         }
@@ -323,6 +337,46 @@ final class PhrNativeRestorePlanner
         $without = (new PhrNativeRecordCodec)->record((string) $record['nativeId'], $record['attributes'], $relationships);
 
         return hash_equals((string) $projected['contentHash'], $without['contentHash']);
+    }
+
+    /**
+     * The current row's projection with its updated_at as it was before the deleted-record
+     * purge moved it (phr_purge_touches, #480), or null when the purge did not move it last.
+     *
+     * The purge records each standing row it moves (an EOB whose source document it purged,
+     * a fill whose document evidence it purged) with the updated_at before and after, and
+     * changes nothing else of the row. Only updated_at is put back, and only through an
+     * unbroken run of the purge's own moves ending at the row's current updated_at: a write
+     * after the purge moves the row again and ends the run, so its row is compared as it
+     * stands. Every other column is still compared, so an edit, before the purge or after,
+     * still conflicts, and so does a source a person removed (the purge then moved nothing).
+     *
+     * @param  array<string, mixed>  $projected
+     * @return array<string, mixed>|null
+     */
+    private function beforePurgeTouches(int $patientId, string $table, int $recordId, array $projected, \stdClass $current): ?array
+    {
+        if ($patientId < 1 || ! property_exists($current, 'updated_at') || ! array_key_exists('updated_at', $projected['attributes'])) {
+            return null;
+        }
+        $touches = DB::table('phr_purge_touches')->where('patient_id', $patientId)->where('record_table', $table)->where('record_id', $recordId)
+            ->orderByDesc('id')->get(['updated_at_before', 'updated_at_after']);
+        $at = $current->updated_at;
+        $moved = false;
+        foreach ($touches as $touch) {
+            if ($at === null || ! Carbon::parse((string) $at)->equalTo(Carbon::parse((string) $touch->updated_at_after))) {
+                break;
+            }
+            $at = $touch->updated_at_before;
+            $moved = true;
+        }
+        if (! $moved) {
+            return null;
+        }
+        $attributes = $projected['attributes'];
+        $attributes['updated_at'] = (new PhrNativeRecordCodec)->encodeValue($table, 'updated_at', $at);
+
+        return (new PhrNativeRecordCodec)->record((string) $projected['nativeId'], $attributes, $projected['relationships']);
     }
 
     /**
