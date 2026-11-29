@@ -246,11 +246,11 @@ final class AgentMcpReadAdapterTest extends TestCase
             'lab_results.upsert', 'vitals.upsert', 'office_visits.update', 'procedures.update',
             'clinical.resolve', 'clinical.retract', 'clinical.delete', 'documents.delete', 'patients.update',
             'health_logs.update', 'health_logs.delete', 'health_log_entries.update', 'health_log_entries.delete', 'respiratory_events.delete', 'eobs.delete',
-            'office_visits.suggest_links', 'office_visits.link_records'] as $name) {
+            'office_visits.suggest_links', 'office_visits.link_records', 'records.restore'] as $name) {
             $this->assertContains($name, $toolNames);
         }
         $this->assertCount(
-            84 + (count(AgentClinicalResourceCatalog::writableIds()) * 2),
+            85 + (count(AgentClinicalResourceCatalog::writableIds()) * 2),
             $toolNames,
         );
         $writeTools = [
@@ -261,6 +261,7 @@ final class AgentMcpReadAdapterTest extends TestCase
             'exports.create', 'native_backups.create',
             'claim_genai_request', 'renew_genai_lease', 'complete_genai_request', 'fail_genai_request',
             'clinical.delete', 'documents.delete', 'health_logs.delete', 'health_log_entries.delete', 'respiratory_events.delete', 'eobs.delete',
+            'records.restore',
         ];
         foreach ($tools as $tool) {
             $this->assertSame(

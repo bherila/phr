@@ -395,6 +395,14 @@
             "clinical:delete"
         ]
     },
+    "records.restore": {
+        "available": true,
+        "scope": "clinical:delete",
+        "any_scopes": [
+            "clinical:delete",
+            "documents:delete"
+        ]
+    },
     "office_visits.upsert": {
         "available": true,
         "scope": "clinical:write"

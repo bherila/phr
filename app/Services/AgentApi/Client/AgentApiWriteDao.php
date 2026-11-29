@@ -354,6 +354,16 @@ final readonly class AgentApiWriteDao
         return $this->deletion("patients/{$patientId}/{$resource}/{$recordId}", $expectedVersion);
     }
 
+    /** records.restore (#468): undo the delete whose tombstone version the caller holds. */
+    public function recordRestore(int $patientId, string $resourceType, int $recordId, string $expectedVersion): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'POST',
+            "patients/{$patientId}/records/restore",
+            json: ['resource_type' => $resourceType, 'record_id' => $recordId, 'expected_version' => $expectedVersion],
+        ), ['resource_type', 'patient_id', 'outcome', 'version', 'data', 'restored_with']);
+    }
+
     public function documentDelete(int $patientId, int $documentId, string $expectedVersion): AgentApiPayload
     {
         return $this->deletion("patients/{$patientId}/documents/{$documentId}", $expectedVersion);

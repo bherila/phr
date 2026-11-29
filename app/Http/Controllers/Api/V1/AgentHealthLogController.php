@@ -201,8 +201,9 @@ final class AgentHealthLogController extends Controller
     }
 
     /**
-     * As the browser: the entry is soft-deleted (#444). A repeat is unchanged, even once
-     * its log has been deleted too, so the log is found whether or not it stands.
+     * As the browser: the entry is soft-deleted (#444). A repeat is unchanged while its log
+     * stands; once the log is deleted the entry is gone with it and the delete answers 404
+     * (the deletion service locks the log, then the entry, as every log write does).
      */
     public function destroyEntry(DeleteAgentRecordRequest $request, int $patient, int $healthLog, int $entry): JsonResponse
     {

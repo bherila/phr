@@ -297,6 +297,7 @@ class AgentApiOAuthFoundationTest extends TestCase
             'records.search',
             'timeline.list',
             'changes.list',
+            'records.restore',
             'eobs.list',
             'eobs.get',
             'eobs.import',

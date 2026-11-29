@@ -618,6 +618,13 @@
             "reconciliation:read"
         ]
     },
+    "records.restore": {
+        "scopes": [
+            "clinical:delete",
+            "documents:delete"
+        ],
+        "scope_rule": "any"
+    },
     "records.search": {
         "scopes": [
             "clinical:read"

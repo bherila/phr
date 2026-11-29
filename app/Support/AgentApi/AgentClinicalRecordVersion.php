@@ -8,6 +8,7 @@ use App\Models\PhrHealthLog;
 use App\Models\PhrMedicationFill;
 use App\Services\PHR\Documents\PhrDocumentRelations;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 use LogicException;
 
 final class AgentClinicalRecordVersion
@@ -63,5 +64,23 @@ final class AgentClinicalRecordVersion
             json_encode($attributes, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
             $key,
         );
+    }
+
+    /**
+     * A deleted record's version, as its tombstone carries it (#468): records.restore takes
+     * it, so a restore acts only on the delete the caller saw. It names the record and when
+     * it was deleted, so it changes each time the record is deleted again, and a tombstone
+     * computes it from the columns changes.list already reads.
+     */
+    public function tombstone(string $resourceType, Model $record): string
+    {
+        $key = (string) config('app.key');
+        if ($key === '') {
+            throw new LogicException('APP_KEY is required to version clinical records.');
+        }
+        $deletedAt = $record->getAttribute('deleted_at');
+        $deletedAt = $deletedAt === null ? '' : Carbon::parse($deletedAt)->utc()->format('Y-m-d\TH:i:s');
+
+        return hash_hmac('sha256', implode('|', ['tombstone', $resourceType, (string) $record->getKey(), $deletedAt]), $key);
     }
 }

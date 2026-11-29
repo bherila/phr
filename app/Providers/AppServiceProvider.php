@@ -10,6 +10,7 @@ use App\Http\Controllers\OAuth\ConsentAwareAuthorizationController;
 use App\Http\Controllers\OAuth\ConsentRecordingApproveAuthorizationController;
 use App\Models\PassportClient;
 use App\Services\Accounts\PhrApplicationAccessAdapter;
+use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Support\AgentApi\AccountAwareAccessTokenRepository;
 use App\Support\AgentApi\AccountAwareAuthCodeRepository;
 use App\Support\AgentApi\AccountAwareRefreshTokenRepository;
@@ -40,6 +41,9 @@ use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Queue\Events\JobExceptionOccurred;
+use Illuminate\Queue\Events\JobProcessed;
+use Illuminate\Queue\Events\JobProcessing;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
@@ -73,6 +77,8 @@ class AppServiceProvider extends ServiceProvider
             ->give(static fn (): StatefulGuard => Auth::guard(config('passport.guard', null)));
         $this->app->bind(ApproveAuthorizationController::class, ConsentRecordingApproveAuthorizationController::class);
         $this->app->bind(AgentApiTransport::class, InternalAgentApiTransport::class);
+        // One per request: it remembers which records this request already recorded (#468).
+        $this->app->scoped(AgentRecordChangeRecorder::class);
         // These stay transient: registry MCP handlers resolve a transport that
         // carries the current request, including on nested MCP-to-REST calls.
         $this->app->bind(OperationRegistry::class, fn (): OperationRegistry => $this->app->make(AgentOperations::class)->restRegistry());
@@ -130,6 +136,12 @@ class AppServiceProvider extends ServiceProvider
         TrimStrings::skipWhen(static fn (Request $request): bool => $request->isMethod('POST')
             && preg_match('#^api/v1/patients/\d+/documents/text$#', $request->path()) === 1);
         Passport::loadKeysFrom(storage_path('app/private/oauth'));
+        // What connected apps change, record by record (#468). A queued job is not the app's
+        // own change, even when the sync queue runs it inside the app's request.
+        AgentRecordChangeRecorder::observe($this->app);
+        Event::listen(JobProcessing::class, fn () => $this->app->make(AgentRecordChangeRecorder::class)->suspend());
+        Event::listen(JobProcessed::class, fn () => $this->app->make(AgentRecordChangeRecorder::class)->resume());
+        Event::listen(JobExceptionOccurred::class, fn () => $this->app->make(AgentRecordChangeRecorder::class)->resume());
         Passport::tokensCan(AgentApiScopes::descriptions());
         Passport::tokensExpireIn(now()->addMinutes(AgentApiTokenPolicy::ACCESS_TOKEN_LIFETIME_MINUTES));
         Passport::refreshTokensExpireIn(now()->addDays(AgentApiTokenPolicy::REFRESH_TOKEN_LIFETIME_DAYS));

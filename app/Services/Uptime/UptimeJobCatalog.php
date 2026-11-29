@@ -67,6 +67,10 @@ final class UptimeJobCatalog
                 'label' => 'OAuth credential cleanup',
                 'stale_after_seconds' => 26 * 60 * 60,
             ],
+            'phr:agent-api:prune-record-changes' => [
+                'label' => 'Connected app change log retention',
+                'stale_after_seconds' => 26 * 60 * 60,
+            ],
         ];
     }
 
@@ -84,6 +88,7 @@ final class UptimeJobCatalog
             'phr:data-hub:prune-audits' => 'phr:data-hub:prune-audits',
             'phr:agent-api:prune-audits' => 'phr:agent-api:prune-audits',
             'phr:agent-api:prune-oauth-credentials' => 'phr:agent-api:prune-oauth-credentials',
+            'phr:agent-api:prune-record-changes' => 'phr:agent-api:prune-record-changes',
         ];
     }
 

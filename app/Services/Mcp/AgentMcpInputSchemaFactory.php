@@ -30,6 +30,9 @@ final class AgentMcpInputSchemaFactory
         if (in_array($definition->name, ['records.search', 'timeline.list', 'changes.list'], true)) {
             $schema['properties']['resource_type']['items']['enum'] = AgentRecordSearchCatalog::ids();
         }
+        if ($definition->name === 'records.restore') {
+            $schema['properties']['resource_type']['enum'] = AgentRecordSearchCatalog::ids();
+        }
         if (in_array($definition->name, ['records.search', 'timeline.list'], true)) {
             $schema['properties']['medication_category']['items']['enum'] = PhrMedicationCategory::FILTERS;
         }

@@ -10,6 +10,7 @@ use App\Models\PhrHealthLogEntry;
 use App\Models\PhrPatient;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentClinicalResourceCatalog;
+use App\Support\PHR\PhrRowLock;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -90,6 +91,13 @@ final readonly class AgentRecordDeletionService
             $entryId,
             $expectedVersion,
             constrain: static fn (Builder $query) => $query->where('health_log_id', $healthLogId),
+            // The log first, then the entry: the order every other log and entry write takes,
+            // so two of them never wait on each other. An entry of a deleted log is gone with it.
+            lockParent: static function () use ($patient, $healthLogId, $entryId): void {
+                $entry = PhrHealthLogEntry::withTrashed()->where('patient_id', $patient->id)->where('health_log_id', $healthLogId)->find($entryId);
+                abort_if($entry === null, 404);
+                PhrRowLock::parent($entry, 'healthLog');
+            },
         );
     }
 
@@ -97,6 +105,7 @@ final readonly class AgentRecordDeletionService
      * @param  class-string<Model>  $modelClass
      * @param  (Closure(Model): void)|null  $afterDelete
      * @param  (Closure(Builder<Model>): mixed)|null  $constrain  narrows the lookup further (an entry's log)
+     * @param  (Closure(): void)|null  $lockParent  locks the record's parent before the record (an entry's log)
      */
     private function softDelete(
         PhrPatient $patient,
@@ -106,8 +115,12 @@ final readonly class AgentRecordDeletionService
         string $expectedVersion,
         ?Closure $afterDelete = null,
         ?Closure $constrain = null,
+        ?Closure $lockParent = null,
     ): AgentDeletionResult {
-        return DB::transaction(function () use ($patient, $modelClass, $resourceType, $recordId, $expectedVersion, $afterDelete, $constrain): AgentDeletionResult {
+        return DB::transaction(function () use ($patient, $modelClass, $resourceType, $recordId, $expectedVersion, $afterDelete, $constrain, $lockParent): AgentDeletionResult {
+            if ($lockParent !== null) {
+                $lockParent();
+            }
             $query = $modelClass::query()
                 ->withoutGlobalScope(SoftDeletingScope::class)
                 ->where('patient_id', $patient->id);
@@ -148,6 +161,7 @@ final readonly class AgentRecordDeletionService
             (int) $record->getKey(),
             (int) $patient->id,
             Carbon::parse((string) $changedAt),
+            $this->versions->tombstone($resourceType, $record),
         );
     }
 }

@@ -9,6 +9,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { useClinicalCrud } from '@/phr/clinical/crud'
 import { recordReviewDecision } from '@/phr/clinical/reviewDecision'
 import { createHealthLog, deleteHealthLog } from '@/phr/health-log/healthLogApi'
+import { restoreRecord } from '@/phr/history/historyApi'
 import { decideAiResult, keepAsDocument, retryAiImport } from '@/phr/imports/ai/aiImportsApi'
 import { importStructuredFile, queueEhiPreview, reviewEhiProposal } from '@/phr/imports/ehi/ehiApi'
 
@@ -101,6 +102,7 @@ const PATHS: [string, () => Promise<unknown>][] = [
   ['a new EHI preview, which replaces its proposals', () => queueEhiPreview(PATIENT, 9).catch(() => {})],
   ['a health log created', () => createHealthLog(PATIENT, { name: 'Synthetic' }).catch(() => {})],
   ['a health log deleted', () => deleteHealthLog(PATIENT, 3)],
+  ['a deleted record restored from History', () => restoreRecord(PATIENT, 'allergies', 3, null)],
   ['a Review page decision', () => decideReviewItem(PATIENT, {
     type: 'record', key: 'record:labs:3', id: 3, section: 'labs', review_segment: 'lab-results', title: 'Sodium',
     detail: null, change: 'new', version: 'a'.repeat(64), updated_at: null,
@@ -121,7 +123,9 @@ beforeEach(() => {
       ? { proposal: { id: 41, package_id: 9, mapping: 'immunization', mapping_version: '1', kind: 'create', status: 'rejected', reviewable: false, allowed_decisions: [], target: null, candidate_ids: [], candidate_total: 0, candidates_truncated: false, proposed: {}, before: null, preview_digest: 'd', decided_at: null }, record: null }
       : url.includes('/imports/structured')
         ? { format: 'ccda', result: { created: 1, updated: 0, unchanged: 0, skipped: 0, warnings: [], documents: 0 } }
-        : { outcome: 'accepted', result: { id: 31, status: 'imported' } },
+        : url.includes('/deleted-records/')
+          ? { outcome: 'restored', resource_type: 'allergies', id: 3, review_status: 'pending_review', restored_with: [] }
+          : { outcome: 'accepted', result: { id: 31, status: 'imported' } },
   ))
 })
 

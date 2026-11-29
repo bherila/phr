@@ -12,6 +12,8 @@ use App\Models\PhrPatientUserAccess;
 use App\Models\User;
 use App\Services\PHR\Eob\EobWriteService;
 use App\Support\AgentApi\AgentApiScopes;
+use App\Support\AgentApi\AgentClinicalRecordVersion;
+use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -91,7 +93,7 @@ final class EobDeletionTest extends TestCase
         $version = (string) $this->getJson($url)->assertOk()->json('data.version');
         $deleted = $this->assertDeletesAsTheBrowserDoes($this->browser("eobs/{$eob->id}"), $url, $version);
 
-        $tombstone = ['resource_type' => 'eobs', 'id' => $eob->id, 'patient_id' => $this->patient->id, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String()];
+        $tombstone = $this->tombstoneOf('eobs', $eob->id, $this->patient->id);
         $this->assertSame('eob', $deleted['resource_type']);
         $this->assertSame($tombstone, $deleted['data']);
         $this->assertContains($tombstone, $this->getJson($this->agentUrl('changes').'?'.http_build_query(['resource_type' => ['eobs']]))->assertOk()->json('data'));
@@ -265,7 +267,7 @@ final class EobDeletionTest extends TestCase
     private function snapshot(): array
     {
         $snapshot = [];
-        foreach (collect(Schema::getTables())->pluck('name')->filter(static fn (string $table): bool => str_starts_with($table, 'phr_'))->unique()->sort() as $table) {
+        foreach (collect(Schema::getTables())->pluck('name')->filter(static fn (string $table): bool => str_starts_with($table, 'phr_') && $table !== 'phr_agent_record_changes')->unique()->sort() as $table) {
             $snapshot[$table] = DB::table($table)->get()->map(static fn (object $row): array => (array) $row)
                 ->sortBy(static fn (array $row): string => (string) json_encode($row))->values()->all();
         }
@@ -392,5 +394,19 @@ final class EobDeletionTest extends TestCase
         sort($values);
 
         return $values;
+    }
+
+    /**
+     * A deleted record's tombstone as changes.list and the delete answer report it, with the
+     * version records.restore takes (#468).
+     *
+     * @return array<string, mixed>
+     */
+    private function tombstoneOf(string $type, int $id, int $patientId): array
+    {
+        $record = AgentRecordSearchCatalog::definition($type)['model']::withTrashed()->findOrFail($id);
+
+        return ['resource_type' => $type, 'id' => $id, 'patient_id' => $patientId, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String(),
+            'version' => app(AgentClinicalRecordVersion::class)->tombstone($type, $record)];
     }
 }
