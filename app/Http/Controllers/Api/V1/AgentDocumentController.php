@@ -258,6 +258,10 @@ final class AgentDocumentController extends Controller
         unset($changes['relates_to']);
 
         [$updated, $outcome, $version] = DB::transaction(function () use ($resolvedPatient, $document, $request, $changes, $relates, $relatesTo): array {
+            if ($relates) {
+                // Every link write of the patient holds its lock (#473), taken before the document's.
+                $this->relations->lock($resolvedPatient);
+            }
             $record = PhrDocument::query()
                 ->where('patient_id', $resolvedPatient->id)
                 ->whereNull('retracted_at')
