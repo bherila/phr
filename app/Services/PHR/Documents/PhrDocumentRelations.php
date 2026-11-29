@@ -4,8 +4,13 @@ namespace App\Services\PHR\Documents;
 
 use App\Models\PhrDocument;
 use App\Models\PhrDocumentRelation;
+use App\Models\PhrPatient;
 use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Support\PHR\PhrClinicalNote;
+use App\Support\PHR\PhrRowLock;
+use Closure;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
 /**
@@ -20,6 +25,13 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * A link is a row of its own, so changing only it may change none of the document's
  * columns, and within one second fire no event: each change is recorded here, where it
  * is made, as one change of the document in the connected-app change log (#476).
+ *
+ * The loop check reads other documents' links, so two requests linking A to B and B to
+ * A at once could each pass it and together close a loop (#473). Every link write of a
+ * patient therefore runs under that patient's row lock, and walks the chain only once it
+ * holds it. Relation writes are rare, so serializing them per patient costs little. A
+ * caller that locks the document as well takes lock() first: patient, then document, the
+ * order a purge and a native restore take.
  */
 final class PhrDocumentRelations
 {
@@ -31,13 +43,28 @@ final class PhrDocumentRelations
      */
     public function set(PhrDocument $document, ?array $relatesTo): bool
     {
-        return $this->recorder()->around($document, fn (): bool => $this->write($document, $relatesTo));
+        return $this->serialized($document, fn (): bool => $this->recorder()->around($document, fn (): bool => $this->write($document, $relatesTo)));
+    }
+
+    /**
+     * Take the lock every link write of a patient holds (the patient's row, or the row of
+     * the patient `$of` belongs to), inside the caller's transaction. A caller that then
+     * locks the document itself calls this first.
+     */
+    public function lock(PhrPatient|PhrDocument $of): void
+    {
+        if ($of instanceof PhrDocument) {
+            PhrRowLock::parent($of, 'patient');
+
+            return;
+        }
+        PhrRowLock::refresh($of);
     }
 
     /** @param  array{document_id: int, relation: string}|null  $relatesTo */
     private function write(PhrDocument $document, ?array $relatesTo): bool
     {
-        $current = PhrDocumentRelation::query()->where('document_id', $document->id)->first();
+        $current = self::currentRelation((int) $document->id);
         if ($relatesTo === null) {
             if ($current === null) {
                 return false;
@@ -69,7 +96,7 @@ final class PhrDocumentRelations
      */
     public function setFromSource(PhrDocument $document, string $relation, string $reference, ?int $targetId): bool
     {
-        return $this->recorder()->around($document, fn (): bool => $this->writeFromSource($document, $relation, $reference, $targetId));
+        return $this->serialized($document, fn (): bool => $this->recorder()->around($document, fn (): bool => $this->writeFromSource($document, $relation, $reference, $targetId)));
     }
 
     private function writeFromSource(PhrDocument $document, string $relation, string $reference, ?int $targetId): bool
@@ -82,7 +109,7 @@ final class PhrDocumentRelations
             $targetId = null;
         }
         $reference = mb_substr($reference, 0, 255);
-        $current = PhrDocumentRelation::query()->where('document_id', $document->id)->first();
+        $current = self::currentRelation((int) $document->id);
         if ($current !== null && $current->relation === $relation && $current->related_reference === $reference
             && ($current->related_document_id === $targetId || ($targetId === null && $current->related_document_id !== null))) {
             // Unchanged, or resolved earlier and not contradicted now.
@@ -105,8 +132,26 @@ final class PhrDocumentRelations
      */
     public function resolvePending(int $patientId, string $importSource, callable $externalIdFor): int
     {
+        return DB::transaction(function () use ($patientId, $importSource, $externalIdFor): int {
+            // The patient's lock is this transaction's first read: on MariaDB/MySQL a plain read
+            // first would fix a REPEATABLE READ snapshot from before another request's link
+            // committed, and the walk below would still see the old graph.
+            $patient = PhrPatient::query()->whereKey($patientId)->lockForUpdate()->first();
+            if (! $patient instanceof PhrPatient) {
+                return 0;
+            }
+            $this->lock($patient);
+
+            return $this->resolvePendingLocked($patientId, $importSource, $externalIdFor);
+        });
+    }
+
+    /** @param  callable(string): ?string  $externalIdFor */
+    private function resolvePendingLocked(int $patientId, string $importSource, callable $externalIdFor): int
+    {
         $resolved = 0;
-        $pending = PhrDocumentRelation::query()->where('patient_id', $patientId)->whereNull('related_document_id')->whereNotNull('related_reference')->get();
+        $pending = PhrDocumentRelation::query()->where('patient_id', $patientId)->whereNull('related_document_id')->whereNotNull('related_reference')
+            ->orderBy('id')->lockForUpdate()->get();
         foreach ($pending as $relation) {
             $externalId = $externalIdFor((string) $relation->related_reference);
             if ($externalId === null) {
@@ -170,6 +215,24 @@ final class PhrDocumentRelations
         ];
     }
 
+    /**
+     * Run a link write of `$document` under its patient's lock, in a transaction of its
+     * own when the caller holds none.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $write
+     * @return T
+     */
+    private function serialized(PhrDocument $document, Closure $write): mixed
+    {
+        return DB::transaction(function () use ($document, $write): mixed {
+            $this->lock($document);
+
+            return $write();
+        });
+    }
+
     /** Resolved when used: the recorder is per request, this service may outlive one. */
     private function recorder(): AgentRecordChangeRecorder
     {
@@ -192,27 +255,54 @@ final class PhrDocumentRelations
         }
     }
 
+    /**
+     * Whether `$document` may link to `$targetId`: another document of the patient whose
+     * chain does not lead back to it. Read under the patient's lock (serialized()), so no
+     * other link write of the patient can change the chain between this walk and the write.
+     */
     private function linkable(PhrDocument $document, int $targetId): bool
     {
         if ($targetId === (int) $document->id) {
             return false;
         }
-        if (! PhrDocument::query()->where('patient_id', $document->patient_id)->whereKey($targetId)->exists()) {
+        // Locked by key, so a delete of the target cannot pass between this check and the link.
+        if (PhrDocument::query()->where('patient_id', $document->patient_id)->whereKey($targetId)->lockForUpdate()->first(['id']) === null) {
             return false;
         }
 
-        // Walk the target's chain: a link back to this document would close a loop.
+        // Walk the target's chain: a link back to this document would close a loop. Every
+        // document is visited once, so a chain of any length is walked to its end, and a loop
+        // already stored (written before #473, or by hand) ends the walk instead of repeating.
+        // A chain that runs into such a loop is refused too: nothing new is built on it.
         $seen = [(int) $document->id => true];
         $next = $targetId;
-        for ($step = 0; $next !== null && $step < 100; $step++) {
+        while ($next !== null) {
             if (isset($seen[$next])) {
                 return false;
             }
             $seen[$next] = true;
-            $related = PhrDocumentRelation::query()->where('document_id', $next)->value('related_document_id');
+            $related = self::currentRelation($next)?->related_document_id;
             $next = $related === null ? null : (int) $related;
         }
 
         return true;
+    }
+
+    /**
+     * A document's relation row as last committed, read with a lock. The patient's lock
+     * serializes every link write, but on MariaDB/MySQL a plain read inside a transaction
+     * returns that transaction's REPEATABLE READ snapshot, which a caller's earlier read
+     * may have fixed before the lock was taken. A locking read always sees the latest
+     * committed row, so the loop check and the write decide on the graph as it now is.
+     */
+    public static function currentRelation(int $documentId): ?PhrDocumentRelation
+    {
+        return self::currentRelationQuery($documentId)->first();
+    }
+
+    /** @return Builder<PhrDocumentRelation> */
+    public static function currentRelationQuery(int $documentId): Builder
+    {
+        return PhrDocumentRelation::query()->where('document_id', $documentId)->lockForUpdate();
     }
 }

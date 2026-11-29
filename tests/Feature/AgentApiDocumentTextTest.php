@@ -15,6 +15,7 @@ use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -168,6 +169,31 @@ final class AgentApiDocumentTextTest extends TestCase
         $this->patchJson($this->base()."/{$estimate['id']}", ['expected_version' => $current['version'], 'data' => ['relates_to' => ['document_id' => $consent['id'], 'relation' => 'appends']]])->assertOk();
         $this->patchJson($this->base()."/{$consent['id']}", ['expected_version' => $consentNow['version'], 'data' => ['relates_to' => ['document_id' => $estimate['id'], 'relation' => 'appends']]])->assertUnprocessable();
         $this->assertNotSame($consentNow['version'], $updated['version']);
+    }
+
+    public function test_documents_update_walks_the_chain_only_once_it_holds_the_patient_lock(): void
+    {
+        $first = $this->createText(['external_id' => 'synthetic-race-a', 'body' => "Note A.\n"])->assertCreated()->json('data');
+        $second = $this->createText(['external_id' => 'synthetic-race-b', 'body' => "Note B.\n"])->assertCreated()->json('data');
+        // Another request links B to A, holding the patient's lock, and commits while this
+        // one waits for it (#473): the walk this request makes afterwards must see that link.
+        $linkedBack = false;
+        PhrPatient::retrieved(function (PhrPatient $patient) use ($first, $second, &$linkedBack): void {
+            if ($linkedBack || (int) $patient->id !== (int) $this->patient->id || DB::transactionLevel() < 2) {
+                return;
+            }
+            $linkedBack = true;
+            DB::table('phr_document_relations')->insert([
+                'patient_id' => $this->patient->id, 'document_id' => $second['id'], 'related_document_id' => $first['id'],
+                'relation' => 'appends', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        });
+
+        $this->patchJson($this->base()."/{$first['id']}", ['expected_version' => $first['version'], 'data' => [
+            'relates_to' => ['document_id' => $second['id'], 'relation' => 'appends'],
+        ]])->assertUnprocessable();
+        $this->assertTrue($linkedBack, 'The link write took the patient lock inside its transaction.');
+        $this->assertDatabaseMissing('phr_document_relations', ['document_id' => $first['id']]);
     }
 
     public function test_an_empty_relates_to_is_refused_and_null_still_removes_the_link(): void

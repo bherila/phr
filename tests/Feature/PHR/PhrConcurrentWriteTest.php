@@ -11,6 +11,7 @@ use App\Models\PhrMedicationFill;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\User;
+use App\Services\PHR\Documents\PhrDocumentRelations;
 use App\Services\PHR\HealthLog\PhrHealthLogService;
 use App\Services\PHR\Import\PhrImportModelUpserter;
 use App\Support\PHR\PhrReviewStatus;
@@ -23,6 +24,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use LogicException;
+use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 use Tests\Support\FakesOpenFda;
 use Tests\TestCase;
 
@@ -128,6 +130,44 @@ final class PhrConcurrentWriteTest extends TestCase
             'relates_to' => ['document_id' => $target->id, 'relation' => 'appends'],
         ])->assertNotFound();
         $this->assertDatabaseMissing('phr_document_relations', ['document_id' => $document->id]);
+    }
+
+    public function test_a_browser_document_link_walks_the_chain_only_once_it_holds_the_patient_lock(): void
+    {
+        // Both documents are read with no link between them, as two requests would read them.
+        $first = $this->document('Synthetic note A');
+        $second = $this->document('Synthetic note B');
+        // Another request linking B to A holds the patient's lock and commits while this one
+        // waits for it (#473). Had this request walked the chain before taking the lock, it
+        // would have found B unlinked and closed the loop A -> B -> A.
+        $linkedBack = false;
+        $this->afterFirstRead(PhrPatient::class, $this->patient->id, function () use ($first, $second, &$linkedBack): void {
+            $this->relate($second, $first);
+            $linkedBack = true;
+        }, static fn (): bool => DB::transactionLevel() > 1);
+
+        // (The refusal rolls back the test's stand-in for the other request too: on one
+        // SQLite connection it cannot commit apart from this one.)
+        $this->actingAs($this->owner)->patchJson($this->documentUrl($first), [
+            'relates_to' => ['document_id' => $second->id, 'relation' => 'appends'],
+        ])->assertUnprocessable();
+        $this->assertTrue($linkedBack, 'The link write took the patient lock inside its transaction.');
+        $this->assertDatabaseMissing('phr_document_relations', ['document_id' => $first->id]);
+    }
+
+    public function test_a_document_link_from_stale_models_is_refused_once_another_request_linked_back(): void
+    {
+        $first = $this->document('Synthetic stale A');
+        $second = $this->document('Synthetic stale B');
+        // B -> A commits as another request after both models were read.
+        $this->relate($second, $first);
+
+        try {
+            app(PhrDocumentRelations::class)->set($first, ['document_id' => (int) $second->id, 'relation' => 'appends']);
+            $this->fail('A link closing a loop must be refused.');
+        } catch (UnprocessableEntityHttpException) {
+        }
+        $this->assertDatabaseMissing('phr_document_relations', ['document_id' => $first->id]);
     }
 
     public function test_a_browser_document_delete_keeps_the_tombstone_of_a_delete_committed_since(): void
@@ -281,6 +321,15 @@ final class PhrConcurrentWriteTest extends TestCase
             'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'uploaded_by_user_id' => $this->owner->id,
             'title' => $title, 'document_type' => 'other', 'storage_disk' => PhrDocument::STORAGE_DISK, 'byte_size' => 0,
             'source' => 'manual_upload', ...$attributes,
+        ]);
+    }
+
+    /** A link stored as another request (or an older release) left it, unchecked. */
+    private function relate(PhrDocument $document, PhrDocument $target): void
+    {
+        DB::table('phr_document_relations')->insert([
+            'patient_id' => $this->patient->id, 'document_id' => $document->id, 'related_document_id' => $target->id,
+            'relation' => 'appends', 'created_at' => now(), 'updated_at' => now(),
         ]);
     }
 

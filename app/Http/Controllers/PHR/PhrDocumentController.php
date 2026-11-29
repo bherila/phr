@@ -148,7 +148,11 @@ class PhrDocumentController extends Controller
         $resolvedDocument = DB::transaction(function () use ($resolvedDocument, $validated, $relates, $relatesTo): PhrDocument {
             // The document as it now stands, under the lock its review and agent edits take:
             // a deleted document takes no link, and the dirty check below compares against
-            // what is stored, not against what the read above saw.
+            // what is stored, not against what the read above saw. A link change locks the
+            // patient first, as every link write does (#473): patient, then document.
+            if ($relates) {
+                app(PhrDocumentRelations::class)->lock($resolvedDocument);
+            }
             $resolvedDocument = PhrRowLock::refresh($resolvedDocument);
             $resolvedDocument->fill($validated);
             if ($relates && app(PhrDocumentRelations::class)->set($resolvedDocument, $relatesTo === null ? null : ['document_id' => (int) $relatesTo['document_id'], 'relation' => (string) $relatesTo['relation']]) && ! $resolvedDocument->isDirty()) {

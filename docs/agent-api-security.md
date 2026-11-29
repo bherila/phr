@@ -426,7 +426,13 @@ turns it off.
   looks each archived record's native identity up in `phr_purged_records`, leaves out a
   purged one and the rows that existed only for it (a log's entries, a claim's lines, a
   document's file and links), restores an optional link to it as none, and reports how many
-  it left out (`purged_count`, a count only). A record the archive holds deleted and that
+  it left out (`purged_count`, a count only). A standing row the purge moved (an EOB whose
+  source document it purged, a fill whose document evidence it purged) is recorded in
+  `phr_purge_touches` with its `updated_at` before and after (#480), so the plan compares it
+  as it was before the purge and an older backup restores over it without a conflict; a
+  fill's evidence row from a purged document is not brought back. Only that `updated_at`
+  is discounted, and only while the row still has the value the purge wrote: an edit before
+  or after the purge, or a source a person removed, still conflicts. A record the archive holds deleted and that
   is now past the window but not yet purged is restored deleted, and the restore purges that
   patient's due records as soon as it completes: such a record is never restorable, so it
   is never resurrected.

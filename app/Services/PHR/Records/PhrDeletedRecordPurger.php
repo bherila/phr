@@ -45,7 +45,9 @@ use Throwable;
  * source document, a fill evidence row's related fill) are cleared by their foreign keys,
  * as for any hard delete. A standing record whose read changes with it moves its
  * updated_at, so changes.list reports it again: an EOB read from a purged document, and a
- * fill that listed a purged document among its evidence (#478). The connected-app
+ * fill that listed a purged document among its evidence (#478). Each such move is recorded
+ * in phr_purge_touches (#480), so a native restore of an older backup can tell it from a
+ * person's edit. The connected-app
  * change log and the native identity of the record are kept: both name it by type and id.
  */
 final class PhrDeletedRecordPurger
@@ -104,6 +106,17 @@ final class PhrDeletedRecordPurger
         'phr_medications' => [['phr_medication_transitions', 'home_medication_id'], ['phr_medication_transitions', 'order_medication_id'], ['phr_medication_fills', 'medication_id']],
         'phr_office_visits' => [['phr_medication_transitions', 'office_visit_id']],
         'phr_health_logs' => [['phr_health_log_entries', 'health_log_id']],
+    ];
+
+    /**
+     * Rows deleteDependents() removes through an optional relationship, beyond DEPENDENTS: a
+     * fill's evidence that it was read from the purged document (and no claim line), or from
+     * a line of the purged claim. A native restore leaves such a row out once it is gone.
+     *
+     * @var array<string, list<string>>
+     */
+    public const array REMOVED_WITH = [
+        'phr_medication_fill_evidence' => ['document_id', 'eob_line_id'],
     ];
 
     public const string HELD = 'held';
@@ -298,12 +311,15 @@ final class PhrDeletedRecordPurger
                 $alsoPurged = $table === 'phr_health_logs'
                     ? DB::table('phr_health_log_entries')->where('health_log_id', $id)->get(['id', 'deleted_at'])->all()
                     : [];
-                $this->deleteDependents($table, $id);
+                $this->deleteDependents($table, $id, (int) $patient->id);
                 if ($table === 'phr_documents') {
                     // As a document's own hard delete does: an EOB read from it shows its source gone.
-                    DB::table('phr_eobs')->where('source_document_id', $id)->update(['updated_at' => now()]);
+                    $eobIds = DB::table('phr_eobs')->where('source_document_id', $id)->pluck('id')->map(static fn (mixed $eobId): int => (int) $eobId)->all();
+                    $this->touch('phr_eobs', $eobIds, (int) $patient->id, $type, $id);
                 }
                 DB::table($table)->where('id', $id)->delete();
+                // What the purge did to this row is moot once the row itself is gone.
+                DB::table('phr_purge_touches')->where('patient_id', $patient->id)->where('record_table', $table)->where('record_id', $id)->delete();
 
                 $ledger = [$this->ledgerRow((int) $patient->id, $type, $id, $row->deleted_at)];
                 foreach ($alsoPurged as $entry) {
@@ -359,7 +375,35 @@ final class PhrDeletedRecordPurger
         return true;
     }
 
-    private function deleteDependents(string $table, int $id): void
+    /**
+     * Move the updated_at of rows that stand beside the purged record and whose read changes
+     * with it, and record each move in phr_purge_touches (#480): the table and id, and the
+     * updated_at before and after. Nothing else of the row changes here, so a native restore
+     * of an older backup can discount exactly this, and only while the row still has the
+     * updated_at written here: any later write moves it again.
+     *
+     * @param  list<int>  $ids
+     */
+    private function touch(string $table, array $ids, int $patientId, string $purgedType, int $purgedId, bool $standingOnly = false): void
+    {
+        $now = now();
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $rows = DB::table($table)->where('patient_id', $patientId)->whereIn('id', $chunk)
+                ->when($standingOnly, static fn (Builder $standing) => $standing->whereNull('deleted_at'))
+                ->get(['id', 'updated_at']);
+            if ($rows->isEmpty()) {
+                continue;
+            }
+            DB::table($table)->whereIn('id', $rows->pluck('id')->all())->update(['updated_at' => $now]);
+            DB::table('phr_purge_touches')->insert($rows->map(static fn (object $row): array => [
+                'patient_id' => $patientId, 'record_table' => $table, 'record_id' => (int) $row->id,
+                'purged_resource_type' => $purgedType, 'purged_record_id' => $purgedId,
+                'updated_at_before' => $row->updated_at, 'updated_at_after' => $now,
+            ])->all());
+        }
+    }
+
+    private function deleteDependents(string $table, int $id, int $patientId): void
     {
         if ($table === 'phr_eobs') {
             // A fill's link to one of the claim's lines, and the lines of its correction history.
@@ -378,9 +422,7 @@ final class PhrDeletedRecordPurger
             $evidence = DB::table('phr_medication_fill_evidence')->where('document_id', $id)->whereNull('eob_line_id');
             $fillIds = (clone $evidence)->distinct()->pluck('fill_id')->map(static fn (mixed $fillId): int => (int) $fillId)->all();
             $evidence->delete();
-            foreach (array_chunk($fillIds, 500) as $chunk) {
-                DB::table('phr_medication_fills')->whereIn('id', $chunk)->whereNull('deleted_at')->update(['updated_at' => now()]);
-            }
+            $this->touch('phr_medication_fills', $fillIds, $patientId, 'documents', $id, standingOnly: true);
         }
         foreach (self::DEPENDENTS[$table] ?? [] as [$child, $column]) {
             DB::table($child)->where($column, $id)->delete();
