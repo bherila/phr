@@ -815,4 +815,48 @@ test.describe.serial('PHR browser journeys', () => {
     await expect(suggested.getByRole('checkbox', { name: `Select ${name('creatinine')}` })).toHaveCount(0, { timeout: 15_000 })
     await expect(suggested.getByRole('checkbox', { name: `Select ${name('potassium')}` })).toBeVisible()
   })
+
+  test('restores from History a condition a connected app deleted through the API', async ({ page }, testInfo) => {
+    await signIn(page, ownerCredentials)
+    const patientId = await ownerPatientId(page, patientNameForAttempt(testInfo.retry))
+    const conditionName = `Synthetic restored condition ${testInfo.retry}`
+    const { condition } = await createThroughApi<{ condition: { id: number } }>(page, `/api/phr/patients/${patientId}/conditions`, { name: conditionName })
+
+    // A connected app, here a personal API token with delete access, deletes it by its version.
+    const csrf = await page.locator('meta[name="csrf-token"]').getAttribute('content')
+    const issued = await page.request.post('/account/api-credentials/tokens', {
+      data: { name: `Synthetic Restore Token ${testInfo.retry}`, scopes: ['clinical:read', 'clinical:delete'], lifetime: 'P30D' },
+      headers: { Accept: 'application/json', 'X-CSRF-TOKEN': csrf ?? '', 'X-Requested-With': 'XMLHttpRequest' },
+    })
+    expect(issued.status()).toBe(201)
+    const { data: { token } } = await issued.json() as { data: { token: string } }
+    const bearer = { Accept: 'application/json', Authorization: `Bearer ${token}` }
+    const recordUrl = `/api/v1/patients/${patientId}/conditions/${condition.id}`
+    const read = await page.request.get(recordUrl, { headers: bearer })
+    expect(read.status()).toBe(200)
+    const { data: { version } } = await read.json() as { data: { version: string } }
+    const deleted = await page.request.delete(recordUrl, { headers: bearer, data: { expected_version: version } })
+    expect(deleted.status()).toBe(200)
+
+    await page.goto(`/phr/patient/${patientId}/history`)
+    await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible()
+    const changes = page.getByRole('list', { name: 'Connected app changes' })
+    const deleteRow = changes.getByRole('listitem').filter({ hasText: `Condition #${condition.id}` }).filter({ hasText: 'Deleted' })
+    await expect(deleteRow).toBeVisible()
+
+    await page.getByRole('tab', { name: 'Deleted records' }).click()
+    const row = page.getByRole('list', { name: 'Deleted records list' }).getByRole('listitem').filter({ hasText: conditionName })
+    await expect(row).toBeVisible()
+    const restored = page.waitForResponse((response) => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === `/api/phr/patients/${patientId}/deleted-records/conditions/${condition.id}/restore`)
+    await row.getByRole('button', { name: `Restore ${conditionName}` }).click()
+    expect((await restored).status()).toBe(200)
+    await expect(page.getByRole('status')).toContainText(`${conditionName} restored. It is waiting for review.`)
+    await expect(row).toHaveCount(0)
+
+    // Back where it was, waiting for review, and the app can read it again.
+    expect((await page.request.get(recordUrl, { headers: bearer })).status()).toBe(200)
+    await page.goto(`/phr/patient/${patientId}/conditions`)
+    await expect(page.getByText(conditionName).first()).toBeVisible()
+  })
 })

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\PhrAgentRecordChange;
 use App\Models\PhrDocument;
 use App\Models\PhrHealthLog;
 use App\Models\PhrHealthLogEntry;
@@ -123,7 +124,7 @@ final class AgentApiRecordDeletionTest extends TestCase
         );
 
         $this->assertSame($resource, $deleted['resource_type']);
-        $this->assertSame(['resource_type' => $resource, 'id' => $id, 'patient_id' => $patient->id, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String()], $deleted['data']);
+        $this->assertSame($this->tombstoneOf($resource, $id, $patient->id), $deleted['data']);
         $this->getJson($record)->assertNotFound();
         $this->assertNotNull(AgentClinicalResourceCatalog::definition($resource)['model']::withTrashed()->findOrFail($id)->deleted_at);
         if ($medicationId !== null) {
@@ -434,7 +435,7 @@ final class AgentApiRecordDeletionTest extends TestCase
         $entryUrl = "{$logUrl}/entries/{$entryId}";
         $entryVersion = (string) $this->getJson($entryUrl)->assertOk()->json('data.version');
         $deletedEntry = $this->assertDeletesAsTheBrowserDoes($person, "/api/phr/patients/{$patient->id}/health-logs/{$logId}/entries/{$entryId}", $entryUrl, $entryVersion, $scopes);
-        $this->assertSame(['resource_type' => 'health-log-entries', 'id' => $entryId, 'patient_id' => $patient->id, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String()], $deletedEntry['data']);
+        $this->assertSame($this->tombstoneOf('health-log-entries', $entryId, $patient->id), $deletedEntry['data']);
         $this->assertSame($logId, $deletedEntry['health_log_id']);
         $this->assertSame([$otherEntryId], PhrHealthLogEntry::query()->pluck('id')->all());
         $this->assertNotNull(PhrHealthLogEntry::withTrashed()->findOrFail($entryId)->deleted_at);
@@ -446,7 +447,7 @@ final class AgentApiRecordDeletionTest extends TestCase
         $this->agent($person, $scopes);
         $logVersion = (string) $this->getJson($logUrl)->assertOk()->json('data.version');
         $deletedLog = $this->assertDeletesAsTheBrowserDoes($person, "/api/phr/patients/{$patient->id}/health-logs/{$logId}", $logUrl, $logVersion, $scopes);
-        $this->assertSame(['resource_type' => 'health-logs', 'id' => $logId, 'patient_id' => $patient->id, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String()], $deletedLog['data']);
+        $this->assertSame($this->tombstoneOf('health-logs', $logId, $patient->id), $deletedLog['data']);
         $this->assertSame(0, PhrHealthLog::query()->count());
         $this->assertSame(0, PhrHealthLogEntry::query()->count());
         $this->getJson($logUrl)->assertNotFound();
@@ -455,11 +456,40 @@ final class AgentApiRecordDeletionTest extends TestCase
         $this->assertSame(now()->toDateTimeString(), PhrHealthLogEntry::withTrashed()->findOrFail($otherEntryId)->deleted_at?->toDateTimeString());
         $this->assertSame('2026-03-04 05:06:07', PhrHealthLogEntry::withTrashed()->findOrFail($entryId)->deleted_at?->toDateTimeString());
         $this->assertTombstoneInChanges($patient, 'health-logs', $deletedLog['data']);
-        $this->assertTombstoneInChanges($patient, 'health-log-entries', ['resource_type' => 'health-log-entries', 'id' => $otherEntryId, 'patient_id' => $patient->id, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String()]);
+        $this->assertTombstoneInChanges($patient, 'health-log-entries', $this->tombstoneOf('health-log-entries', $otherEntryId, $patient->id));
 
-        // A repeat of the entry's delete, once its log is gone too, is still settled.
+        // Once its log is gone the entry went with it: its delete is refused as not found,
+        // whichever version arrives, and changes nothing.
         $this->agent($person, $scopes);
-        $this->deleteJson($entryUrl, ['expected_version' => $entryVersion])->assertOk()->assertJsonPath('outcome', 'unchanged');
+        $before = $this->snapshot();
+        $this->deleteJson($entryUrl, ['expected_version' => $entryVersion])->assertNotFound();
+        $this->deleteJson("{$logUrl}/entries/{$otherEntryId}", ['expected_version' => self::STALE])->assertNotFound();
+        $this->assertEquals($before, $this->snapshot());
+    }
+
+    public function test_an_entry_delete_locks_its_log_before_the_entry(): void
+    {
+        [$person, $patient] = $this->person();
+        $logId = (int) $this->actingAs($person)->postJson("/api/phr/patients/{$patient->id}/health-logs", ['name' => 'Synthetic log', 'kind' => 'custom'])->assertCreated()->json('health_log.id');
+        $entryId = (int) $this->actingAs($person)->postJson("/api/phr/patients/{$patient->id}/health-logs/{$logId}/entries", ['occurred_at' => '2026-03-01T08:30:00Z'])->assertCreated()->json('entry.id');
+        $this->agent($person, [AgentApiScopes::CLINICAL_READ, AgentApiScopes::CLINICAL_DELETE]);
+        $entryUrl = "/api/v1/patients/{$patient->id}/health-logs/{$logId}/entries/{$entryId}";
+        $version = (string) $this->getJson($entryUrl)->assertOk()->json('data.version');
+
+        $locks = [];
+        DB::listen(static function ($query) use (&$locks): void {
+            if (preg_match('/for update/i', $query->sql) === 1 && preg_match('/"(phr_health_logs|phr_health_log_entries)"/', $query->sql, $table) === 1) {
+                $locks[] = $table[1];
+            }
+        });
+        $this->deleteJson($entryUrl, ['expected_version' => $version])->assertOk()->assertJsonPath('outcome', 'deleted');
+
+        // SQLite has no row locks, so the grammar drops FOR UPDATE; on the others the log comes first.
+        if (DB::getDriverName() !== 'sqlite') {
+            $this->assertSame(['phr_health_logs', 'phr_health_log_entries'], array_slice(array_values(array_unique($locks)), 0, 2));
+        }
+        $this->assertNotNull(PhrHealthLogEntry::withTrashed()->findOrFail($entryId)->deleted_at);
+        $this->assertNotNull(PhrHealthLog::query()->find($logId));
     }
 
     public function test_a_deleted_logs_name_can_be_used_again(): void
@@ -602,6 +632,9 @@ final class AgentApiRecordDeletionTest extends TestCase
             ->assertJsonPath('outcome', 'deleted')
             ->json();
         $this->assertEquals($browser, $this->snapshot(), 'The agent delete left the patient as the browser delete does.');
+        // The connected app's delete is in its change log, one row for the record it named (#468).
+        $this->assertSame(1, PhrAgentRecordChange::query()->where('action', PhrAgentRecordChange::DELETED)
+            ->where('resource_type', $deleted['data']['resource_type'])->where('record_id', $deleted['data']['id'])->count());
 
         $repeat = $this->deleteJson($agentUrl, ['expected_version' => $version])->assertStatus($repeatAnswers);
         if ($repeatAnswers === 200) {
@@ -637,7 +670,8 @@ final class AgentApiRecordDeletionTest extends TestCase
     {
         $tables = collect(Schema::getTables())
             ->pluck('name')
-            ->filter(static fn (string $table): bool => str_starts_with($table, 'phr_'))
+            // The browser writes no connected-app change log row; the agent's is asserted on its own.
+            ->filter(static fn (string $table): bool => str_starts_with($table, 'phr_') && $table !== 'phr_agent_record_changes')
             ->unique()
             ->sort()
             ->values();
@@ -765,5 +799,19 @@ final class AgentApiRecordDeletionTest extends TestCase
         sort($values);
 
         return $values;
+    }
+
+    /**
+     * A deleted record's tombstone as changes.list and the delete answer report it, with the
+     * version records.restore takes (#468).
+     *
+     * @return array<string, mixed>
+     */
+    private function tombstoneOf(string $type, int $id, int $patientId): array
+    {
+        $record = AgentRecordSearchCatalog::definition($type)['model']::withTrashed()->findOrFail($id);
+
+        return ['resource_type' => $type, 'id' => $id, 'patient_id' => $patientId, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String(),
+            'version' => app(AgentClinicalRecordVersion::class)->tombstone($type, $record)];
     }
 }

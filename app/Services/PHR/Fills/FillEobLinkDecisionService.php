@@ -6,6 +6,7 @@ use App\Models\PhrEob;
 use App\Models\PhrMedicationFill;
 use App\Models\PhrMedicationFillEvidence;
 use App\Models\PhrPatient;
+use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -54,12 +55,22 @@ final readonly class FillEobLinkDecisionService
             $fill = PhrMedicationFill::query()->where('patient_id', $patient->id)->whereNull('retracted_at')
                 ->where('review_status', '!=', PhrReviewStatus::REJECTED)->findOrFail($fillId);
 
-            return match ($action) {
+            $outcome = match ($action) {
                 self::NONE => $this->dismiss($patient, $fill),
                 self::REJECT => $this->reject($patient, $fill, $eobId),
                 self::RESET => $this->reset($patient, $fill),
                 default => $this->link($patient, $fill, (int) $eobId),
             };
+            // A connected app relaying the answer is recorded as its change (#468).
+            $changes = app(AgentRecordChangeRecorder::class);
+            match ($outcome) {
+                self::LINKED => $changes->link((int) $patient->id, 'medication-fills', (int) $fill->id, 'eobs', (int) $eobId, true),
+                self::REJECTED => $changes->link((int) $patient->id, 'medication-fills', (int) $fill->id, 'eobs', $eobId, false),
+                self::DISMISSED, self::RESTORED => $changes->reviewed((int) $patient->id, 'medication-fills', (int) $fill->id),
+                default => null,
+            };
+
+            return $outcome;
         }, 3);
     }
 

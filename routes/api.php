@@ -28,6 +28,7 @@ use App\Http\Controllers\Api\V1\AgentMedicationFillController;
 use App\Http\Controllers\Api\V1\AgentNdcController;
 use App\Http\Controllers\Api\V1\AgentPatientController;
 use App\Http\Controllers\Api\V1\AgentReconciliationController;
+use App\Http\Controllers\Api\V1\AgentRecordRestoreController;
 use App\Http\Controllers\Api\V1\AgentRecordSearchController;
 use App\Http\Controllers\Api\V1\AgentRespiratoryEventController;
 use App\Http\Controllers\Api\V1\AgentTokenController;
@@ -64,6 +65,7 @@ use App\Http\Controllers\PHR\PhrPatientSearchController;
 use App\Http\Controllers\PHR\PhrReviewController;
 use App\Http\Controllers\PHR\PhrStructuredImportController;
 use App\Http\Controllers\PHR\ProcedureController as PHRProcedureController;
+use App\Http\Controllers\PHR\RecordHistoryController as PHRRecordHistoryController;
 use App\Http\Controllers\PHR\RespiratoryEventController as PHRRespiratoryEventController;
 use App\Http\Controllers\PHR\SinusEnrollmentController as PHRSinusEnrollmentController;
 use App\Http\Controllers\PHR\SinusSettingsController as PHRSinusSettingsController;
@@ -77,6 +79,7 @@ use App\Http\Middleware\GenAiRestHttpSecurityMiddleware;
 use App\Http\Middleware\PreventAgentApiResponseCaching;
 use App\Services\PHR\Encounters\PhrEncounterLinks;
 use App\Support\AgentApi\AgentClinicalResourceCatalog;
+use App\Support\AgentApi\AgentRecordSearchCatalog;
 use Bherila\GenAiLaravel\Mcp\Http\AttachmentController as GenAiAttachmentController;
 use Bherila\GenAiLaravel\Mcp\Http\McpApiController as GenAiMcpApiController;
 use Bherila\McpLaravelBridge\Http\GateOperation;
@@ -189,6 +192,10 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
             ->whereNumber('patient')
             ->middleware('throttle:agent-api');
         Route::operation('changes.list', [AgentRecordSearchController::class, 'changes'])
+            ->whereNumber('patient')
+            ->middleware('throttle:agent-api');
+        // Undo a delete (#468), under the delete scope of the record's type.
+        Route::operation('records.restore', [AgentRecordRestoreController::class, 'restore'])
             ->whereNumber('patient')
             ->middleware('throttle:agent-api');
 
@@ -489,6 +496,11 @@ Route::middleware(['web', 'auth'])
         Route::get('/patients/{patient}/review', [PhrReviewController::class, 'index'])->whereNumber('patient')->name('patients.review.index');
         Route::get('/patients/{patient}/review/summary', [PhrReviewController::class, 'summary'])->whereNumber('patient')->name('patients.review.summary');
         Route::get('/patients/{patient}/review/rejected', [PhrReviewController::class, 'rejected'])->whereNumber('patient')->name('patients.review.rejected');
+        // The History page (#468): what connected apps changed, and deleted records with a restore.
+        Route::get('/patients/{patient}/app-changes', [PHRRecordHistoryController::class, 'changes'])->whereNumber('patient')->name('patients.app-changes.index');
+        Route::get('/patients/{patient}/deleted-records', [PHRRecordHistoryController::class, 'deleted'])->whereNumber('patient')->name('patients.deleted-records.index');
+        Route::post('/patients/{patient}/deleted-records/{type}/{record}/restore', [PHRRecordHistoryController::class, 'restore'])
+            ->whereNumber(['patient', 'record'])->whereIn('type', AgentRecordSearchCatalog::ids())->name('patients.deleted-records.restore');
         Route::post('/patients/{patient}/review/records', [PhrReviewController::class, 'decideRecords'])->whereNumber('patient')->name('patients.review.records');
         Route::patch('/patients/{patient}', [PHRPatientController::class, 'update'])->whereNumber('patient')->name('patients.update');
         Route::delete('/patients/{patient}', [PHRPatientController::class, 'destroy'])->whereNumber('patient')->name('patients.destroy');

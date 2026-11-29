@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\AgentApiAudit;
+use App\Services\AgentApi\AgentRecordChangeRecorder;
 use Closure;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
@@ -22,6 +23,8 @@ class AuditAgentApiRequest
     {
         $startedAt = hrtime(true);
         $requestId = (string) Str::uuid();
+        // The change log rows this request writes carry its id (AgentRecordChangeRecorder).
+        $request->attributes->set(AgentRecordChangeRecorder::REQUEST_ATTRIBUTE, $requestId);
 
         try {
             $response = $next($request);

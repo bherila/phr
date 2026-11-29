@@ -3,6 +3,8 @@
 return [
     'mutation_digest_key' => env('AGENT_API_MUTATION_DIGEST_KEY'),
     'audit_retention_days' => (int) env('AGENT_API_AUDIT_RETENTION_DAYS', 365),
+    // How long the per-record log of what connected apps changed is kept (#468): two years.
+    'record_change_retention_days' => (int) env('AGENT_API_RECORD_CHANGE_RETENTION_DAYS', 730),
     'authentication_attempts_per_minute' => (int) env('AGENT_API_AUTH_ATTEMPTS_PER_MINUTE', 300),
     'token_exchange_attempts_per_minute' => (int) env('AGENT_API_TOKEN_EXCHANGE_ATTEMPTS_PER_MINUTE', 60),
     'authorization_attempts_per_minute' => (int) env('AGENT_API_AUTHORIZATION_ATTEMPTS_PER_MINUTE', 30),

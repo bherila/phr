@@ -6,6 +6,7 @@ import {
   FileText,
   FlaskConical,
   HeartPulse,
+  History,
   Image,
   type LucideIcon,
   Pill,
@@ -94,6 +95,7 @@ export const PHR_PAGES: Record<PhrPageId, PhrPageMeta> = {
   documents: { label: 'Documents', icon: FileText, keywords: ['documents', 'files', 'records', 'upload'], component: lazy(() => import('@/phr/documents/DocumentsPage')) },
   imaging: { label: 'Imaging', icon: Image, keywords: ['imaging', 'radiology', 'xray', 'mri', 'ct'], component: lazy(() => import('@/phr/imaging/ImagingPage')) },
   access: { label: 'Access', icon: Shield, keywords: ['access', 'sharing', 'permissions', 'caregivers'], component: lazy(() => import('@/phr/access/AccessPage')) },
+  history: { label: 'History', icon: History, keywords: ['history', 'deleted', 'restore', 'undelete', 'trash', 'connected apps', 'changes', 'audit'], component: lazy(() => import('@/phr/history/HistoryPage')) },
 }
 
 export const PHR_DETAILS: Record<PhrDetailId, PhrDetailMeta> = {
@@ -121,7 +123,7 @@ export const PHR_NAV_GROUPS: PhrPageId[][] = [
   ['review', 'summary', 'health-log'],
   ['labs', 'vitals', 'office-visits', 'medication-fills', 'conditions', 'procedures', 'immunizations', 'allergies'],
   ['documents', 'imaging'],
-  ['access'],
+  ['access', 'history'],
 ]
 
 /** The page whose sidebar item stands for `page`. */

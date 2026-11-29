@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Support\AgentApi\AgentApiUpdateWindow;
+use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentRecordCursor;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrMedicationCategory;
@@ -30,7 +31,10 @@ use Illuminate\Validation\Rule;
  */
 final class AgentRecordSearchController extends Controller
 {
-    public function __construct(private PhrPatientAccessService $accessService) {}
+    public function __construct(
+        private PhrPatientAccessService $accessService,
+        private AgentClinicalRecordVersion $versions,
+    ) {}
 
     public function search(Request $request, int $patient): JsonResponse
     {
@@ -239,7 +243,7 @@ final class AgentRecordSearchController extends Controller
      * @param  SearchDefinition  $definition
      * @param  array<string, mixed>  $validated
      * @param  RecordCursor|null  $cursor
-     * @return Collection<int, array{cursor: RecordCursor, payload: array{resource_type: string, id: int, patient_id: int, change_type: string, changed_at: string, data?: array<string, mixed>}}>
+     * @return Collection<int, array{cursor: RecordCursor, payload: array{resource_type: string, id: int, patient_id: int, change_type: string, changed_at: string, data?: array<string, mixed>, version?: string}}>
      */
     private function changesForType(
         string $type,
@@ -289,6 +293,10 @@ final class AgentRecordSearchController extends Controller
                     'change_type' => $lifecycle,
                     'changed_at' => Carbon::parse($eventAt)->toIso8601String(),
                 ];
+            if ($lifecycle === PhrRecordLifecycle::DELETED) {
+                // A deleted record's version is what records.restore takes (#468).
+                $payload['version'] = $this->versions->tombstone($type, $record);
+            }
             $records[] = ['cursor' => $projected['cursor'], 'payload' => $payload];
         }
 

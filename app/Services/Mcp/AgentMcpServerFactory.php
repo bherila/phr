@@ -309,6 +309,9 @@ final class AgentMcpServerFactory
         if (isset($available['clinical.delete']) || isset($available['documents.delete'])) {
             $details[] = 'The delete tools remove a record whoever wrote it, as PHR\'s own delete does: call one only when the person has asked for that record to be removed, with its current version, never to resolve a duplicate or because a newer import lacks the record; clinical_retract withdraws a claim this connection made in error. Patients cannot be deleted through this connection.';
         }
+        if (isset($available['records.restore'])) {
+            $details[] = 'records_restore brings back a deleted record, whoever deleted it, with the version its tombstone in changes_list carries: call it only when the person asked for that record back. It returns pending review.';
+        }
         if ($hasImportReview) {
             $details[] = 'Keep interpreted source data distinct from evidence, inspect staged proposals and existing records, and obtain explicit user approval before imports.review.';
         }

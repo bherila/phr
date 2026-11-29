@@ -3529,7 +3529,7 @@
             "delete": {
                 "operationId": "health_log_entries.delete",
                 "summary": "Delete one health log entry, whoever recorded it",
-                "description": "The browser's delete, for an agent: the entry is soft-deleted (deleted_at), leaves every list and read, and changes.list reports it as a deleted tombstone, which is what this answers with. Read it first (health_log_entries.get) and send its current version: an entry changed since is refused with 409. An entry already deleted, on its own or with its log, answers outcome unchanged, whatever version is sent. Requires clinical:read and clinical:delete.",
+                "description": "The browser's delete, for an agent: the entry is soft-deleted (deleted_at), leaves every list and read, and changes.list reports it as a deleted tombstone, which is what this answers with. Read it first (health_log_entries.get) and send its current version: an entry changed since is refused with 409. An entry already deleted answers outcome unchanged, whatever version is sent, while its log stands; once the log is deleted its entries went with it and this answers 404 (the log is locked before the entry, the order every log and entry write takes). Requires clinical:read and clinical:delete.",
                 "security": [
                     {
                         "oauth2": [
@@ -6234,6 +6234,73 @@
                 }
             }
         },
+        "/patients/{patient}/records/restore": {
+            "post": {
+                "operationId": "records.restore",
+                "summary": "Restore one deleted record",
+                "description": "Undoes a delete, whoever made it (an agent or a person in PHR), for any type changes.list follows. Name the record by resource_type and record_id and send the version its deleted tombstone carries (changes.list, or the delete's own answer): a record deleted again since is refused with 409. The record returns pending review, reappears in every read, and changes.list reports it as an upsert again; its links count again. A health log brings back the entries deleted with it, a prescription fill the medication its delete released, and an EOB is linked to fills again as a new import would be; restored_with names them. A restore that would break a rule a standing record relies on is refused with 409 and a reason, and changes nothing: name_reserved (a standing health log now has the name), external_id_taken, duplicate_file (a standing document from the same source has the same file), parent_deleted (an entry whose log is deleted: restore the log). A record that already stands answers outcome unchanged, whatever version is sent. Requires clinical:delete, or documents:delete for a document: restoring is granted with deleting.",
+                "security": [
+                    {
+                        "oauth2": [
+                            "clinical:delete"
+                        ]
+                    },
+                    {
+                        "oauth2": [
+                            "documents:delete"
+                        ]
+                    },
+                    {
+                        "apiToken": []
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RecordRestoreRequest"
+                            }
+                        }
+                    }
+                },
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PatientId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Record restored, or already standing",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/RecordRestoreResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/InsufficientScope"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "409": {
+                        "$ref": "#/components/responses/Conflict"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/InvalidRequest"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/patients/{patient}/records/search": {
             "get": {
                 "operationId": "records.search",
@@ -7676,6 +7743,11 @@
                     "data": {
                         "$ref": "#/components/schemas/RecordSummary",
                         "description": "Present for upsert only; omitted for retracted/deleted tombstones."
+                    },
+                    "version": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$",
+                        "description": "Present on deleted tombstones only: the version records.restore takes to undo the delete."
                     }
                 },
                 "additionalProperties": false
@@ -16884,7 +16956,8 @@
                     "id",
                     "patient_id",
                     "change_type",
-                    "changed_at"
+                    "changed_at",
+                    "version"
                 ],
                 "properties": {
                     "resource_type": {
@@ -16902,6 +16975,137 @@
                     "changed_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "version": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$",
+                        "description": "The tombstone's version: send it to records.restore to undo this delete."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "RecordRestoration": {
+                "type": "object",
+                "description": "The restored record as changes.list now reports it: an upsert again.",
+                "required": [
+                    "resource_type",
+                    "id",
+                    "patient_id",
+                    "change_type",
+                    "changed_at"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "type": "string"
+                    },
+                    "id": {
+                        "type": "integer"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "change_type": {
+                        "const": "upsert"
+                    },
+                    "changed_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "RecordRestoreRequest": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "record_id",
+                    "expected_version"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "type": "string",
+                        "enum": [
+                            "office-visits",
+                            "procedures",
+                            "immunizations",
+                            "medications",
+                            "medication-fills",
+                            "conditions",
+                            "allergies",
+                            "lab-results",
+                            "vitals",
+                            "episodes",
+                            "medication-transitions",
+                            "health-logs",
+                            "health-log-entries",
+                            "eobs",
+                            "documents"
+                        ]
+                    },
+                    "record_id": {
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    "expected_version": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$",
+                        "description": "The version the record's deleted tombstone carries (changes.list, or the delete's answer). A record deleted again since is refused with 409."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "RecordRestoreResponse": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "patient_id",
+                    "outcome",
+                    "version",
+                    "data",
+                    "restored_with"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "type": "string"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "outcome": {
+                        "type": "string",
+                        "enum": [
+                            "restored",
+                            "unchanged"
+                        ],
+                        "description": "unchanged: the record already stood."
+                    },
+                    "version": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$",
+                        "description": "The record's current version, as a read of it returns."
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/RecordRestoration"
+                    },
+                    "restored_with": {
+                        "type": "array",
+                        "description": "What came back with the record: a health log's entries deleted with it, the medication a fill's delete released.",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "resource_type",
+                                "id"
+                            ],
+                            "properties": {
+                                "resource_type": {
+                                    "type": "string"
+                                },
+                                "id": {
+                                    "type": "integer"
+                                }
+                            },
+                            "additionalProperties": false
+                        }
                     }
                 },
                 "additionalProperties": false

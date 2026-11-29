@@ -21,9 +21,14 @@ final readonly class AgentDeletionResult
         public int $id,
         public int $patientId,
         public Carbon $changedAt,
+        public string $version,
     ) {}
 
-    /** @return array{resource_type: string, id: int, patient_id: int, change_type: 'deleted', changed_at: string} */
+    /**
+     * The version is the tombstone's, which records.restore takes (#468).
+     *
+     * @return array{resource_type: string, id: int, patient_id: int, change_type: 'deleted', changed_at: string, version: string}
+     */
     public function tombstone(): array
     {
         return [
@@ -32,6 +37,7 @@ final readonly class AgentDeletionResult
             'patient_id' => $this->patientId,
             'change_type' => 'deleted',
             'changed_at' => $this->changedAt->toIso8601String(),
+            'version' => $this->version,
         ];
     }
 }

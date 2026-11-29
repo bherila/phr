@@ -12,6 +12,7 @@ use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\User;
 use App\Support\AgentApi\AgentApiScopes;
+use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -87,7 +88,7 @@ final class AgentApiChangeFeedCoverageTest extends TestCase
 
         $changes = $this->changes()->assertOk()->json('data');
         foreach ($records as $type => $id) {
-            $this->assertContains(['resource_type' => $type, 'id' => $id, 'patient_id' => $this->patient->id, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String()], $changes, $type);
+            $this->assertContains($this->tombstoneOf($type, $id, $this->patient->id), $changes, $type);
         }
         // Gone from search and the timeline.
         $this->assertSame([], $this->getJson("/api/v1/patients/{$this->patient->id}/timeline?".http_build_query(['resource_type' => self::TYPES]))->assertOk()->json('data'));
@@ -126,5 +127,19 @@ final class AgentApiChangeFeedCoverageTest extends TestCase
     private function changes(array $types = self::TYPES): TestResponse
     {
         return $this->getJson("/api/v1/patients/{$this->patient->id}/changes?".http_build_query(['resource_type' => $types]));
+    }
+
+    /**
+     * A deleted record's tombstone as changes.list and the delete answer report it, with the
+     * version records.restore takes (#468).
+     *
+     * @return array<string, mixed>
+     */
+    private function tombstoneOf(string $type, int $id, int $patientId): array
+    {
+        $record = AgentRecordSearchCatalog::definition($type)['model']::withTrashed()->findOrFail($id);
+
+        return ['resource_type' => $type, 'id' => $id, 'patient_id' => $patientId, 'change_type' => 'deleted', 'changed_at' => now()->toIso8601String(),
+            'version' => app(AgentClinicalRecordVersion::class)->tombstone($type, $record)];
     }
 }

@@ -4,6 +4,7 @@ namespace App\Services\PHR\Encounters;
 
 use App\Models\PhrEpisode;
 use App\Models\PhrOfficeVisit;
+use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -46,8 +47,12 @@ final class PhrEpisodeLinks
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+            if ($inserted === 0) {
+                return self::UNCHANGED;
+            }
+            app(AgentRecordChangeRecorder::class)->link($patientId, 'episodes', $episodeId, 'office-visits', $visitId, true);
 
-            return $inserted > 0 ? self::LINKED : self::UNCHANGED;
+            return self::LINKED;
         });
     }
 
@@ -55,13 +60,19 @@ final class PhrEpisodeLinks
     {
         PhrEpisode::query()->where('patient_id', $patientId)->findOrFail($episodeId);
 
-        $deleted = DB::table('phr_episode_encounters')
-            ->where('patient_id', $patientId)
-            ->where('episode_id', $episodeId)
-            ->where('office_visit_id', $visitId)
-            ->delete();
+        return DB::transaction(function () use ($patientId, $episodeId, $visitId): string {
+            $deleted = DB::table('phr_episode_encounters')
+                ->where('patient_id', $patientId)
+                ->where('episode_id', $episodeId)
+                ->where('office_visit_id', $visitId)
+                ->delete();
+            if ($deleted === 0) {
+                return self::UNCHANGED;
+            }
+            app(AgentRecordChangeRecorder::class)->link($patientId, 'episodes', $episodeId, 'office-visits', $visitId, false);
 
-        return $deleted > 0 ? self::UNLINKED : self::UNCHANGED;
+            return self::UNLINKED;
+        });
     }
 
     /**

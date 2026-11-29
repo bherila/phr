@@ -52,7 +52,7 @@ final class AgentMcpToolsets
 
     /** Every toolset, in the order toolsets.list shows them, with its description. */
     public const array TOOLSETS = [
-        'clinical_writes' => 'Write clinical records: upsert, update, resolve external IDs, retract or delete allergies, conditions, immunizations, lab results, procedures and vitals, and list evidence links.',
+        'clinical_writes' => 'Write clinical records: upsert, update, resolve external IDs, retract or delete allergies, conditions, immunizations, lab results, procedures and vitals, restore any deleted record, and list evidence links.',
         'patients' => 'Create or update patient profiles.',
         'documents' => 'List, read and edit documents and notes, store markdown notes, upload files (signed or small uploads) and create download access.',
         'medications' => 'Medications, prescription fills and medication transitions, with NDC lookup and search and FDA drug labels.',
@@ -74,6 +74,8 @@ final class AgentMcpToolsets
     private const array RESOURCES = [
         'clinical' => 'clinical_writes',
         'evidence' => 'clinical_writes',
+        // records.restore; records.search is a core tool.
+        'records' => 'clinical_writes',
         'patients' => 'patients',
         'documents' => 'documents',
         'medications' => 'medications',

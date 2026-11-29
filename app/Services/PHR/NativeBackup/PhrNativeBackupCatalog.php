@@ -378,6 +378,18 @@ final class PhrNativeBackupCatalog
                     'related_document_id' => self::record('phr_documents', true),
                 ],
             ],
+            // What connected apps changed (#468): which app, what it did to which type of
+            // record, when, and for whom. The record ids name rows of several tables by type,
+            // which an archive cannot carry as a relationship, so they are left out: a restored
+            // row says what happened but not to which record.
+            'phr_agent_record_changes' => [
+                'patient_column' => 'patient_id',
+                'relationships' => ['acting_user_id' => self::actor(true)],
+                'excluded_columns' => [
+                    'record_id' => 'A record id of the table resource_type names; ids are not portable, and restore leaves it null.',
+                    'related_record_id' => 'A record id of the table related_resource_type names; restore leaves it null.',
+                ],
+            ],
         ];
     }
 

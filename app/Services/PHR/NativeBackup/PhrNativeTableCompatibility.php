@@ -66,6 +66,8 @@ final class PhrNativeTableCompatibility
         'episodes' => ['phr_episodes', 'phr_episode_encounters'],
         // What happened to each home medication during a stay (#414).
         'medication_transitions' => ['phr_medication_transitions'],
+        // What connected apps changed, record by record (#468).
+        'agent_record_changes' => ['phr_agent_record_changes'],
     ];
 
     /**

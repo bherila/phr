@@ -8,6 +8,7 @@ use App\Models\PhrMedication;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatientVital;
 use App\Models\PhrProcedure;
+use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -52,6 +53,15 @@ final class PhrEncounterLinks
         'vitals' => 'vital',
         'medications' => 'medication',
         'procedures' => 'procedure',
+    ];
+
+    /** Link type => the resource type a connected app's change to it is recorded under (#468). */
+    private const array RECORDED_AS = [
+        'lab-result' => 'lab-results',
+        'vital' => 'vitals',
+        'medication' => 'medications',
+        'procedure' => 'procedures',
+        'document' => 'documents',
     ];
 
     /** @return list<string> */
@@ -122,6 +132,7 @@ final class PhrEncounterLinks
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+            app(AgentRecordChangeRecorder::class)->link($patientId, self::RECORDED_AS[$type], $recordId, 'office-visits', $visitId, true);
 
             return self::LINKED;
         });
@@ -132,13 +143,19 @@ final class PhrEncounterLinks
         $definition = self::definition($type);
         PhrOfficeVisit::query()->where('patient_id', $patientId)->findOrFail($visitId);
 
-        $deleted = DB::table($definition['table'])
-            ->where('patient_id', $patientId)
-            ->where('office_visit_id', $visitId)
-            ->where($definition['column'], $recordId)
-            ->delete();
+        return DB::transaction(function () use ($patientId, $visitId, $type, $recordId, $definition): string {
+            $deleted = DB::table($definition['table'])
+                ->where('patient_id', $patientId)
+                ->where('office_visit_id', $visitId)
+                ->where($definition['column'], $recordId)
+                ->delete();
+            if ($deleted === 0) {
+                return self::UNCHANGED;
+            }
+            app(AgentRecordChangeRecorder::class)->link($patientId, self::RECORDED_AS[$type], $recordId, 'office-visits', $visitId, false);
 
-        return $deleted > 0 ? self::UNLINKED : self::UNCHANGED;
+            return self::UNLINKED;
+        });
     }
 
     /**

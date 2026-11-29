@@ -87,6 +87,7 @@ final class WriteResponseMatchesReadTest extends TestCase
         'agent-api.v1.health-log-entries.destroy' => 'a deleted entry leaves every read; AgentApiRecordDeletionTest pins that the response is its changes.list tombstone',
         'agent-api.v1.respiratory-events.batch-destroy' => 'returns per-event batch results',
         'agent-api.v1.mcp.session.delete' => 'MCP transport session, not a record',
+        'phr.patients.deleted-records.restore' => 'returns a restore receipt; AgentRecordRestoreTest reads the restored record back from the History page and the agent API',
         'agent-api.v1.oauth-consent.destroy' => 'revokes a consent, not a record',
         'agent-api.v1.oauth-patient-consent.destroy' => 'revokes a consent, not a record',
         'agent-api.v1.oauth-token.destroy' => 'revokes a token, not a record',
@@ -302,10 +303,37 @@ final class WriteResponseMatchesReadTest extends TestCase
         }
     }
 
+    /**
+     * records.restore (#468) answers with the restored record's changes.list entry and its
+     * version: what changes.list and a read of the record then return.
+     */
+    public function test_a_restore_response_matches_the_later_reads(): void
+    {
+        $actor = $this->createUser();
+        $patient = $this->patientOwnedBy($actor);
+        $this->actingAs($actor, 'web');
+        $id = (int) $this->postJson("/api/phr/patients/{$patient->id}/conditions", ['name' => 'Synthetic condition'])->assertCreated()->json('condition.id');
+        $this->deleteJson("/api/phr/patients/{$patient->id}/conditions/{$id}")->assertNoContent();
+        Passport::actingAs($actor, [AgentApiScopes::CLINICAL_READ, AgentApiScopes::CLINICAL_DELETE], 'api', $this->oauthClient());
+        $changes = "/api/v1/patients/{$patient->id}/changes?resource_type[]=conditions";
+        $tombstone = $this->getJson($changes)->assertOk()->json('data.0');
+        $this->travel(1)->seconds();
+
+        $restored = $this->postJson("/api/v1/patients/{$patient->id}/records/restore", [
+            'resource_type' => 'conditions', 'record_id' => $id, 'expected_version' => $tombstone['version'],
+        ])->assertOk()->json();
+
+        $entry = $this->getJson($changes)->assertOk()->json('data.0');
+        $this->assertSame($restored['data'], array_intersect_key($entry, $restored['data']));
+        $this->assertSame($restored['version'], $this->getJson("/api/v1/patients/{$patient->id}/conditions/{$id}")->assertOk()->json('data.version'));
+    }
+
     public function test_every_write_route_is_covered_or_excused(): void
     {
-        // The agent update routes are exercised by the agentWrites cases that carry a patch.
+        // The agent update routes are exercised by the agentWrites cases that carry a patch,
+        // and records.restore by test_a_restore_response_matches_the_later_reads.
         $covered = [
+            'agent-api.v1.records.restore' => true,
             'agent-api.v1.clinical.update' => true,
             'agent-api.v1.documents.update' => true,
             'agent-api.v1.patients.update' => true,

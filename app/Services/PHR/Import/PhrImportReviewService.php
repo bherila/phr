@@ -6,6 +6,7 @@ use App\DataTransferObjects\PHR\ImportReviewResult;
 use App\GenAiProcessor\Models\GenAiImportJob;
 use App\Models\PhrDocument;
 use App\Models\PhrPatient;
+use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Services\PHR\DataHub\PhrPatientArtifactWriteGuard;
 use App\Support\PHR\PhrReviewStatus;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -55,6 +56,7 @@ final readonly class PhrImportReviewService
             );
             $target->result->markImported();
             $this->finishJobWhenReviewed($target->job);
+            app(AgentRecordChangeRecorder::class)->importDecision((int) $lockedPatient->id, (int) $target->result->getKey(), true);
 
             return new ImportReviewResult($target->result->refresh(), $import, ImportReviewResult::ACCEPTED);
         });
@@ -73,6 +75,7 @@ final readonly class PhrImportReviewService
 
             $target->result->markSkipped();
             $this->finishJobWhenReviewed($target->job);
+            app(AgentRecordChangeRecorder::class)->importDecision((int) $lockedPatient->id, (int) $target->result->getKey(), false);
 
             return new ImportReviewResult($target->result->refresh(), new PhrImportResult, ImportReviewResult::REJECTED);
         });

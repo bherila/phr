@@ -36,6 +36,7 @@ export type PhrPageId =
   | 'documents'
   | 'imaging'
   | 'access'
+  | 'history'
 
 export type PhrDetailId =
   | 'lab-panel-detail'
@@ -90,6 +91,7 @@ export const PHR_PAGE_IDS: readonly PhrPageId[] = [
   'documents',
   'imaging',
   'access',
+  'history',
 ]
 
 const SECTION_PATHS: Record<PhrSection, string> = {

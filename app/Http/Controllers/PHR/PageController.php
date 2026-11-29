@@ -34,6 +34,7 @@ class PageController extends Controller
         'documents',
         'imaging',
         'access',
+        'history',
     ];
 
     public function __construct(

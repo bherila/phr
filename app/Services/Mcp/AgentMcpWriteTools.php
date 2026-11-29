@@ -144,6 +144,16 @@ final readonly class AgentMcpWriteTools
         return $this->api->clinicalDelete($patient_id, $resource_type, $record_id, $expected_version)->toArray();
     }
 
+    /** @return array<string, mixed> */
+    public function recordsRestore(
+        string $resource_type,
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $record_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+    ): array {
+        return $this->api->recordRestore($patient_id, $resource_type, $record_id, $expected_version)->toArray();
+    }
+
     /**
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>

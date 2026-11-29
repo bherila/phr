@@ -73,6 +73,15 @@ Read the patient's existing records before every write.
   record, whoever wrote it, exactly as deleting it in PHR does, and a repeat
   answers `unchanged`. A deleted EOB is not imported or written again. Never
   delete to tidy up a duplicate or a record a newer import lacks.
+- **Restoring:** only when the person asks for a deleted record back.
+  records.restore takes the record's `resource_type`, `record_id` and the
+  `version` its deleted tombstone carries in `changes.list` (or in the delete's
+  answer); it needs the same delete access (`clinical:delete`, or
+  `documents:delete` for a document). The record comes back pending review with
+  its links; a health log brings back its entries. If PHR refuses it (a reused
+  log name, a file another document now holds, an entry whose log is deleted),
+  tell the person why; a repeat answers `unchanged`. The person sees what you
+  changed, and can restore what was deleted, on the patient's History page.
 - **Patients:** editing a patient's details (patients.update, with its current
   `version`) needs `patients:write`. Deleting a patient is never available to
   you: the owner does it in PHR.

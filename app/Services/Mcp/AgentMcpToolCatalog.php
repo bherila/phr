@@ -406,6 +406,14 @@ final class AgentMcpToolCatalog
             effect: Effect::Destructive,
         );
 
+        $operations[] = $this->write(
+            'records.restore',
+            'Restore a deleted record',
+            'Bring back one deleted record of any type changes_list follows (resource_type, record_id), whoever deleted it, a person in PHR included. Send the version its deleted tombstone carries (from changes_list, or from the delete\'s answer). The record returns pending review, reappears in reads, and changes_list reports it as an upsert; its links count again. A health log brings back the entries deleted with it, a fill the medication its delete released; restored_with names them. Call it only when the person asked for this record back. A restore that would clash with a standing record (a health log name since reused, an import identity or a file another record now holds, an entry whose log is deleted) is refused and changes nothing. A record that already stands answers outcome unchanged; a stale version is refused, so read changes_list again. Needs clinical:delete, or documents:delete for a document.',
+            [$writes, 'recordsRestore'],
+            new WriteSafety(expectedVersion: true, confirm: true, note: 'Only when the person asked for this record back.'),
+        );
+
         foreach (AgentClinicalResourceCatalog::writableIds() as $resource) {
             $title = ucwords(str_replace('-', ' ', $resource));
             $isFill = $resource === 'medication-fills';

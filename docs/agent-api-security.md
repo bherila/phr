@@ -297,7 +297,8 @@ sent, so a retry after a lost response settles; that answer discloses only the
 tombstone the change feed already shows.
 
 Health logs and their entries are soft-deleted too (#444): `health_logs.delete` and
-`health_log_entries.delete` answer with a tombstone, a repeat answers `unchanged`, and a
+`health_log_entries.delete` answer with a tombstone, a repeat answers `unchanged` (an
+entry of a deleted log answers 404: the delete locks the log first, then the entry), and a
 log takes every entry still in it with it, at the same moment, so `changes.list` reports
 a tombstone for each. A log's name is unique for its patient among standing logs only:
 the unique index is `(patient_id, name, name_reserved)`, where `name_reserved` is true
@@ -328,6 +329,42 @@ its links exactly as they were:
 - a new link to the claim or one of its lines is refused, and the same claim is not
   brought back: `eobs.upsert` and `eobs.import` answer 409 for it, by external ID,
   fingerprint or claim number, and the console importers skip it.
+
+### What connected apps changed, and restoring deleted records (#468)
+
+Every record a connected app creates, updates, deletes, restores or retracts, every link
+it makes or removes, and every review decision it relays (an import proposal accepted or
+rejected, a fill's answer about its claim) is written to `phr_agent_record_changes`: one
+row per record per request, naming the patient, the record's type and id, the action, the
+OAuth client (and its name at the time), the person whose grant it used, the record's
+opaque version before and after, and the request id `agent_api_audits` carries. No
+clinical value is stored. The rows are written by the records' own model events (links
+and decisions by the services that make them), so inside the write's transaction: a write
+that is refused (403, 404, 409, 422) or rolls back leaves none. Only requests that came in
+through the agent API are recorded, never a person's browser change, a queued job or a
+console command. A save that leaves the record's version as it was (a touch) is not a
+change. A health log's delete is one row for the log; the entries deleted with it share
+its `deleted_at`, which is how they are attributed to it and brought back with it.
+`phr:agent-api:prune-record-changes` (daily) deletes rows older than
+`AGENT_API_RECORD_CHANGE_RETENTION_DAYS` (730 by default). A native backup carries the rows
+without their record ids, which are not portable.
+
+A deleted tombstone in `changes.list` (and a delete's answer) now carries a `version`: a
+keyed hash of the type, id and deletion time, so it changes when a restored record is
+deleted again. `records.restore` (`POST /patients/{patient}/records/restore`) takes the
+type, id and that version and undoes the delete, whoever made it. Restoring is granted
+with deleting: `clinical:delete` for every type but documents, `documents:delete` for a
+document (the operation accepts either scope and the route checks the one the type
+needs). It needs edit access to the patient, as every write does; a viewer is refused
+and another patient's id answers 404. A restored record returns pending review,
+reappears in every read and in `changes.list` as an upsert; its links were never removed,
+so they count again. A health log brings back the entries deleted with it, a fill the
+medication its delete released, and an EOB's claim linking runs again as for an import.
+A restore that would clash with a standing record is refused with 409 and a `reason`,
+changing nothing: `name_reserved`, `external_id_taken`, `duplicate_file`, or
+`parent_deleted` (an entry whose log is deleted). A record that already stands answers
+`unchanged`. People who can edit the patient restore from its History page, which also
+lists the change rows; the browser restore is not itself recorded as an app's change.
 
 `changes.list`, `records.search` and `timeline.list` follow EOBs, medication transitions,
 health logs and health log entries as well as the clinical types; `resource_type` takes

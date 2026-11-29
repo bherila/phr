@@ -7,6 +7,7 @@ use App\GenAiProcessor\Models\GenAiImportJob;
 use App\GenAiProcessor\Models\GenAiImportResult;
 use App\Jobs\PHR\IntakeEhiUploadJob;
 use App\Models\AgentApiAudit;
+use App\Models\PhrAgentRecordChange;
 use App\Models\PhrCondition;
 use App\Models\PhrDocument;
 use App\Models\PhrEhiUpload;
@@ -334,6 +335,15 @@ final class AgentApiStructuredImportTest extends TestCase
         $this->postJson("/api/v1/patients/{$patient->id}/imports/{$job->id}/results/{$rejected->id}/review", [
             'action' => 'reject',
         ])->assertOk()->assertJsonPath('outcome', 'unchanged');
+
+        // Each decision is in the connected app's change log once, with the record it created (#468).
+        $changes = PhrAgentRecordChange::query()->orderBy('id')->get()
+            ->map(static fn (PhrAgentRecordChange $change): array => [$change->resource_type, $change->record_id, $change->action, $change->client_name])->all();
+        $this->assertSame([
+            ['lab-results', (int) PhrLabResult::query()->sole()->id, 'created', 'Synthetic Review Client'],
+            ['import-results', (int) $accepted->id, 'import_accepted', 'Synthetic Review Client'],
+            ['import-results', (int) $rejected->id, 'import_rejected', 'Synthetic Review Client'],
+        ], $changes);
 
         $this->postJson("/api/v1/patients/{$patient->id}/imports/{$job->id}/results/{$otherResult->id}/review", [
             'action' => 'reject',

@@ -19,6 +19,7 @@ Schedule::command('phr:uptime:run-task', ['phr:ehi-uploads:purge'])->daily()->wi
 Schedule::command('phr:uptime:run-task', ['phr:data-hub:prune-audits'])->daily()->withoutOverlapping(30);
 Schedule::command('phr:uptime:run-task', ['phr:agent-api:prune-audits'])->daily()->withoutOverlapping(30);
 Schedule::command('phr:uptime:run-task', ['phr:agent-api:prune-oauth-credentials'])->daily()->withoutOverlapping(30);
+Schedule::command('phr:uptime:run-task', ['phr:agent-api:prune-record-changes'])->daily()->withoutOverlapping(30);
 Schedule::command('phr:uptime:run-task', ['genai:requeue-stale'])->everyFiveMinutes()->withoutOverlapping(10);
 // An external request that no import job references can never be claimed, so
 // it is swept even when the inline cancellation that should have removed it
