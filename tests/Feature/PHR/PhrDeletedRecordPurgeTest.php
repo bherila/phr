@@ -2,31 +2,42 @@
 
 namespace Tests\Feature\PHR;
 
+use App\Models\PhrCondition;
 use App\Models\PhrDocument;
+use App\Models\PhrHealthLog;
+use App\Models\PhrHealthLogEntry;
+use App\Models\PhrNativeBackup;
 use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\User;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
+use App\Services\PHR\NativeBackup\PhrNativeRestorePresenter;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
 use App\Services\PHR\Records\PhrDeletedRecordPurger;
 use App\Services\Uptime\UptimeJobCatalog;
+use App\Support\AgentApi\AgentApiScopes;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Database\Events\TransactionCommitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Laravel\Passport\Client;
+use Laravel\Passport\Passport;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
+use Tests\Concerns\ConfiguresPassportKeys;
 use Tests\Support\UsesObjectStoreDisks;
 use Tests\TestCase;
 
@@ -38,6 +49,7 @@ use Tests\TestCase;
  */
 final class PhrDeletedRecordPurgeTest extends TestCase
 {
+    use ConfiguresPassportKeys;
     use RefreshDatabase;
     use UsesObjectStoreDisks;
 
@@ -401,9 +413,8 @@ final class PhrDeletedRecordPurgeTest extends TestCase
     }
 
     /**
-     * A native backup written while a record was deleted, restored after the window: the
-     * record comes back as the archive held it, deleted, and is removed for good straight
-     * after, so it is never resurrected.
+     * A native backup written while a record was deleted, restored after the record was
+     * purged: the purge stands (#478), so the record is not recreated and the plan says so.
      */
     public function test_restoring_an_older_backup_does_not_resurrect_a_record_past_the_window(): void
     {
@@ -414,16 +425,209 @@ final class PhrDeletedRecordPurgeTest extends TestCase
         $this->artisan('phr:deleted-records:purge')->assertSuccessful();
         $this->assertFalse(DB::table('phr_conditions')->where('id', $deleted)->exists());
 
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_conditions']);
+        $this->assertSame(1, $attempt->plan_counts_json['purged']);
+        $this->assertSame([$standing], DB::table('phr_conditions')->where('patient_id', $this->patient->id)->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+    }
+
+    /**
+     * A backup taken while the records stood, restored after they were deleted and purged:
+     * the purge takes priority (#478). Neither the records nor the rows that existed only for
+     * them (a log's entry, a document's file) come back, and the person is told how many.
+     */
+    public function test_a_backup_taken_before_records_were_deleted_does_not_bring_them_back_once_purged(): void
+    {
+        $standing = $this->record('conditions', null);
+        $condition = $this->record('conditions', null);
+        $log = $this->record('health-logs', null);
+        $entry = $this->entry($log, null);
+        $document = $this->record('documents', null);
+        $path = (string) DB::table('phr_documents')->where('id', $document)->value('storage_path');
+        $archive = $this->archiveCopy();
+        PhrCondition::query()->findOrFail($condition)->delete();
+        PhrHealthLog::query()->findOrFail($log)->delete();
+        PhrDocument::query()->findOrFail($document)->delete();
+        $this->travel(31)->days();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertSame(4, DB::table('phr_purged_records')->count(), 'The condition, the log, its entry and the document.');
+        Storage::disk(PhrDocument::STORAGE_DISK)->assertMissing($path);
+
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(4, $attempt->plan_counts_json['purged'], 'None of the four is recreated.');
+        $this->assertSame(['create' => 0, 'skip' => 0, 'block' => 0, 'bytes' => 0], $attempt->plan_counts_json['artifacts']);
+        $this->assertSame(4, app(PhrNativeRestorePresenter::class)->payload($attempt)['purged_count']);
+        $this->assertSame([$standing], DB::table('phr_conditions')->where('patient_id', $this->patient->id)->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+        $this->assertSame(0, DB::table('phr_health_logs')->where('patient_id', $this->patient->id)->count());
+        $this->assertFalse(DB::table('phr_health_log_entries')->where('id', $entry)->exists());
+        $this->assertSame(0, DB::table('phr_documents')->where('patient_id', $this->patient->id)->count());
+        Storage::disk(PhrDocument::STORAGE_DISK)->assertMissing($path);
+        $this->assertSame(4, DB::table('phr_purged_records')->count());
+    }
+
+    /**
+     * A patient whose native backup is being built is left alone, as patient deletion is:
+     * the build reads documents' objects after its snapshot (#478). A build lost with its
+     * worker (older than the lease) holds nothing.
+     */
+    public function test_a_patient_whose_native_backup_is_being_built_is_skipped(): void
+    {
+        $other = $this->patientFor($this->owner);
+        $waiting = $this->record('conditions', now()->subDays(31));
+        $elsewhere = $this->record('conditions', now()->subDays(31), $other);
+        PhrNativeBackup::query()->create([
+            'patient_id' => $this->patient->id, 'requested_by_user_id' => $this->owner->id, 'status' => PhrNativeBackup::STATUS_PROCESSING,
+            'schema_version' => 1, 'storage_disk' => 'phr_exports',
+        ]);
+
+        $this->assertSame(1, app(PhrDeletedRecordPurger::class)->run(dryRun: true)['conditions']['waiting']);
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertTrue(DB::table('phr_conditions')->where('id', $waiting)->exists());
+        $this->assertFalse(DB::table('phr_conditions')->where('id', $elsewhere)->exists());
+
+        $this->travel(PhrNativeBackup::BUILD_LEASE_MINUTES + 1)->minutes();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertFalse(DB::table('phr_conditions')->where('id', $waiting)->exists(), 'A build past its lease holds nothing.');
+    }
+
+    /**
+     * The purge runs while a backup is being built, after its snapshot read the documents and
+     * before it reads their files: it leaves the patient alone, so the backup still holds the
+     * due document's file, and the next run, once the build is done, purges it.
+     */
+    public function test_a_purge_during_a_backup_build_leaves_the_files_it_reads(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $path = (string) DB::table('phr_documents')->where('id', $document)->value('storage_path');
+        $backups = app(PhrNativeBackupService::class);
+        $backup = $backups->createQueuedBackup($this->patient, (int) $this->owner->id);
+        $snapshotRead = false;
+        $during = null;
+        DB::listen(static function (QueryExecuted $query) use (&$snapshotRead): void {
+            if (str_contains(self::unquoted($query->sql), 'from phr_documents')) {
+                $snapshotRead = true;
+            }
+        });
+        Event::listen(TransactionCommitted::class, static function () use (&$snapshotRead, &$during): void {
+            if ($snapshotRead && $during === null) {
+                $during = [];
+                $during = app(PhrDeletedRecordPurger::class)->run();
+            }
+        });
+
+        $ready = $backups->generate($backup);
+
+        $this->assertIsArray($during);
+        $this->assertSame([0, 1], [$during['documents']['purged'], $during['documents']['waiting']]);
+        $this->assertSame(PhrNativeBackup::STATUS_READY, $ready->status, (string) $ready->failure_category);
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists());
+        Storage::disk(PhrDocument::STORAGE_DISK)->assertMissing($path);
+    }
+
+    /**
+     * A backup admitted after the purge listed the patient's record and before its turn: the
+     * purge re-reads the patient's backups under the patient lock and leaves the record.
+     */
+    public function test_a_backup_admitted_after_the_record_was_listed_holds_it(): void
+    {
+        $condition = $this->record('conditions', now()->subDays(31));
+        $admitted = false;
+        DB::listen(function (QueryExecuted $query) use (&$admitted): void {
+            if (! $admitted && str_starts_with(self::unquoted($query->sql), 'select phr_conditions.id from phr_conditions')) {
+                $admitted = true;
+                DB::table('phr_native_backups')->insert([
+                    'patient_id' => $this->patient->id, 'requested_by_user_id' => $this->owner->id, 'status' => PhrNativeBackup::STATUS_PROCESSING,
+                    'schema_version' => 1, 'storage_disk' => 'phr_exports', 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        });
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertTrue($admitted);
+        $this->assertTrue(DB::table('phr_conditions')->where('id', $condition)->exists());
+        $this->assertSame(0, DB::table('phr_purged_records')->count());
+    }
+
+    /**
+     * A standing fill that listed a purged document among its evidence moves (#478), so a
+     * client syncing with changes.list from before the purge reads it again, without the
+     * document. A fill whose evidence the purge did not touch does not move.
+     */
+    public function test_a_fill_whose_document_evidence_is_purged_appears_in_changes_list(): void
+    {
+        $this->configurePassportKeys();
+        $fill = $this->record('medication-fills', null);
+        $untouched = $this->record('medication-fills', null);
+        $document = $this->record('documents', now()->subDays(31));
+        $this->evidence($fill, ['document_id' => $document, 'source_kind' => 'receipt']);
+        $this->evidence($untouched, ['source_kind' => 'label']);
+        $client = Client::query()->create([
+            'name' => 'Synthetic Assistant', 'secret' => null, 'provider' => 'users',
+            'redirect_uris' => ['https://client.example.test/callback'], 'grant_types' => ['authorization_code', 'refresh_token'], 'revoked' => false,
+        ]);
+        Passport::actingAs($this->owner, [AgentApiScopes::CLINICAL_READ], 'api', $client);
+        $fillUrl = "/api/v1/patients/{$this->patient->id}/medication-fills/{$fill}";
+        $this->assertSame([$document], $this->getJson($fillUrl)->assertOk()->json('data.evidence_document_ids'));
+        $since = now()->subMinute()->toIso8601String();
+        $changes = fn (): array => $this->getJson("/api/v1/patients/{$this->patient->id}/changes?".http_build_query([
+            'resource_type' => ['medication-fills'], 'updated_after' => $since,
+        ]))->assertOk()->json('data');
+        $this->assertSame([], $changes());
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists());
+        $this->assertSame([[$fill, 'upsert']], array_map(static fn (array $change): array => [$change['id'], $change['change_type']], $changes()));
+        $this->assertSame([], $this->getJson($fillUrl)->assertOk()->json('data.evidence_document_ids'));
+    }
+
+    /**
+     * A deletion's identity (#476) is part of the record: a native backup carries it, and a
+     * log restored from one still knows which entries went with its delete.
+     */
+    public function test_a_deletion_identity_round_trips_through_a_native_backup(): void
+    {
+        $log = $this->record('health-logs', null);
+        $alone = $this->entry($log, null);
+        $with = $this->entry($log, null);
+        PhrHealthLogEntry::query()->findOrFail($alone)->delete();
+        PhrHealthLog::query()->findOrFail($log)->delete();
+        $deletion = (string) DB::table('phr_health_logs')->where('id', $log)->value('deletion_id');
+        $this->assertTrue(Str::isUuid($deletion));
+        $this->assertSame($deletion, DB::table('phr_health_log_entries')->where('id', $with)->value('deletion_id'));
+        $this->assertNotSame($deletion, DB::table('phr_health_log_entries')->where('id', $alone)->value('deletion_id'));
+        $archive = $this->archiveCopy();
+        // The rows are lost; their identities stay, so the restore recreates them.
+        DB::table('phr_health_log_entries')->where('health_log_id', $log)->delete();
+        DB::table('phr_health_logs')->where('id', $log)->delete();
+
+        $this->restoreArchive($archive);
+
+        $newLog = (int) DB::table('phr_health_logs')->where('patient_id', $this->patient->id)->value('id');
+        $this->assertSame($deletion, DB::table('phr_health_logs')->where('id', $newLog)->value('deletion_id'));
+        $newWith = (int) DB::table('phr_health_log_entries')->where('health_log_id', $newLog)->where('deletion_id', $deletion)->value('id');
+        $this->assertGreaterThan(0, $newWith);
+        $this->restore('health-logs', $newLog)->assertOk()->assertJsonPath('restored_with', [['resource_type' => 'health-log-entries', 'id' => $newWith]]);
+        $this->assertSame(1, DB::table('phr_health_log_entries')->where('health_log_id', $newLog)->whereNotNull('deleted_at')->count(), 'The entry deleted on its own stays deleted.');
+    }
+
+    /** Preview and apply an archive for the owner, asserting it completes unblocked. */
+    private function restoreArchive(string $archive): PhrNativeRestoreAttempt
+    {
         $service = app(PhrNativeRestoreService::class);
         $attempt = $service->preview($service->createPreview(new UploadedFile($archive, 'synthetic-native.zip', 'application/zip', null, true), (int) $this->owner->id, false));
         $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
-        $this->assertSame(['create' => 1, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_conditions']);
+        $this->assertSame([], $attempt->plan_counts_json['blockers']);
         $attempt->update(['status' => PhrNativeRestoreAttempt::STATUS_PENDING]);
         $service->apply($attempt->refresh());
-
-        $this->assertSame(PhrNativeRestoreAttempt::STATUS_COMPLETED, $attempt->refresh()->status);
-        $this->assertSame([$standing], DB::table('phr_conditions')->where('patient_id', $this->patient->id)->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_COMPLETED, $attempt->refresh()->status, (string) $attempt->failure_category);
         @unlink($archive);
+
+        return $attempt;
     }
 
     /** A statement as every driver writes it, whatever its identifier quotes. */

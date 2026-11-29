@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\GenAiProcessor\Models\GenAiImportJob;
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrDocumentSource;
 use App\Support\PHR\PhrDocumentType;
@@ -14,7 +15,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
 /**
@@ -62,7 +62,7 @@ class PhrDocument extends Model
 {
     use HasPublicId;
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     /**
      * Every allowed value of `document_type`, enforced on save; see PhrDocumentType.

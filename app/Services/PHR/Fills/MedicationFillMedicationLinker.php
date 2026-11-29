@@ -292,15 +292,19 @@ class MedicationFillMedicationLinker
     /**
      * An entry this linker made that nobody has touched, still waiting for review, and
      * that no live fill uses any more is withdrawn; anything a person reviewed or edited,
-     * or other fills use, stays. Editing bumps updated_at (the linker never writes to the
-     * entry after creating it), so a later updated_at means a person's changes are in it.
+     * or other fills use, stays. An edit of the entry's content sets edited_at
+     * (PhrMedication); a restore or a retraction moves only updated_at, so an entry
+     * brought back with its fill is still cleaned up once that fill goes again (#476).
+     *
+     * When the fill itself was deleted, the entry goes as part of the fill's deletion
+     * (deleteWith()), so restoring the fill brings back exactly the entry its delete took.
      */
     private function discardIfOrphan(PhrMedication $medication, PhrMedicationFill $fill): void
     {
         if ($medication->import_source !== self::IMPORT_SOURCE || $medication->review_status !== PhrReviewStatus::PENDING) {
             return;
         }
-        if ($medication->updated_at !== null && $medication->created_at !== null && $medication->updated_at->gt($medication->created_at)) {
+        if ($medication->edited_at !== null) {
             return;
         }
         $stillUsed = PhrMedicationFill::query()
@@ -309,7 +313,7 @@ class MedicationFillMedicationLinker
             ->whereNull('retracted_at')
             ->exists();
         if (! $stillUsed) {
-            $medication->delete();
+            $fill->trashed() ? $medication->deleteWith($fill) : $medication->delete();
         }
     }
 }

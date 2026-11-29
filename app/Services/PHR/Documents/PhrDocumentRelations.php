@@ -4,6 +4,7 @@ namespace App\Services\PHR\Documents;
 
 use App\Models\PhrDocument;
 use App\Models\PhrDocumentRelation;
+use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Support\PHR\PhrClinicalNote;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
@@ -15,6 +16,10 @@ use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
  * never closes a loop. A source reference no document answers to is kept with
  * no target (`related_reference`) rather than guessed, and resolved once the
  * document it names arrives.
+ *
+ * A link is a row of its own, so changing only it may change none of the document's
+ * columns, and within one second fire no event: each change is recorded here, where it
+ * is made, as one change of the document in the connected-app change log (#476).
  */
 final class PhrDocumentRelations
 {
@@ -25,6 +30,12 @@ final class PhrDocumentRelations
      * @param  array{document_id: int, relation: string}|null  $relatesTo
      */
     public function set(PhrDocument $document, ?array $relatesTo): bool
+    {
+        return $this->recorder()->around($document, fn (): bool => $this->write($document, $relatesTo));
+    }
+
+    /** @param  array{document_id: int, relation: string}|null  $relatesTo */
+    private function write(PhrDocument $document, ?array $relatesTo): bool
     {
         $current = PhrDocumentRelation::query()->where('document_id', $document->id)->first();
         if ($relatesTo === null) {
@@ -57,6 +68,11 @@ final class PhrDocumentRelations
      * anything changed. An unusable relation code leaves the document unlinked.
      */
     public function setFromSource(PhrDocument $document, string $relation, string $reference, ?int $targetId): bool
+    {
+        return $this->recorder()->around($document, fn (): bool => $this->writeFromSource($document, $relation, $reference, $targetId));
+    }
+
+    private function writeFromSource(PhrDocument $document, string $relation, string $reference, ?int $targetId): bool
     {
         $relation = PhrClinicalNote::relation($relation);
         if ($relation === null) {
@@ -101,9 +117,11 @@ final class PhrDocumentRelations
             if ($target === null || ! $document instanceof PhrDocument || ! $this->linkable($document, (int) $target)) {
                 continue;
             }
-            $relation->update(['related_document_id' => (int) $target]);
-            // The link is the document's: a client syncing on updated_at sees it resolve.
-            $document->touch();
+            $this->recorder()->around($document, static function () use ($relation, $target, $document): void {
+                $relation->update(['related_document_id' => (int) $target]);
+                // The link is the document's: a client syncing on updated_at sees it resolve.
+                $document->touch();
+            });
             $resolved++;
         }
 
@@ -150,6 +168,12 @@ final class PhrDocumentRelations
             'related_reference' => $relation->related_reference,
             'relation' => $relation->relation,
         ];
+    }
+
+    /** Resolved when used: the recorder is per request, this service may outlive one. */
+    private function recorder(): AgentRecordChangeRecorder
+    {
+        return app(AgentRecordChangeRecorder::class);
     }
 
     private static function relationOf(PhrDocument $document): ?PhrDocumentRelation

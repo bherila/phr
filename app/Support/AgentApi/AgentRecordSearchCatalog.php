@@ -142,7 +142,7 @@ final class AgentRecordSearchCatalog
             'sources' => ['import_source'], 'review' => ['review_status'], 'source_document' => true,
             'columns' => [
                 'id', 'patient_id', 'source_document_id', 'import_source', 'claim_number', 'claim_type', 'carrier', 'plan_name',
-                'provider_name', 'submission_date', 'print_date', 'processed_date', 'review_status', 'created_at', 'updated_at', 'deleted_at',
+                'provider_name', 'submission_date', 'print_date', 'processed_date', 'review_status', 'created_at', 'updated_at', 'deleted_at', 'deletion_id',
             ],
         ],
         // Metadata only, behind documents:read. q matches the title and summary:
@@ -156,7 +156,7 @@ final class AgentRecordSearchCatalog
             'codes' => [], 'code_arrays' => [], 'sources' => ['source', 'import_source'], 'review' => ['review_status'], 'source_document' => false,
             'columns' => [
                 'id', 'patient_id', 'title', 'original_filename', 'document_type', 'observed_at', 'source', 'import_source',
-                'review_status', 'created_at', 'updated_at', 'deleted_at', 'retracted_at',
+                'review_status', 'created_at', 'updated_at', 'deleted_at', 'deletion_id', 'retracted_at',
             ],
             'scope' => AgentApiScopes::DOCUMENTS_READ,
         ],

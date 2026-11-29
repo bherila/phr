@@ -471,6 +471,11 @@ function RestorePanel({ onCompleted }: { onCompleted: () => Promise<void> }): Re
           {restore.status === 'uploading' ? <p className="mt-1 text-muted-foreground">Uploaded {formatBytes(restore.uploaded_bytes)} of {formatBytes(restore.source_file_size_bytes)}.</p> : null}
           <p className="mt-1 text-muted-foreground">Records: {totals.create} create, {totals.skip} skip, {totals.block} block. Files: {restore.artifacts.create} create, {restore.artifacts.skip} skip, {restore.artifacts.block} block ({formatBytes(restore.artifacts.bytes)}).</p>
           <p className="mt-1 text-muted-foreground">Archived non-owner shares: {restore.access_grant_count}; {restore.restore_access_grants ? 'explicitly included' : 'not selected'}.</p>
+          {restore.purged_count > 0 ? (
+            <p className="mt-1 text-muted-foreground">
+              {restore.purged_count === 1 ? '1 record' : `${restore.purged_count} records`} in this archive {restore.purged_count === 1 ? 'was' : 'were'} permanently removed after the backup was taken, once deleted longer than deleted records are kept. The restore does not bring {restore.purged_count === 1 ? 'it' : 'them'} back.
+            </p>
+          ) : null}
           {restore.blockers.length > 0 ? <ul role="alert" className="mt-2 list-disc pl-5 text-destructive">{restore.blockers.map((blocker) => <li key={blocker}>{restoreMessage(blocker)}</li>)}</ul> : null}
           {restore.failure_category ? <p role="alert" className="mt-2 text-destructive">{restoreMessage(restore.failure_category)}</p> : null}
           {ready ? (

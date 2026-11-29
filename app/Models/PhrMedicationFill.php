@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Services\PHR\Fills\FillEobLinkTrigger;
 use App\Services\PHR\Ndc\RxNavListing;
 use App\Traits\SerializesDatesAsLocal;
@@ -10,7 +11,6 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
 /**
@@ -74,7 +74,7 @@ class PhrMedicationFill extends Model
     use HasFactory;
 
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     public const string NDC_RESOLVED = 'resolved';
 

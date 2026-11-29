@@ -2,6 +2,7 @@
 
 namespace App\Services\PHR\NativeBackup;
 
+use App\Services\PHR\Fills\MedicationFillMedicationLinker;
 use App\Support\PHR\PhrMedicationCategory;
 use Illuminate\Support\Facades\Schema;
 
@@ -32,7 +33,8 @@ use Illuminate\Support\Facades\Schema;
  */
 final class PhrNativeLifecycleCompatibility
 {
-    public const array COLUMNS = ['deleted_at', 'retracted_at'];
+    /** A record's deletion_id (#476) names its deletion; an archive written before it has none. */
+    public const array COLUMNS = ['deleted_at', 'retracted_at', 'deletion_id'];
 
     /**
      * Nullable columns added to one table after v1 shipped, by table.
@@ -124,6 +126,8 @@ final class PhrNativeLifecycleCompatibility
             'started_at',
             'ended_at',
             'review_flags',
+            // When its content was last edited (#476); see legacyValue().
+            'edited_at',
         ],
     ];
 
@@ -228,6 +232,15 @@ final class PhrNativeLifecycleCompatibility
     {
         if ($table === 'phr_medications' && $column === 'category') {
             return PhrMedicationCategory::backfilled($attributes);
+        }
+        // As the migration that added it backfilled the row: an entry made from a fill whose
+        // updated_at had moved may hold an edit, so it is kept as edited.
+        if ($table === 'phr_medications' && $column === 'edited_at') {
+            $created = $attributes['created_at'] ?? null;
+            $updated = $attributes['updated_at'] ?? null;
+
+            return ($attributes['import_source'] ?? null) === MedicationFillMedicationLinker::IMPORT_SOURCE
+                && is_string($created) && is_string($updated) && strcmp($updated, $created) > 0 ? $updated : null;
         }
 
         return self::LEGACY_VALUES[$table][$column] ?? null;

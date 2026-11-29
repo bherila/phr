@@ -343,15 +343,23 @@ and decisions by the services that make them), so inside the write's transaction
 that is refused (403, 404, 409, 422) or rolls back leaves none. Only requests that came in
 through the agent API are recorded, never a person's browser change, a queued job or a
 console command. A save that leaves the record's version as it was (a touch) is not a
-change. A health log's delete is one row for the log; the entries deleted with it share
-its `deleted_at`, which is how they are attributed to it and brought back with it.
+change. A health log's delete is one row for the log; the entries deleted with it carry
+its `deletion_id`, which is how they are attributed to it and brought back with it (#476).
+A document's addendum or amendment link is a row of its own; a change to it alone is
+recorded where it is made (`PhrDocumentRelations`), as one update of the document with its
+versions before and after, even when the document's own columns and `updated_at` do not
+move.
 `phr:agent-api:prune-record-changes` (daily) deletes rows older than
 `AGENT_API_RECORD_CHANGE_RETENTION_DAYS` (730 by default). A native backup carries the rows
 without their record ids, which are not portable.
 
 A deleted tombstone in `changes.list` (and a delete's answer) now carries a `version`: a
-keyed hash of the type, id and deletion time, so it changes when a restored record is
-deleted again. `records.restore` (`POST /patients/{patient}/records/restore`) takes the
+keyed hash of the type, id, deletion time and deletion identity. Every soft delete sets a
+new `deletion_id` (a UUID) beside `deleted_at`, which resolves only to the second, so the
+version changes when a restored record is deleted again, even within the same second, and
+a delayed restore carrying the earlier tombstone is refused with 409 (#476). A restore
+clears it. A record deleted before the column existed has none, and its tombstone keeps
+the version it had. `records.restore` (`POST /patients/{patient}/records/restore`) takes the
 type, id and that version and undoes the delete, whoever made it. Restoring is granted
 with deleting: `clinical:delete` for every type but documents, `documents:delete` for a
 document (the operation accepts either scope and the route checks the one the type
@@ -360,6 +368,14 @@ and another patient's id answers 404. A restored record returns pending review,
 reappears in every read and in `changes.list` as an upsert; its links were never removed,
 so they count again. A health log brings back the entries deleted with it, a fill the
 medication its delete released, and an EOB's claim linking runs again as for an import.
+What went with a delete is recorded at delete time, not inferred: the log's entries and the
+released medication take the delete's `deletion_id`, so an entry or a medication someone
+deleted on its own, even in the same second, is not brought back. A deletion made before
+`deletion_id` existed has none on either side, and only then are its members read the old
+way, as the rows deleted in the same second. A restore is a lifecycle change, not an edit:
+a medication a fill created and nobody edited (`phr_medications.edited_at`, set only when
+its content changes) is still withdrawn when the restored fill is deleted, retracted or
+moved again.
 A restore that would clash with a standing record is refused with 409 and a `reason`,
 changing nothing: `name_reserved`, `external_id_taken`, `duplicate_file`, or
 `parent_deleted` (an entry whose log is deleted). A record that already stands answers
@@ -380,13 +396,19 @@ turns it off.
 
 - Each record goes in its own transaction, after its patient row and then the record are
   locked and re-read: one restored since it was listed is left alone, and a patient whose
-  native restore is being previewed, queued or applied is skipped until it finishes.
+  native restore is being previewed, queued or applied is skipped until it finishes. So is
+  a patient whose native backup is being built (processing, within its 15-minute lease, as
+  patient deletion checks it), since the build reads documents' files after its snapshot
+  closes (#478). A build moves to processing under the same patient lock, so it cannot
+  start while one of that patient's records is being purged.
 - A record is held while removing it would remove or change a record that stands or was
   deleted within the window: a medication a transition or a fill names, a visit a
   transition names, a log with such an entry. Pointers from standing records (an EOB's
   source document, an addendum's original, a fill evidence row's related fill) are cleared
   by their foreign keys, as for any hard delete, and an EOB whose source document goes moves
-  its `updated_at` so a syncing client sees it.
+  its `updated_at` so a syncing client sees it. So does a standing fill that listed a
+  purged document among its `evidence_document_ids` (#478): it appears in `changes.list`
+  and `updated_after` again, without the document.
 - At most `PHR_DELETED_RECORD_PURGE_MAX_PER_RUN` (2000) records go per run. Each run logs
   counts per type (due, purged, held, waiting for a restore, failed) and nothing else.
 - A purged record leaves a row in `phr_purged_records` (patient, type, id, when it was
@@ -398,10 +420,16 @@ turns it off.
 - `changes.list` reports a tombstone only while the record is stored: a client that syncs
   less often than the window misses the delete of a record purged in between and should
   re-read in full.
-- A native backup holds the rows it held. Restoring one written before a purge brings a
-  record deleted longer ago than the window back as the archive held it, deleted, and the
-  restore purges that patient's due records as soon as it completes: such a record is never
-  restorable, so it is never resurrected.
+- A native backup holds the rows it held, but the purge takes priority over it (#478).
+  Restoring a backup into the patient a record was purged from does not recreate it,
+  whether the backup was taken before the record was deleted or after: the restore plan
+  looks each archived record's native identity up in `phr_purged_records`, leaves out a
+  purged one and the rows that existed only for it (a log's entries, a claim's lines, a
+  document's file and links), restores an optional link to it as none, and reports how many
+  it left out (`purged_count`, a count only). A record the archive holds deleted and that
+  is now past the window but not yet purged is restored deleted, and the restore purges that
+  patient's due records as soon as it completes: such a record is never restorable, so it
+  is never resurrected.
 
 `changes.list`, `records.search` and `timeline.list` follow EOBs, medication transitions,
 health logs and health log entries as well as the clinical types; `resource_type` takes

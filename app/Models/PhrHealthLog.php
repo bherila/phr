@@ -2,13 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Traits\SerializesDatesAsLocal;
 use Database\Factories\PhrHealthLogFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -29,7 +29,8 @@ use Illuminate\Support\Facades\DB;
  * @property Carbon|null $latest_entry_at
  *
  * A deleted log is soft-deleted (#444), and every entry still in it with it, at the
- * same moment, so changes.list reports a tombstone for each. Its name is free again
+ * same moment and under the log's deletion_id (#476), so changes.list reports a
+ * tombstone for each and a restore of the log knows which entries went with it. Its name is free again
  * at once: the unique index is (patient_id, name, name_reserved), and name_reserved,
  * true while the log stands, is cleared when it is deleted (NULLs never collide in a
  * unique index on any supported database).
@@ -40,7 +41,7 @@ class PhrHealthLog extends Model
     use HasFactory;
 
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     public const string KIND_MEAL = 'meal';
 
@@ -72,8 +73,10 @@ class PhrHealthLog extends Model
         static::softDeleted(static function (self $log): void {
             DB::table('phr_health_logs')->where('id', $log->id)->update(['name_reserved' => null]);
             $log->forceFill(['name_reserved' => null])->syncOriginalAttribute('name_reserved');
+            // The entries still in it go with it, as part of the same deletion: restoring the
+            // log brings back exactly these (#476), never one deleted on its own.
             PhrHealthLogEntry::query()->where('health_log_id', $log->id)
-                ->update(['deleted_at' => $log->deleted_at, 'updated_at' => $log->deleted_at]);
+                ->update(['deleted_at' => $log->deleted_at, 'updated_at' => $log->deleted_at, 'deletion_id' => $log->deletion_id]);
         });
         static::restoring(static function (self $log): void {
             $log->name_reserved = true;

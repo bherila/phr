@@ -192,6 +192,7 @@ trait NativeHttpContractScenarios
                     'tables' => ['phr_patients' => ['create' => 1, 'skip' => 2, 'block' => 3]],
                     'artifacts' => ['create' => 1, 'skip' => 2, 'block' => 3, 'bytes' => 4],
                     'blockers' => ['record_conflict'],
+                    'purged' => 5,
                 ] : null,
                 'access_grant_count' => $populated ? 2 : 0, 'restore_access_grants' => $index % 2 === 0,
                 'status' => $state, 'failure_category' => $state === 'restore_failed' ? 'preview_changed' : null,
@@ -205,7 +206,7 @@ trait NativeHttpContractScenarios
             if ($populated) {
                 HttpContractFixtures::require($body->tables->phr_patients->create === 1 && $body->tables->phr_patients->skip === 2
                     && $body->tables->phr_patients->block === 3 && $body->artifacts->bytes === 4
-                    && $body->blockers === ['record_conflict'], $id, 'counts');
+                    && $body->blockers === ['record_conflict'] && $body->purged_count === 5, $id, 'counts');
             }
         }
         $response = $this->actingAs($actor)->getJson('/api/phr/data-hub/native-restores');

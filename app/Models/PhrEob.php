@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Services\PHR\Fills\FillEobLinkTrigger;
 use App\Traits\HasPublicId;
 use App\Traits\SerializesDatesAsLocal;
@@ -10,7 +11,6 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -52,7 +52,7 @@ class PhrEob extends Model
 {
     use HasPublicId;
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     protected $fillable = [
         'patient_id',

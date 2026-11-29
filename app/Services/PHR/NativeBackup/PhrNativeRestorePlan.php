@@ -24,6 +24,9 @@ final readonly class PhrNativeRestorePlan
         public array $actions,
         public array $actorIds,
         public array $legacyMigrations = [],
+        // Records the deleted-record purge removed after the archive was written, with the
+        // rows that existed only for them: not recreated (#478).
+        public int $purged = 0,
     ) {}
 
     /** @return array<string, mixed> */
@@ -38,6 +41,7 @@ final readonly class PhrNativeRestorePlan
             'access_grant_count' => $this->accessGrantCount,
             'restore_access_grants' => $this->restoreAccessGrants,
             'blockers' => $this->blockers,
+            'purged_count' => $this->purged,
             'plan_digest' => $this->digest,
             'confirmation_text' => 'RESTORE',
         ];

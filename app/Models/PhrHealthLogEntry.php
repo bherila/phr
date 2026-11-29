@@ -2,12 +2,12 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Traits\SerializesDatesAsLocal;
 use Database\Factories\PhrHealthLogEntryFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
 /**
@@ -34,7 +34,7 @@ class PhrHealthLogEntry extends Model
     use HasFactory;
 
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     /** @var list<string> */
     protected $touches = ['healthLog'];

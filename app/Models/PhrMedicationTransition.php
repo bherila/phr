@@ -2,11 +2,11 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Services\PHR\Medications\PhrMedicationTransitionIntegrity;
 use App\Traits\SerializesDatesAsLocal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
 /**
@@ -39,7 +39,7 @@ use Illuminate\Support\Carbon;
 class PhrMedicationTransition extends Model
 {
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     public const string ADMISSION = 'admission';
 

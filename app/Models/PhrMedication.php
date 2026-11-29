@@ -2,13 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Traits\SerializesDatesAsLocal;
 use Database\Factories\PhrMedicationFactory;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
 /**
@@ -40,6 +40,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $ended_at
  * @property list<array{code: string, message: string, external_id?: string}>|null $review_flags
  * @property Carbon|null $retracted_at
+ * @property Carbon|null $edited_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -49,7 +50,7 @@ class PhrMedication extends Model
     use HasFactory;
 
     use SerializesDatesAsLocal;
-    use SoftDeletes;
+    use SoftDeletesWithIdentity;
 
     protected $fillable = [
         'patient_id',
@@ -95,6 +96,13 @@ class PhrMedication extends Model
         'review_flags',
     ];
 
+    /**
+     * Columns a save changes without changing what the medication says: its lifecycle
+     * (a delete, a restore, a retraction) and its review. A save that changes only these
+     * leaves edited_at as it was (#476).
+     */
+    public const array LIFECYCLE_COLUMNS = ['deleted_at', 'deletion_id', 'retracted_at', 'review_status', 'review_flags', 'edited_at', 'updated_at'];
+
     /** Each date and the time that may stand beside it: the time is the same moment, more precisely. */
     private const array TIMES = ['started_on' => 'started_at', 'ended_on' => 'ended_at'];
 
@@ -103,6 +111,16 @@ class PhrMedication extends Model
         static::saving(static function (PhrMedication $medication): void {
             foreach (self::TIMES as $date => $time) {
                 $medication->dropTimeOffItsDate($date, $time);
+            }
+        });
+        // When the medication's own content last changed, whoever changed it: the orphan
+        // cleanup of an entry made from a fill keeps any entry someone edited
+        // (MedicationFillMedicationLinker). updated_at cannot say so, since a restore or a
+        // retraction moves it too. Every save path reaches this; none writes the table
+        // with the query builder.
+        static::updating(static function (PhrMedication $medication): void {
+            if (array_diff(array_keys($medication->getDirty()), self::LIFECYCLE_COLUMNS) !== []) {
+                $medication->setAttribute('edited_at', $medication->freshTimestamp());
             }
         });
     }
@@ -131,6 +149,7 @@ class PhrMedication extends Model
     {
         return [
             'retracted_at' => 'datetime',
+            'edited_at' => 'datetime',
             'patient_id' => 'integer',
             'user_id' => 'integer',
             'source_document_id' => 'integer',

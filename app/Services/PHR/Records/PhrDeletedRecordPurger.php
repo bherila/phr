@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Records;
 
 use App\Models\PhrDocument;
+use App\Models\PhrNativeBackup;
 use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
@@ -26,7 +27,11 @@ use Throwable;
  * first (PhrRowLock), then the record by key (it is deleted, which PhrRowLock refuses),
  * and it is re-read there: one restored, or deleted again more recently, since it was
  * listed is left alone. A patient with a native restore in progress or awaiting
- * confirmation is skipped, so the restore's plan still matches.
+ * confirmation is skipped, so the restore's plan still matches, and so is a patient whose
+ * native backup is being built (#478): the build reads documents' objects after its
+ * snapshot closes, and one purged in between would fail it. A build starts under the
+ * same patient lock (PhrNativeBackupService::generate()), so it cannot begin while one
+ * of this patient's records is being purged either.
  *
  * A record is held, not purged, while removing it would remove or change a standing
  * record, or one deleted more recently than the window (HELD_BY): a medication a
@@ -38,7 +43,9 @@ use Throwable;
  * that stops between the two leaves a deleted record whose object is missing, which the
  * next run finishes. Pointers to the purged record from records that stand (an EOB's
  * source document, a fill evidence row's related fill) are cleared by their foreign keys,
- * as for any hard delete; nothing else about those records changes. The connected-app
+ * as for any hard delete. A standing record whose read changes with it moves its
+ * updated_at, so changes.list reports it again: an EOB read from a purged document, and a
+ * fill that listed a purged document among its evidence (#478). The connected-app
  * change log and the native identity of the record are kept: both name it by type and id.
  */
 final class PhrDeletedRecordPurger
@@ -101,7 +108,7 @@ final class PhrDeletedRecordPurger
 
     public const string HELD = 'held';
 
-    /** Restored, deleted again within the window, or its patient is being restored: left alone. */
+    /** Restored, deleted again within the window, or its patient is being restored or backed up: left alone. */
     public const string SKIPPED = 'skipped';
 
     public const string FAILED = 'failed';
@@ -133,7 +140,8 @@ final class PhrDeletedRecordPurger
             $counts[$type]['held'] = isset(self::HELD_BY[$table])
                 ? $counts[$type]['due'] - $this->notHeld($due(), $table, $cutoff)->count()
                 : 0;
-            $counts[$type]['waiting'] = $due()->whereIn($table.'.patient_id', $this->restoringPatients())->count();
+            $counts[$type]['waiting'] = $due()->where(fn (Builder $busy) => $busy->whereIn($table.'.patient_id', $this->restoringPatients())
+                ->orWhereIn($table.'.patient_id', $this->backingUpPatients()))->count();
             $counts[$type]['purgeable'] = $this->purgeable($table, $cutoff, $patientId)->count();
             if ($dryRun) {
                 continue;
@@ -180,6 +188,15 @@ final class PhrDeletedRecordPurger
         return (new $model)->getTable();
     }
 
+    /** The type the purge removes rows of this table as (the ledger's resource_type), or null. */
+    public static function typeOfTable(string $table): ?string
+    {
+        static $types = null;
+        $types ??= array_combine(array_map(self::table(...), self::ORDER), self::ORDER);
+
+        return $types[$table] ?? null;
+    }
+
     /** Soft-deleted before the cutoff. */
     private function due(string $table, Carbon $cutoff, ?int $patientId): Builder
     {
@@ -194,7 +211,8 @@ final class PhrDeletedRecordPurger
     private function purgeable(string $table, Carbon $cutoff, ?int $patientId): Builder
     {
         return $this->notHeld($this->due($table, $cutoff, $patientId), $table, $cutoff)
-            ->whereNotIn($table.'.patient_id', $this->restoringPatients());
+            ->whereNotIn($table.'.patient_id', $this->restoringPatients())
+            ->whereNotIn($table.'.patient_id', $this->backingUpPatients());
     }
 
     /** No record that stands, or is not yet due, names it through HELD_BY. */
@@ -228,6 +246,19 @@ final class PhrDeletedRecordPurger
     }
 
     /**
+     * Patients a native backup is being built for, as patient deletion reads it
+     * (PhrPatientDeletionService::buildPlan()): processing, and moved within the lease.
+     */
+    private function backingUpPatients(): Builder
+    {
+        return DB::table('phr_native_backups')
+            ->select('patient_id')
+            ->where('status', PhrNativeBackup::STATUS_PROCESSING)
+            ->where(static fn (Builder $live) => $live->whereNull('updated_at')
+                ->orWhere('updated_at', '>', now()->subMinutes(PhrNativeBackup::BUILD_LEASE_MINUTES)));
+    }
+
+    /**
      * One record, in its own transaction.
      *
      * @return int|string the number of a log's entries purged with it, or why it was not purged
@@ -244,7 +275,8 @@ final class PhrDeletedRecordPurger
                 }
                 // The patient first, as a native restore does, then the record (an entry's log before it).
                 PhrRowLock::refresh($patient);
-                if ($this->restoringPatients()->where('target_patient_root_id', $patient->id)->exists()) {
+                if ($this->restoringPatients()->where('target_patient_root_id', $patient->id)->exists()
+                    || $this->backingUpPatients()->where('patient_id', $patient->id)->exists()) {
                     return self::SKIPPED;
                 }
                 if ($type === 'health-log-entries') {
@@ -339,8 +371,16 @@ final class PhrDeletedRecordPurger
                 ->delete();
         }
         if ($table === 'phr_documents') {
-            // Evidence that a fill was also read from this document, and nothing else.
-            DB::table('phr_medication_fill_evidence')->where('document_id', $id)->whereNull('eob_line_id')->delete();
+            // Evidence that a fill was also read from this document, and nothing else. A fill
+            // lists it in evidence_document_ids even while the document is deleted, so every
+            // fill that loses one moves, for changes.list and updated_after (#478); the rows
+            // go by the query builder, which no model event follows.
+            $evidence = DB::table('phr_medication_fill_evidence')->where('document_id', $id)->whereNull('eob_line_id');
+            $fillIds = (clone $evidence)->distinct()->pluck('fill_id')->map(static fn (mixed $fillId): int => (int) $fillId)->all();
+            $evidence->delete();
+            foreach (array_chunk($fillIds, 500) as $chunk) {
+                DB::table('phr_medication_fills')->whereIn('id', $chunk)->whereNull('deleted_at')->update(['updated_at' => now()]);
+            }
         }
         foreach (self::DEPENDENTS[$table] ?? [] as [$child, $column]) {
             DB::table($child)->where($column, $id)->delete();

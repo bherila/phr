@@ -13,6 +13,7 @@ use App\Services\PHR\Fills\MedicationFillMedicationLinker;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\PHR\PhrDeletedRecordRetention;
+use App\Support\PHR\PhrDeletionCascade;
 use App\Support\PHR\PhrReviewStatus;
 use App\Support\PHR\PhrRowLock;
 use Illuminate\Database\Eloquent\Model;
@@ -31,10 +32,12 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  * A restore undoes the delete and nothing else: the record's links were never removed, so
  * they count again; it returns pending review, as any change a person has not approved;
  * it reappears in every read, and changes.list reports it as an upsert again (its
- * updated_at moves). What its delete took with it comes back with it: a health log's
- * entries deleted with it (the same deleted_at), and the medication a fill alone kept
- * alive. An EOB's claim linking runs again, as for a new import, and the fills a person
- * linked to it show the link again.
+ * updated_at moves). What its delete took with it comes back with it, and nothing
+ * else: a health log's entries deleted with it, and the medication a fill alone kept
+ * alive, each recorded as part of that deletion by its deletion_id (#476);
+ * PhrDeletionCascade has the fallback for a deletion made before deletion_id existed. An
+ * EOB's claim linking runs again, as for a new import, and the fills a person linked to
+ * it show the link again.
  *
  * It is refused, with a reason and with nothing changed, when it would break a rule a
  * standing record now relies on: a health log name since reused, an import identity or a
@@ -90,6 +93,8 @@ final readonly class PhrRecordRestoreService
             $this->refuseConflicts($patient, $resourceType, $record);
 
             $deletedAt = $record->getRawOriginal('deleted_at');
+            $deletionId = $record->getRawOriginal('deletion_id');
+            $deletionId = is_string($deletionId) && $deletionId !== '' ? $deletionId : null;
             if (AgentRecordSearchCatalog::definition($resourceType)['review'] !== []) {
                 $record->setAttribute('review_status', PhrReviewStatus::PENDING);
             }
@@ -102,8 +107,8 @@ final readonly class PhrRecordRestoreService
             }
 
             $restoredWith = match (true) {
-                $record instanceof PhrHealthLog => $this->restoreEntries($record, (string) $deletedAt),
-                $record instanceof PhrMedicationFill => $this->restoreMedication($patient, $record, (string) $deletedAt),
+                $record instanceof PhrHealthLog => $this->restoreEntries($record, (string) $deletedAt, $deletionId),
+                $record instanceof PhrMedicationFill => $this->restoreMedication($patient, $record, (string) $deletedAt, $deletionId),
                 default => [],
             };
             if ($resourceType === 'eobs') {
@@ -177,29 +182,30 @@ final readonly class PhrRecordRestoreService
     }
 
     /**
-     * The entries deleted with the log (PhrHealthLog sets theirs to the log's deleted_at). An
-     * entry deleted on its own before the log stays deleted.
+     * The entries deleted with the log (PhrHealthLog gives them the log's deletion_id). An
+     * entry deleted on its own, before the log or in the same second, stays deleted.
      *
      * @return list<array{resource_type: string, id: int}>
      */
-    private function restoreEntries(PhrHealthLog $log, string $deletedAt): array
+    private function restoreEntries(PhrHealthLog $log, string $deletedAt, ?string $deletionId): array
     {
-        $ids = PhrHealthLogEntry::withTrashed()->where('health_log_id', $log->id)->where('deleted_at', $deletedAt)->orderBy('id')->pluck('id')->all();
+        $ids = PhrDeletionCascade::members(PhrHealthLogEntry::withTrashed()->where('health_log_id', $log->id)->whereNotNull('deleted_at'), 'phr_health_log_entries', $deletionId, $deletedAt)
+            ->orderBy('id')->pluck('id')->all();
         foreach (array_chunk($ids, 500) as $chunk) {
-            PhrHealthLogEntry::withTrashed()->whereIn('id', $chunk)->update(['deleted_at' => null, 'updated_at' => now()]);
+            PhrHealthLogEntry::withTrashed()->whereIn('id', $chunk)->update(['deleted_at' => null, 'deletion_id' => null, 'updated_at' => now()]);
         }
 
         return array_map(static fn (mixed $id): array => ['resource_type' => 'health-log-entries', 'id' => (int) $id], $ids);
     }
 
     /**
-     * The medication the fill's delete released, when it went at the same moment, comes back
+     * The medication the fill's delete released (it holds the fill's deletion_id) comes back
      * with it; a medication someone deleted on its own is not revived, and the fill is linked
      * the way a new fill is.
      *
      * @return list<array{resource_type: string, id: int}>
      */
-    private function restoreMedication(PhrPatient $patient, PhrMedicationFill $fill, string $deletedAt): array
+    private function restoreMedication(PhrPatient $patient, PhrMedicationFill $fill, string $deletedAt, ?string $deletionId): array
     {
         if ($fill->medication_id === null) {
             return [];
@@ -209,7 +215,7 @@ final readonly class PhrRecordRestoreService
         if ($medication === null || $medication->getAttribute('deleted_at') === null) {
             return [];
         }
-        if ($medication->getRawOriginal('deleted_at') === $deletedAt && $medication->import_source === MedicationFillMedicationLinker::IMPORT_SOURCE) {
+        if (PhrDeletionCascade::isMember($medication, $deletionId, $deletedAt) && $medication->import_source === MedicationFillMedicationLinker::IMPORT_SOURCE) {
             $medication->setAttribute('review_status', PhrReviewStatus::PENDING);
             $medication->restore();
 

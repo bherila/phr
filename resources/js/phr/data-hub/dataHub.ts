@@ -115,6 +115,8 @@ export const NativeRestoreSchema = z.object({
   access_grant_count: z.number().int().nonnegative(),
   restore_access_grants: z.boolean(),
   blockers: z.array(z.string()),
+  // Records permanently removed after the archive was written, which the restore does not bring back.
+  purged_count: z.number().int().nonnegative().default(0),
   plan_digest: z.string().regex(/^[a-f0-9]{64}$/).nullable(),
   confirmation_text: z.literal('RESTORE'),
   failure_category: z.string().nullable(),

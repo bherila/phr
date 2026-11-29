@@ -174,18 +174,20 @@ lack a generation only if it also lacks every later one, so pre-EHI and M1-era a
 restore. Part of a generation, a later generation without an earlier one, a missing
 original v1 table, or an unknown table still fails closed as `invalid_archive`.
 
-Columns follow the same idea. A record may lack `deleted_at`/`retracted_at`, and the
+Columns follow the same idea. A record may lack `deleted_at`/`retracted_at`/`deletion_id`, and the
 nullable columns listed per table in `PhrNativeLifecycleCompatibility::TABLE_COLUMNS`
 (today the six EHI immunization provenance columns on `phr_immunizations`, the review
 status and lines digest on `phr_eobs`, the review status on `phr_documents` (an older archive's EOBs and documents restore as `confirmed`, what they all were), the clinical note metadata columns on `phr_documents` (#409: LOINC code, source label, author, cosigner, written and signed times, docStatus, patient signature), the reference-bound inclusiveness and EHI lab
 provenance columns on `phr_lab_results`, the EHI encounter context and coded encounter
 columns (class, state, location, admit source, discharge disposition) and the care
 team digest on `phr_office_visits`, the medication setting and order columns (category, as-needed,
-brand name, rate, order times, review flags) on `phr_medications`, and the source-ID
+brand name, rate, order times, review flags) and when its content was last edited (`edited_at`, #476) on `phr_medications`, and the source-ID
 bridge columns on `phr_ehi_record_links`). An older medication's `category` is not read
 as null but as the migration that added it set the row: `community` for one a person
 entered, a prescription fill created or a C-CDA import still stands by, else unknown
-(`PhrMedicationCategory::backfilled()`). Nullable relationships added later are listed the same way in
+(`PhrMedicationCategory::backfilled()`), and its `edited_at` as that migration backfilled it:
+its `updated_at` for an entry a prescription fill created whose `updated_at` had moved past
+`created_at`, else null. Nullable relationships added later are listed the same way in
 `PhrNativeLifecycleCompatibility::TABLE_RELATIONSHIPS` (today a lab result or visit as an evidence
 link and decision target). Absent ones are read as null only after the stored content
 hash has been verified against what was actually written; any other attribute or
@@ -194,10 +196,21 @@ relationship difference fails closed.
 ## Deliberate boundaries
 
 - Soft-deleted documents are included with `deleted_at` and any source bytes preserved.
-  Soft-deleted rows restore deleted, as they were. Once the deleted-record purge (#469) runs
-  after a completed restore, any of them deleted longer ago than
-  `PHR_DELETED_RECORD_RETENTION_DAYS` is removed for good, so an older archive never brings
-  back a record the purge has removed; `phr_purged_records` is not archived.
+  Soft-deleted rows restore deleted, as they were, with their `deletion_id` (#476); an archive
+  written before that column existed reads it as null, the value a row deleted before it has.
+  Once the deleted-record purge (#469) runs after a completed restore, any of them deleted
+  longer ago than `PHR_DELETED_RECORD_RETENTION_DAYS` is removed for good. `phr_purged_records`
+  is not archived.
+- The purge takes priority over a backup (#478). When an archived record's native identity
+  maps to a row of the target patient that the purge removed (`phr_purged_records`), the plan
+  gives it the action `purged`: it is not recreated, whenever the backup was taken, and
+  neither is a row with a required relationship to it (a log's entries, a claim's lines,
+  link rows); an optional relationship to it restores as none, and a current row whose
+  foreign key the purge cleared still matches its archived record. Its file is neither
+  restored nor a conflict. The plan, and the restore the person sees, carry `purged_count`,
+  how many records were left out this way (a count, never a value), and the count is part
+  of the plan digest. Restoring into a new patient has no purge history and recreates
+  everything.
 - Generated interoperability exports and native backup rows are excluded as reproducible
   operational output.
 - Derived DICOM volume caches are excluded because they can be rebuilt from original
