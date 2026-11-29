@@ -6,31 +6,37 @@ use App\Contracts\PHR\ClinicalDataRules;
 use App\Contracts\PHR\ClinicalWriteExtension;
 use App\Http\Resources\PHR\AllergyResource;
 use App\Http\Resources\PHR\ConditionResource;
+use App\Http\Resources\PHR\EpisodeResource;
 use App\Http\Resources\PHR\HealthLogResource;
 use App\Http\Resources\PHR\ImmunizationResource;
 use App\Http\Resources\PHR\LabResultResource;
 use App\Http\Resources\PHR\MedicationFillResource;
 use App\Http\Resources\PHR\MedicationResource;
+use App\Http\Resources\PHR\MedicationTransitionResource;
 use App\Http\Resources\PHR\OfficeVisitResource;
 use App\Http\Resources\PHR\ProcedureResource;
 use App\Http\Resources\PHR\VitalResource;
 use App\Models\PhrAllergy;
 use App\Models\PhrCondition;
+use App\Models\PhrEpisode;
 use App\Models\PhrHealthLog;
 use App\Models\PhrImmunization;
 use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
+use App\Models\PhrMedicationTransition;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatientVital;
 use App\Models\PhrProcedure;
 use App\Services\PHR\Fills\MedicationFillWriteExtension;
 use App\Support\PHR\Validation\AllergyDataRules;
 use App\Support\PHR\Validation\ConditionDataRules;
+use App\Support\PHR\Validation\EpisodeDataRules;
 use App\Support\PHR\Validation\ImmunizationDataRules;
 use App\Support\PHR\Validation\LabResultDataRules;
 use App\Support\PHR\Validation\MedicationDataRules;
 use App\Support\PHR\Validation\MedicationFillDataRules;
+use App\Support\PHR\Validation\MedicationTransitionDataRules;
 use App\Support\PHR\Validation\OfficeVisitDataRules;
 use App\Support\PHR\Validation\ProcedureDataRules;
 use App\Support\PHR\Validation\VitalDataRules;
@@ -113,6 +119,20 @@ final class AgentClinicalResourceCatalog
             'provenance' => true,
             'write_rules' => VitalDataRules::class,
         ],
+        // Episodes of care (#415): encounters that belong to one story.
+        'episodes' => [
+            'model' => PhrEpisode::class,
+            'resource' => EpisodeResource::class,
+            'provenance' => true,
+            'write_rules' => EpisodeDataRules::class,
+        ],
+        // What happened to each home medication during a stay (#414).
+        'medication-transitions' => [
+            'model' => PhrMedicationTransition::class,
+            'resource' => MedicationTransitionResource::class,
+            'provenance' => true,
+            'write_rules' => MedicationTransitionDataRules::class,
+        ],
         'health-logs' => [
             'model' => PhrHealthLog::class,
             'resource' => HealthLogResource::class,
@@ -155,6 +175,9 @@ final class AgentClinicalResourceCatalog
 
     /** The generic REST/OpenAPI/capabilities identifier for source retraction. */
     public const string RETRACT_OPERATION_ID = 'clinical.retract';
+
+    /** The generic REST/OpenAPI/capabilities identifier for deleting a record whoever wrote it. */
+    public const string DELETE_OPERATION_ID = 'clinical.delete';
 
     /** @return list<string> */
     public static function upsertOperationIds(): array

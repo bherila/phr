@@ -130,6 +130,55 @@ declared private document disk, rejects missing bytes, forces attachment disposi
 and applies no-store, sandbox, and content-sniffing protections. The signature is not
 a bearer credential, and the bearer token alone cannot call the unsigned file route.
 
+`documents.content.get` (also `documents:read`) returns a document's text inline instead
+of its bytes: the file text of plain-text and markdown documents, the extracted text of
+any other type, and for HTML the extracted text or the visible text from an HTML5 parse,
+never markup, scripts, comments or hidden elements. Windows are counted in characters and
+bounded by their JSON-escaped size, so the worst-case MCP response stays well under
+`agent_api.mcp_max_response_body_bytes`. Every response marks the content as untrusted
+data. A document with no text is refused with a pointer to download access.
+`documents.update` needs `documents:read` and `documents:write` and the document's
+current opaque version; it edits title, type, date, summary and tags only. Documents
+appear in `records.search`, `timeline.list` and `changes.list` only for a token that also
+holds `documents:read`, and search matches their title and summary, never their text.
+
+Documents carry the same server-owned review status as clinical records (phr#408). An
+agent's upload (multipart, MCP or signed), a document an AI read created, and a FHIR
+`DocumentReference` land in `pending_review`; any effective `documents.update` returns
+the document there, and an exact repeat leaves it as it is. Accepting an AI proposal does
+the same when an agent accepts it through `imports.review` and it changes the document's
+content; a person accepting it in the browser reviewed it, so the document keeps its
+status. The browser's document payload carries the opaque version, and the Documents page
+and Review page both decide against the version they loaded (409 if the document changed
+since). A person's own browser upload,
+an EHI export document the owner approved, and what the console commands store are
+`confirmed`, as were all documents before the column existed. Only the browser review
+route (`PATCH /api/phr/patients/{patient}/documents/{document}/review`, from the Review
+page or the Documents page) confirms or rejects one, conditionally on a listed version.
+`documents.list` filters by `review_status`, and so does `records.search` for documents.
+FHIR `DocumentReference`, the C-CDA "Documents" section, the PDF summary and the export
+archive's document files carry confirmed, unretracted documents only, and a record citing
+a document the export leaves out is exported without its `source_document_id`. No export
+marks a document PHR wrote as clinician-authenticated (no C-CDA `legalAuthenticator` or
+`authenticator`). A note's cosigner, as its source recorded it, is exported as a FHIR
+`authenticator` or a C-CDA Note Activity legal-authenticator participant only for a
+document a source wrote (phr#409); text an agent wrote or an AI read (`source` of
+`agent_upload` or `genai_import`) stays the agent's, whatever a person approved, and
+carries none.
+
+`documents.create_text` (`documents:write`, phr#409) stores an agent's markdown note as a
+`.md` object through the same storage path, quota, patient write lock and client-scoped
+identity as an upload, with the body as its extracted text and the note's metadata
+(LOINC code verbatim, source label, author and role, cosigner, written and signed
+times, docStatus, a consent's or estimate's patient signature, and an optional
+`relates_to` link to the document it appends to or replaces, which must be another
+document of the same patient and never close a loop). The body is at most 180,000 bytes
+of UTF-8, inside the MCP request cap, and is stored byte for byte (string trimming is
+off for this route). The same `external_id` with the same body is unchanged; a
+different body, or the same body under another identifier, conflicts. The note lands in
+`pending_review`. `documents.update` edits the same metadata and link, and an effective
+change of either reopens review.
+
 Document creation separately requires `documents:write` plus owner/manager access. The
 browser and agent controllers share one upload service, validation request, canonical
 storage-key builder, and patient artifact write lock. Agent uploads require a stable
@@ -220,6 +269,80 @@ Their identity stays reserved, so an ordinary upsert conflicts instead of revivi
 record a person deleted or a source withdrew, and resolution reports them with their
 lifecycle rather than as unresolved -- which is how a re-importing client learns not
 to re-add what the patient removed.
+
+### Agent deletes and the delete scopes (#441)
+
+An agent may delete what the person could delete in the browser, by the browser's own
+delete. Destructive access is its own consent: `clinical:delete` (clinical records,
+health logs and entries, respiratory device events) and `documents:delete` (documents)
+are granted apart from `clinical:write` and `documents:write`, so a client allowed to
+add and correct records cannot remove them unless the person allowed that too. No
+earlier grant includes them: a refresh token keeps the scopes it was issued with, and
+without them the delete tools are absent from `tools/list` and the REST routes answer
+403. Each delete also needs the matching read scope, because the record ID and version
+it requires come from a read.
+
+`clinical.delete` (`DELETE /patients/{patient}/{resource}/{record}`, every writable
+clinical type) and `documents.delete` soft-delete (`deleted_at`) a record of the resolved,
+writable patient whoever wrote it, a person in the browser included, unlike
+`clinical.retract`, which stays within the caller's own import namespace. The record's
+current version is checked under its row lock before anything changes (409 otherwise,
+disclosing nothing). The model's own delete runs, with its events, and then what the
+browser's delete does beyond them (a prescription fill releases the medication only it
+kept alive), so both paths leave the same rows; links to the record (encounter links,
+episode groupings, transitions naming a deleted medication) stay as the browser leaves
+them. The response is the deleted tombstone `changes.list` reports from then on, never
+the record's content. A record already deleted answers `unchanged` whatever version is
+sent, so a retry after a lost response settles; that answer discloses only the
+tombstone the change feed already shows.
+
+Health logs and their entries are soft-deleted too (#444): `health_logs.delete` and
+`health_log_entries.delete` answer with a tombstone, a repeat answers `unchanged`, and a
+log takes every entry still in it with it, at the same moment, so `changes.list` reports
+a tombstone for each. A log's name is unique for its patient among standing logs only:
+the unique index is `(patient_id, name, name_reserved)`, where `name_reserved` is true
+while the log stands and cleared when it is deleted. MariaDB, SQLite and PostgreSQL all
+treat NULLs as distinct in a unique index, so a deleted log never blocks its name, while
+the database still refuses two standing logs of one name. It is a plain column rather
+than a generated one, because SQLite cannot add a stored generated column to an existing
+table and a native backup restores plain columns as written; an archive written before
+it restores every log as standing.
+
+Respiratory events have no `deleted_at`: the browser removes them outright.
+`respiratory_events.delete` does exactly that, by the device's event UUIDs in a batch of
+at most 500, each answering `deleted` or `not_found`, as in the browser.
+
+EOBs (#444) are soft-deleted in the browser (the EOB page's delete) and by `eobs.delete`
+(`clinical:read` and `clinical:delete`: EOB writes use `clinical:write`, and every clinical
+delete is granted apart from it). The claim leaves every read, list and the fill linker,
+and `changes.list` reports its tombstone. What hangs off it is kept but no longer counts,
+the same rule every soft-deleted record follows, so a native backup holds the claim and
+its links exactly as they were:
+- its lines and correction history stay stored and leave every read with the claim;
+- visit and procedure links (`phr_office_visit_eobs`, `phr_procedure_eobs`) stay, and
+  every read leaves the deleted claim out;
+- a fill a person or client linked to one of its lines keeps that evidence row, which no
+  read reports, and the fill's `updated_at` moves so a syncing client sees the change; the
+  fill linker's own automatic links are derived rows, and the linker, which no longer sees
+  the claim, withdraws them after the delete commits, freeing the fill for another claim;
+- a new link to the claim or one of its lines is refused, and the same claim is not
+  brought back: `eobs.upsert` and `eobs.import` answer 409 for it, by external ID,
+  fingerprint or claim number, and the console importers skip it.
+
+`changes.list`, `records.search` and `timeline.list` follow EOBs, medication transitions,
+health logs and health log entries as well as the clinical types; `resource_type` takes
+at most as many types as there are.
+
+Deleting a patient is not an agent operation. It stays the owner-only browser workflow
+with a deletion preview digest and a typed confirmation. `patients.update` (`patients:read`
+and `patients:write`, owner or manager access) edits the fields the browser's patient
+edit allows, except real names, which only a person sets because they route documents
+to a chart; it is versioned like every other update. `health_logs.update` and
+`health_log_entries.update` (`clinical:read` and `clinical:write`) edit a log or entry by
+its current version with the browser's validation. A log's version excludes its entry
+count, its latest entry time and its `updated_at`, which an entry moves whenever it is
+added, edited or deleted (#446), so no entry change makes a held log version stale; an
+edit of the log's own fields still does.
 
 MCP output schemas are the REST response contract rather than a second one. Each
 tool declares the versioned operation it mirrors, and its schema is the transitive
@@ -474,6 +597,46 @@ The `changes.list` tool uses the same REST feed and tells clients to carry the r
 watermark across all cursor pages, rather than implementing a second synchronization
 path in the MCP server.
 
+### MCP toolsets
+
+`tools/list` shows a small core in every session: `identity.get`, `capabilities.get`,
+`patients.list`, `patients.get`, `records.search`, `timeline.list`, `changes.list`,
+`clinical.get`, `clinical.list`, and `toolsets.list`, `toolsets.enable` and
+`toolsets.disable`. Every other tool belongs to exactly one named toolset
+(`clinical_writes`, `patients`, `documents`, `medications`, `encounters`, `episodes`,
+`eobs`, `imports`, `imaging`, `exports`, `health_logs`, `respiratory`, `genai`). One
+rule in `App\Services\Mcp\AgentMcpToolsets::toolsetFor()` assigns it by the tool's
+resource (its name before the first dot), so a new tool on an existing resource joins
+that resource's toolset; a tool on an unmapped resource fails the server build and the
+membership test. For a full-scope token this cuts `tools/list` from 97 tools (about
+290 KB) to 12 (about 28 KB).
+
+Listing is about context size, never permission. Scope filtering runs first:
+`toolsets.list` offers only toolsets holding a tool the token may call, enabling one
+grants nothing, and every authorized tool stays registered, so a client that calls a
+tool by name from an older list keeps working whether or not the tool is listed. An
+unauthorized tool is not registered and its call fails as before.
+
+`toolsets.enable` records the toolset names in the MCP session (the same
+token-namespaced, 30-minute cache entry as protocol negotiation, keyed by
+`Mcp-Session-Id`; at most the fixed list of toolset names, never tool arguments or
+results), returns the enabled tools' names and short descriptions, and, when the
+request's `Accept` includes `text/event-stream`, answers on an event stream that carries
+`notifications/tools/list_changed` ahead of the result. A client that accepts JSON only
+gets the result alone with `notified: false` and should list tools again.
+`toolsets.disable` is the reverse. The SDK drops `listChanged` from a handshake-era
+`initialize`, so PHR decorates its initialize handler to announce `tools.listChanged`
+while the session lists by toolset; `server/discover` reports the same capabilities.
+
+A connection whose tools fall in a single toolset (a GenAI worker token, for example)
+lists everything with no toolsets tools, since there is nothing to choose. A client that
+cannot refresh its tool list connects to `APP_URL/api/v1/mcp?toolsets=all`, which lists
+every authorized tool exactly as before toolsets existed and announces no list changes;
+the OAuth resource stays `APP_URL/api/v1/mcp` (the authorization server refuses a
+resource with a query). The ChatGPT plugin uses it, because ChatGPT keeps the tool list
+it read when the connector was added. `AGENT_API_MCP_TOOL_LISTING=all` does the same for
+every connection on a deployment.
+
 The transport is locked to `bherila/mcp-laravel-bridge` v0.5.1 and the official
 `mcp/sdk` v0.9.0. Its hardened Laravel edge profile compares a
 present browser Origin as an exact scheme/host/port origin, validates the service Host
@@ -485,7 +648,7 @@ the service Host allow-list. Request bodies default to a 256 KiB ceiling and com
 non-streamed responses to 1 MiB; native clients without Origin remain supported. MCP sessions
 expire after 30 minutes and use an
 irreversible token-derived cache namespace, preventing a session UUID from crossing token
-boundaries. Session state contains protocol negotiation only. The SDK receives a null
+boundaries. Session state contains protocol negotiation and the names of the toolsets the session enabled, nothing else. The SDK receives a null
 logger because its debug logger includes tool arguments and results; application logs and
 default traces therefore cannot acquire clinical payloads through the MCP layer.
 

@@ -421,7 +421,7 @@ export const PhrAccessGrantDetailResponseSchema = z.object({
 // filters, forms and labels. A document's own `document_type` is parsed as any
 // string, like `source` below, so a value this build does not know cannot make
 // the document (or the documents list) unreadable.
-export const PhrDocumentTypeSchema = z.enum(['lab_report', 'office_visit_note', 'clinical_questionnaire', 'patient_symptom_log', 'discharge_summary', 'imaging_report', 'prescription', 'medical_necessity_letter', 'prior_authorization', 'insurance', 'consent', 'care_correspondence', 'other'])
+export const PhrDocumentTypeSchema = z.enum(['lab_report', 'office_visit_note', 'clinical_questionnaire', 'patient_symptom_log', 'discharge_summary', 'imaging_report', 'prescription', 'medical_necessity_letter', 'prior_authorization', 'insurance', 'consent', 'care_correspondence', 'progress_note', 'consult_note', 'history_and_physical', 'procedure_note', 'nursing_note', 'advance_directive', 'ems_report', 'clinical_image', 'patient_education', 'other'])
 
 export type PhrDocumentType = z.infer<typeof PhrDocumentTypeSchema>
 
@@ -448,6 +448,27 @@ export const PhrDocumentSchema = z.object({
   summary: nullableString,
   source: z.string().nullable(),
   tags: z.array(z.string()),
+  // Machine-written documents wait in pending_review; only a confirmed one is exported.
+  review_status: PhrReviewStatusSchema.optional(),
+  // The opaque version a review decision is made against (a 409 if the document changed since).
+  version: z.string().optional(),
+  // Clinical note metadata (phr#409), as the source or writer stated it. Free
+  // strings: a value this build does not know must not make the document unreadable.
+  loinc_code: nullableString.optional(),
+  source_type_label: nullableString.optional(),
+  author_name: nullableString.optional(),
+  author_role: nullableString.optional(),
+  cosigner_name: nullableString.optional(),
+  authored_at: nullableString.optional(),
+  signed_at: nullableString.optional(),
+  doc_status: nullableString.optional(),
+  patient_signature_status: nullableString.optional(),
+  patient_signed_at: nullableString.optional(),
+  relates_to: z.object({
+    document_id: z.number().nullable(),
+    relation: z.string(),
+    reference: nullableString,
+  }).nullable().optional(),
   imported_at: nullableString,
   created_at: nullableString,
   updated_at: nullableString,
@@ -600,6 +621,82 @@ export const PhrOfficeVisitImagingStudyLinkResponseSchema = z.object({
   imaging_study: PhrOfficeVisitImagingStudySchema,
 })
 
+/** A record made during a visit (#411), as the visit page lists it. */
+const PhrOfficeVisitLinkedRecordSchema = z.object({
+  id: z.number(),
+  name: nullableString.optional(),
+  title: nullableString.optional(),
+  document_type: nullableString.optional(),
+  value: nullableString.optional(),
+  unit: nullableString.optional(),
+  abnormal_flag: nullableString.optional(),
+  dose: nullableString.optional(),
+  status: nullableString.optional(),
+  observed_at: nullableString.optional(),
+  performed_on: nullableString.optional(),
+  review_status: nullableString.optional(),
+})
+
+export type PhrOfficeVisitLinkedRecord = z.infer<typeof PhrOfficeVisitLinkedRecordSchema>
+
+export const PhrOfficeVisitLinkedRecordsSchema = z.object({
+  documents: z.array(PhrOfficeVisitLinkedRecordSchema).default([]),
+  lab_results: z.array(PhrOfficeVisitLinkedRecordSchema).default([]),
+  vitals: z.array(PhrOfficeVisitLinkedRecordSchema).default([]),
+  medications: z.array(PhrOfficeVisitLinkedRecordSchema).default([]),
+  procedures: z.array(PhrOfficeVisitLinkedRecordSchema).default([]),
+})
+
+export type PhrOfficeVisitLinkedRecords = z.infer<typeof PhrOfficeVisitLinkedRecordsSchema>
+/** One member of a visit's care team (#412); role_code is an HL7 v3 ParticipationType code. */
+export const PhrOfficeVisitParticipantSchema = z.object({
+  id: z.number(),
+  external_id: nullableString.optional(),
+  name: z.string(),
+  credentials: nullableString,
+  role_code: z.string(),
+  role_label: nullableString,
+  specialty: nullableString,
+  is_primary: z.boolean(),
+  period_start: nullableString,
+  period_end: nullableString,
+})
+
+export type PhrOfficeVisitParticipant = z.infer<typeof PhrOfficeVisitParticipantSchema>
+
+export const PHR_MEDICATION_TRANSITION_PHASES = ['admission', 'discharge'] as const
+export const PHR_MEDICATION_TRANSITION_ACTIONS = ['continued', 'held', 'changed', 'stopped', 'new'] as const
+
+/** A medication a transition names, as the visit page lists it. */
+const PhrMedicationTransitionMedicationSchema = z.object({
+  id: z.number(),
+  name: z.string(),
+  dose: nullableString.optional(),
+  dose_unit: nullableString.optional(),
+  route: nullableString.optional(),
+  frequency: nullableString.optional(),
+  as_needed: z.boolean().nullable().optional(),
+  as_needed_reason: nullableString.optional(),
+  rate: nullableString.optional(),
+  category: nullableString.optional(),
+})
+
+/**
+ * What happened to a home medication during a stay (#414): at admission or discharge it was
+ * continued, held, changed or stopped, or an order was new.
+ */
+export const PhrOfficeVisitMedicationTransitionSchema = z.object({
+  id: z.number(),
+  phase: z.enum(PHR_MEDICATION_TRANSITION_PHASES),
+  action: z.enum(PHR_MEDICATION_TRANSITION_ACTIONS),
+  note: nullableString.optional(),
+  review_status: PhrReviewStatusSchema,
+  home_medication: PhrMedicationTransitionMedicationSchema.nullable(),
+  order_medication: PhrMedicationTransitionMedicationSchema.nullable(),
+})
+
+export type PhrOfficeVisitMedicationTransition = z.infer<typeof PhrOfficeVisitMedicationTransitionSchema>
+
 export const PhrOfficeVisitSchema = z.object({
   id: z.number(),
   patient_id: z.number(),
@@ -620,9 +717,19 @@ export const PhrOfficeVisitSchema = z.object({
   cpt_codes: z.array(z.record(z.string(), z.string())).nullable(),
   encounter_category: nullableString.optional(),
   encounter_status: nullableString.optional(),
+  encounter_class: nullableString.optional(),
+  encounter_state: nullableString.optional(),
+  location: nullableString.optional(),
+  admit_source: nullableString.optional(),
+  admit_source_text: nullableString.optional(),
+  discharge_disposition: nullableString.optional(),
+  discharge_disposition_text: nullableString.optional(),
   encounter_diagnoses: z.array(z.object({
     line: nullableString.optional(),
     name: nullableString.optional(),
+    code: nullableString.optional(),
+    code_system: nullableString.optional(),
+    use: nullableString.optional(),
     primary: z.boolean().nullable().optional(),
     chronic: z.boolean().nullable().optional(),
     ed_impression: z.boolean().nullable().optional(),
@@ -637,10 +744,13 @@ export const PhrOfficeVisitSchema = z.object({
   visit_ended_source: nullableString.optional(),
   visit_ended_precision: nullableString.optional(),
   visit_ended_timezone: nullableString.optional(),
+  participants: z.array(PhrOfficeVisitParticipantSchema).default([]),
   review_status: PhrReviewStatusSchema,
   eobs: z.array(PhrEobSummarySchema).default([]),
   related_services: z.array(PhrOfficeVisitRelatedServiceSchema).default([]),
   imaging_studies: z.array(PhrOfficeVisitImagingStudySchema).default([]),
+  linked_records: PhrOfficeVisitLinkedRecordsSchema.optional(),
+  medication_transitions: z.array(PhrOfficeVisitMedicationTransitionSchema).optional(),
   created_at: nullableString,
   updated_at: nullableString,
 })
@@ -659,6 +769,12 @@ export const PhrOfficeVisitResponseSchema = z.object({
 
 // ── Medications ───────────────────────────────────────────────────────────────
 
+/** A medication's setting (FHIR medicationrequest-category); null is unknown, never assumed home. */
+export const PHR_MEDICATION_CATEGORIES = ['community', 'inpatient', 'outpatient', 'discharge'] as const
+export type PhrMedicationCategory = typeof PHR_MEDICATION_CATEGORIES[number]
+
+export const PhrMedicationReviewFlagSchema = z.object({ code: z.string(), message: z.string(), external_id: z.string().optional() })
+
 export const PhrMedicationSchema = z.object({
   id: z.number(),
   patient_id: z.number(),
@@ -675,6 +791,15 @@ export const PhrMedicationSchema = z.object({
   prescriber_name: nullableString,
   reason_for_use: nullableString,
   raw_text: nullableString,
+  // A server older than these columns sends none of them: read as unknown, not as the home list.
+  category: z.enum(PHR_MEDICATION_CATEGORIES).nullable().optional().transform((value) => value ?? null),
+  as_needed: z.boolean().nullable().optional().transform((value) => value ?? null),
+  as_needed_reason: nullableString.optional().transform((value) => value ?? null),
+  brand_name: nullableString.optional().transform((value) => value ?? null),
+  rate: nullableString.optional().transform((value) => value ?? null),
+  started_at: nullableString.optional().transform((value) => value ?? null),
+  ended_at: nullableString.optional().transform((value) => value ?? null),
+  review_flags: z.array(PhrMedicationReviewFlagSchema).nullable().optional().transform((value) => value ?? []),
   review_status: PhrReviewStatusSchema.optional(),
   created_at: nullableString,
   updated_at: nullableString,
@@ -902,3 +1027,46 @@ export const PhrAllergyFormSchema = z.object({
 })
 
 export type PhrAllergyFormData = z.infer<typeof PhrAllergyFormSchema>
+
+/** A visit grouped under an episode of care, as the episode's reads summarize it (#415). */
+export const PhrEpisodeEncounterSchema = z.object({
+  id: z.number(),
+  visit_date: nullableString,
+  visit_started_at: nullableString,
+  visit_ended_at: nullableString,
+  visit_type: nullableString,
+  encounter_class: nullableString,
+  facility_name: nullableString,
+  review_status: PhrReviewStatusSchema.optional(),
+})
+
+export type PhrEpisodeEncounter = z.infer<typeof PhrEpisodeEncounterSchema>
+
+/** An episode of care: encounters that belong to one story (#415). */
+export const PhrEpisodeSchema = z.object({
+  id: z.number(),
+  patient_id: z.number(),
+  title: z.string(),
+  kind: nullableString,
+  status: nullableString,
+  started_at: nullableString,
+  ended_at: nullableString,
+  reason: nullableString,
+  import_source: nullableString.optional(),
+  review_status: PhrReviewStatusSchema.optional(),
+  created_at: nullableString,
+  updated_at: nullableString,
+})
+
+export type PhrEpisode = z.infer<typeof PhrEpisodeSchema>
+
+export const PhrEpisodeResponseSchema = z.object({
+  episode: PhrEpisodeSchema,
+  encounters: z.array(PhrEpisodeEncounterSchema).default([]),
+  can_manage: z.boolean().default(false),
+})
+
+export const PhrEpisodesResponseSchema = z.object({
+  episodes: z.array(PhrEpisodeSchema.extend({ encounters: z.array(PhrEpisodeEncounterSchema).default([]) })),
+  can_manage: z.boolean().default(false),
+})

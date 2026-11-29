@@ -3,6 +3,8 @@
 namespace App\Services\Mcp;
 
 use App\Services\AgentApi\Client\AgentApiReadDao;
+use App\Support\AgentApi\AgentRecordSearchCatalog;
+use App\Support\AgentApi\AgentTextWindow;
 use Mcp\Capability\Attribute\Schema;
 
 /** Thin MCP handlers over the typed REST DAO. */
@@ -43,13 +45,14 @@ final class AgentMcpReadTools
 
     /**
      * @param  list<string>|null  $resource_type
+     * @param  list<string>|null  $medication_category
      * @return array<string, mixed>
      */
     public function recordsSearch(
         #[Schema(minimum: 1)] int $patient_id,
         #[Schema(minimum: 1, maximum: 100)] int $limit = 25,
         #[Schema(maxLength: 2048)] ?string $cursor = null,
-        #[Schema(minItems: 1, maxItems: 10, uniqueItems: true, items: ['type' => 'string'])] ?array $resource_type = null,
+        #[Schema(minItems: 1, maxItems: AgentRecordSearchCatalog::RESOURCE_TYPE_COUNT, uniqueItems: true, items: ['type' => 'string'])] ?array $resource_type = null,
         #[Schema(maxLength: 200)] ?string $q = null,
         #[Schema(format: 'date')] ?string $date_from = null,
         #[Schema(format: 'date')] ?string $date_to = null,
@@ -60,23 +63,25 @@ final class AgentMcpReadTools
         #[Schema(maxLength: 50)] ?string $review_status = null,
         #[Schema(format: 'date-time')] ?string $updated_after = null,
         #[Schema(format: 'date-time')] ?string $updated_before = null,
+        #[Schema(minItems: 1, maxItems: 5, uniqueItems: true, items: ['type' => 'string'], description: 'Restricts medications to these settings (community, inpatient, outpatient, discharge, unknown); other record types are unaffected.')] ?array $medication_category = null,
     ): array {
         return $this->records(
             'search', $patient_id, $limit, $cursor, $resource_type, $q,
             $date_from, $date_to, $provider, $facility, $code, $source,
-            $review_status, $updated_after, $updated_before,
+            $review_status, $updated_after, $updated_before, $medication_category,
         );
     }
 
     /**
      * @param  list<string>|null  $resource_type
+     * @param  list<string>|null  $medication_category
      * @return array<string, mixed>
      */
     public function timelineList(
         #[Schema(minimum: 1)] int $patient_id,
         #[Schema(minimum: 1, maximum: 100)] int $limit = 25,
         #[Schema(maxLength: 2048)] ?string $cursor = null,
-        #[Schema(minItems: 1, maxItems: 10, uniqueItems: true, items: ['type' => 'string'])] ?array $resource_type = null,
+        #[Schema(minItems: 1, maxItems: AgentRecordSearchCatalog::RESOURCE_TYPE_COUNT, uniqueItems: true, items: ['type' => 'string'])] ?array $resource_type = null,
         #[Schema(maxLength: 200)] ?string $q = null,
         #[Schema(format: 'date')] ?string $date_from = null,
         #[Schema(format: 'date')] ?string $date_to = null,
@@ -87,11 +92,12 @@ final class AgentMcpReadTools
         #[Schema(maxLength: 50)] ?string $review_status = null,
         #[Schema(format: 'date-time')] ?string $updated_after = null,
         #[Schema(format: 'date-time')] ?string $updated_before = null,
+        #[Schema(minItems: 1, maxItems: 5, uniqueItems: true, items: ['type' => 'string'], description: 'Restricts medications to these settings (community, inpatient, outpatient, discharge, unknown); other record types are unaffected.')] ?array $medication_category = null,
     ): array {
         return $this->records(
             'timeline', $patient_id, $limit, $cursor, $resource_type, $q,
             $date_from, $date_to, $provider, $facility, $code, $source,
-            $review_status, $updated_after, $updated_before,
+            $review_status, $updated_after, $updated_before, $medication_category,
         );
     }
 
@@ -103,7 +109,7 @@ final class AgentMcpReadTools
         #[Schema(minimum: 1)] int $patient_id,
         #[Schema(minimum: 1, maximum: 100)] int $limit = 25,
         #[Schema(maxLength: 2048)] ?string $cursor = null,
-        #[Schema(minItems: 1, maxItems: 10, uniqueItems: true, items: ['type' => 'string'])] ?array $resource_type = null,
+        #[Schema(minItems: 1, maxItems: AgentRecordSearchCatalog::RESOURCE_TYPE_COUNT, uniqueItems: true, items: ['type' => 'string'])] ?array $resource_type = null,
         #[Schema(format: 'date-time')] ?string $updated_after = null,
         #[Schema(format: 'date-time', description: 'Reuse the watermark from the first page until this sync pass completes.')] ?string $watermark = null,
     ): array {
@@ -114,6 +120,7 @@ final class AgentMcpReadTools
      * One tool for every clinical type: the per-type tools differed only in
      * the route segment, and repeating them multiplied tools/list by nine.
      *
+     * @param  list<string>|null  $category
      * @return array<string, mixed>
      */
     public function clinicalList(
@@ -126,10 +133,13 @@ final class AgentMcpReadTools
         #[Schema(maxLength: 100, description: 'Not accepted for health-logs.')] ?string $import_source = null,
         #[Schema(minimum: 1, description: 'Not accepted for health-logs.')] ?int $source_document_id = null,
         #[Schema(enum: ['include', 'exclude', 'only'], description: 'Accepted only for health-logs.')] ?string $archived = null,
+        #[Schema(minItems: 1, maxItems: 5, uniqueItems: true, items: ['type' => 'string'], description: 'Medication settings to list: community (the home list), inpatient (hospital orders), outpatient, discharge, and unknown for a medication with none. Accepted only for medications; without it every setting is listed.')] ?array $category = null,
+        #[Schema(minimum: 1, description: 'The stay whose medication transitions to list. Accepted only for medication-transitions.')] ?int $office_visit_id = null,
     ): array {
         return $this->api->clinicalRecords(
             $patient_id, $resource_type, $limit, $cursor, $updated_after,
             $updated_before, $import_source, $source_document_id, $archived,
+            filters: [...($category === null ? [] : ['category' => $category]), 'office_visit_id' => $office_visit_id],
         )->toArray();
     }
 
@@ -271,12 +281,39 @@ final class AgentMcpReadTools
     /** @return array<string, mixed> */
     public function evidenceLinks(
         #[Schema(minimum: 1)] int $patient_id,
-        #[Schema(enum: ['document', 'eob', 'eob-line', 'medication-fill', 'office-visit', 'procedure'])] string $resource_type,
+        #[Schema(enum: ['document', 'eob', 'eob-line', 'lab-result', 'medication', 'medication-fill', 'office-visit', 'procedure', 'vital'])] string $resource_type,
         #[Schema(minimum: 1)] int $resource_id,
         #[Schema(minimum: 1, maximum: 100)] int $limit = 25,
         #[Schema(maxLength: 2048)] ?string $cursor = null,
     ): array {
         return $this->api->evidenceLinks($patient_id, $resource_type, $resource_id, $limit, $cursor)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function officeVisitsGetStay(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $visit_id,
+        #[Schema(enum: ['lab_results', 'vitals', 'medications', 'procedures', 'documents', 'home_medications', 'new_medications'])] ?string $group = null,
+        #[Schema(minimum: 1, maximum: 100)] int $limit = 10,
+        #[Schema(maxLength: 2048)] ?string $cursor = null,
+    ): array {
+        return $this->api->officeVisitStay($patient_id, $visit_id, $group, $limit, $cursor)->toArray();
+    }
+
+    /**
+     * @param  list<string>|null  $types
+     * @return array<string, mixed>
+     */
+    public function officeVisitsSuggestLinks(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $visit_id,
+        #[Schema(minimum: 0, maximum: 14, description: 'Days to widen the window by on each side; an open end never reaches past today.')] int $margin_days = 0,
+        #[Schema(minItems: 1, maxItems: 5, uniqueItems: true, items: ['type' => 'string', 'enum' => ['lab-result', 'vital', 'medication', 'procedure', 'document']], description: 'Suggest only these record types; exactly one with cursor.')] ?array $types = null,
+        #[Schema(enum: ['suggested', 'on_other_visits'], description: 'Read only this list of each type. Required with cursor.')] ?string $list = null,
+        #[Schema(minimum: 1, maximum: 50)] int $limit = 50,
+        #[Schema(maxLength: 2048)] ?string $cursor = null,
+    ): array {
+        return $this->api->officeVisitLinkSuggestions($patient_id, $visit_id, $margin_days, $types, $list, $limit, $cursor)->toArray();
     }
 
     /** @return array<string, mixed> */
@@ -291,10 +328,11 @@ final class AgentMcpReadTools
         #[Schema(format: 'date')] ?string $date_from = null,
         #[Schema(format: 'date')] ?string $date_to = null,
         #[Schema(maxLength: 100)] ?string $tag = null,
+        #[Schema(maxLength: 50)] ?string $review_status = null,
     ): array {
         return $this->api->documents(
             $patient_id, $limit, $cursor, $updated_after, $updated_before,
-            $document_type, $source, $date_from, $date_to, $tag,
+            $document_type, $source, $date_from, $date_to, $tag, $review_status,
         )->toArray();
     }
 
@@ -304,6 +342,16 @@ final class AgentMcpReadTools
         #[Schema(minimum: 1)] int $document_id,
     ): array {
         return $this->api->document($patient_id, $document_id)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function documentsContentGet(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $document_id,
+        #[Schema(minimum: 0, description: 'The character to start at, counted from 0. Pass next_offset to continue.')] int $offset = 0,
+        #[Schema(minimum: 1, maximum: AgentTextWindow::MAX_CHARS, description: 'The most characters to return.')] int $max_chars = AgentTextWindow::DEFAULT_MAX_CHARS,
+    ): array {
+        return $this->api->documentContent($patient_id, $document_id, $offset, $max_chars)->toArray();
     }
 
     /** @return array<string, mixed> */
@@ -472,6 +520,7 @@ final class AgentMcpReadTools
 
     /**
      * @param  list<string>|null  $resourceTypes
+     * @param  list<string>|null  $medicationCategories
      * @return array<string, mixed>
      */
     private function records(
@@ -490,11 +539,12 @@ final class AgentMcpReadTools
         ?string $reviewStatus,
         ?string $updatedAfter,
         ?string $updatedBefore,
+        ?array $medicationCategories = null,
     ): array {
         return $this->api->records(
             $patientId, $view, $limit, $cursor, $resourceTypes, $query,
             $dateFrom, $dateTo, $provider, $facility, $code, $source,
-            $reviewStatus, $updatedAfter, $updatedBefore,
+            $reviewStatus, $updatedAfter, $updatedBefore, $medicationCategories,
         )->toArray();
     }
 }

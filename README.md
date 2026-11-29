@@ -198,14 +198,23 @@ prompt discovery is filtered to the connection's granted OAuth scopes, and every
 still enforces patient access through the underlying REST route. Because PHR content is
 health information, connect only a client and account you trust.
 
+To keep context small, `tools/list` starts with a core set of tools; the client calls
+`toolsets.list` and `toolsets.enable` to list more, and PHR sends
+`notifications/tools/list_changed`. Every authorized tool can be called by name whether
+or not it is listed. A client that does not refresh its tool list on that notification
+can connect to `https://phr.bherila.net/api/v1/mcp?toolsets=all` (keep
+`--oauth-resource` without the query) to list every authorized tool. See
+[docs/agent-api-security.md](docs/agent-api-security.md#mcp-toolsets).
+
 ### ChatGPT
 
 ChatGPT connects through a plugin package rather than a CLI command. Build it with
 `pnpm chatgpt-plugin`, which writes `build/phr-chatgpt-plugin.zip`, and upload that
 under Plugins in ChatGPT (developer mode, or a workspace admin on team plans). The
 package in [`integrations/chatgpt-plugin`](integrations/chatgpt-plugin) holds no server
-code: `mcp.json` points ChatGPT at the endpoint above with OAuth dynamic client
-registration and a narrower default scope set, and a skill teaches the safe
+code: `mcp.json` points ChatGPT at the endpoint above with `?toolsets=all` (ChatGPT
+keeps the tool list it read when connecting), OAuth dynamic client registration and a
+narrower default scope set, and a skill teaches the safe
 read-before-write workflow. `tests/Feature/ChatGptPluginTest.php` fails if the skill
 names a tool or resource type the default scopes do not expose.
 
@@ -328,7 +337,7 @@ registration endpoints, discovery documents) derives from `APP_URL`.
 | `PASSPORT_PRIVATE_KEY`, `PASSPORT_PUBLIC_KEY` | Token signing keys. When unset they are read from `storage/app/private/oauth`; never commit them. |
 | `BHERILA_AUTH_TRUSTED_PROXIES`, `TRUSTED_PROXIES` | Whose `X-Forwarded-For`/`-Proto` to believe (default: on, `cloudflare`). Use a comma-separated list for another proxy, `*` only when a firewall admits nothing but the proxy, or empty with no proxy in front. Per-client rate limits key on the resulting address. |
 | `AGENT_API_MCP_ALLOWED_ORIGINS`, `AGENT_API_MCP_ALLOWED_HOSTS` | Browser origins and `Host` values the MCP endpoint accepts. |
-| `BHERILA_AUTH_PROVIDER_IDENTITY_ENABLED`, `BHERILA_AUTH_PROVIDER_IDENTITY_CACHE_STORE` | Provider identity enforcement, off by default: when on, a browser session or OAuth credential whose identity was disabled, deleted, reset or ungranted at the identity provider is refused. Sign-in records each session's baseline even while it is off, so enable it only after people have signed in again on such a release; credentials issued before that re-authorize once. Needs the provider's identity-status endpoint and a lock-capable cache store shared by every web worker (default: `CACHE_STORE`). |
+| `BHERILA_AUTH_PROVIDER_IDENTITY_ENABLED`, `BHERILA_AUTH_PROVIDER_IDENTITY_CACHE_STORE` | Provider identity enforcement, off by default: when on, a browser session or OAuth credential whose identity was disabled, deleted, reset or ungranted at the identity provider is refused. Sign-in records each session's baseline even while it is off, so enable it only after people have signed in again on such a release; credentials issued before that re-authorize once. Needs the provider's identity-status endpoint and a lock-capable cache store shared by every web worker (default: `CACHE_STORE`). Once verified, record the cutover so it stays on: see [Lock provider identity enforcement](#lock-provider-identity-enforcement). |
 | `OPENFDA_API_KEY` | Optional openFDA key for NDC lookups of prescription fills (without one, openFDA allows 1,000 requests a day). Package answers are cached; only drug descriptors are sent, never patient data. `OPENFDA_TIMEOUT_SECONDS` (default 5) bounds each call. |
 | `OAUTH_SERVER_CORS_ALLOWED_ORIGINS` | Browser origins (comma-separated, or `*`) given CORS on OAuth discovery, registration and the token endpoint, for browser-based agents. Empty by default: no CORS headers. Independent of the MCP endpoint's own origin check above. |
 
@@ -340,6 +349,36 @@ one) and MCP at `APP_URL/api/v1/mcp` (`mcp:use` plus the module scopes its tools
 require). A credential issued for one is refused at the other, and every 401 names the
 metadata of the route's own resource. Edge configuration
 (proxy and CDN rules) is deployment-specific and not part of this repository.
+
+### Lock provider identity enforcement
+
+Once enforcement is on and verified in production (an account the provider disables
+loses its session and its tokens here), record the cutover once on the production host:
+
+```bash
+php artisan bherila-auth:provider-identity-cutover record
+```
+
+From then on enforcement stays on even if `BHERILA_AUTH_PROVIDER_IDENTITY_ENABLED` is
+false, so a configuration rollback or a stale `.env` cannot quietly turn it off. The
+record lives in the database (`provider_identity_cutover`), not in configuration.
+`record` refuses unless the setting is on and the identity-provider client is
+configured; running it again keeps the first record. `status`, the default action,
+shows the setting, the record and whether enforcement is on.
+
+Every production release runs `bherila-auth:provider-identity-cutover check` twice: on
+the candidate before it is selected (`.github/scripts/verify-phr-candidate.sh`), and on
+the selected release's cached configuration while it is still in maintenance
+(`.github/scripts/verify-phr-activation.sh`). A release whose setting is off or whose
+provider client is incomplete fails there and is rolled back instead of answering every
+protected request 503. The check passes while no cutover is recorded.
+
+`withdraw` is the only way back, for leaving the identity provider on purpose, never for
+an outage: an unavailable provider already answers a retryable 503 and keeps sessions.
+Give PHR another way to sign people in and end access first, then run `withdraw` (it
+asks for confirmation), then turn the setting off and deploy. Restoring the database
+from a backup taken before the cutover removes the record with it: run `record` again
+after such a restore. See auth-laravel's `docs/provider-identity-cutover.md`.
 
 ### Connect a finance app
 
@@ -617,6 +656,7 @@ use synthetic data.
 - [Interface shell: layout, sidebar, URLs](docs/ui-shell.md)
 - [Keyboard navigation](docs/keyboard-navigation.md)
 - [Medication fills: web API contract](docs/medication-fills-contract.md)
+- [Medication setting: home, hospital and discharge lists](docs/medication-setting.md)
 
 Production ordering, supersession records, OHIF publication proof, and intentional
 rollback procedures are described in [.github/deployment-policy.md](.github/deployment-policy.md).

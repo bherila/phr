@@ -20,7 +20,6 @@ const patient = (page: Extract<PhrView, { kind: 'patient' }>['page'], extra: Par
 describe('parsePhrLocation and phrViewUrl', () => {
   it.each([
     ['/phr/patients', { kind: 'section', section: 'patients', search: '' }],
-    ['/phr/patients/manage', { kind: 'section', section: 'manage-patients', search: '' }],
     ['/phr/imports', { kind: 'section', section: 'imports', search: '' }],
     ['/phr/data-hub', { kind: 'section', section: 'data-hub', search: '' }],
     ['/phr/config', { kind: 'section', section: 'config', search: '' }],
@@ -32,6 +31,7 @@ describe('parsePhrLocation and phrViewUrl', () => {
     ['/phr/patient/12/imaging/3', patient('imaging', { detail: { module: 'imaging-study-detail', id: '3' } })],
     ['/phr/patient/12/vitals/trend/blood%20pressure', patient('vitals', { detail: { module: 'vitals-trend', id: 'blood pressure' } })],
     ['/phr/patient/12/office-visits/procedure/7', patient('office-visits', { detail: { module: 'procedure-detail', id: '7' } })],
+    ['/phr/patient/12/office-visits/episode/3', patient('office-visits', { detail: { module: 'episode-detail', id: '3' } })],
     ['/phr/patient/12/office-visits/4/imaging/3', patient('office-visits', {
       parent: { module: 'office-visit-detail', id: '4' },
       detail: { module: 'imaging-study-detail', id: '3' },
@@ -132,7 +132,7 @@ describe('legacyHashUrl', () => {
     ['/phr/patient/12', '#/labs/bad-id/imaging', '/phr/patient/12/imaging'],
     ['/phr/patient/12', '#/imports', '/phr/imports?patient_id=12'],
     ['/phr/patients', '#/patients', '/phr/patients'],
-    ['/phr/patients', '#/patients/patients-manage', '/phr/patients/manage'],
+    ['/phr/patients', '#/patients/patients-manage', '/phr/patients'],
     ['/phr/config', '#/config', '/phr/config'],
   ])('redirects %s%s to %s', (path, hash, expected) => {
     expect(legacyHashUrl(path, '', hash)).toBe(expected)

@@ -6,22 +6,40 @@ use App\Models\PhrAllergy;
 use App\Models\PhrCondition;
 use App\Models\PhrDicomStudy;
 use App\Models\PhrDocument;
+use App\Models\PhrEpisode;
 use App\Models\PhrImmunization;
 use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
+use App\Models\PhrMedicationTransition;
 use App\Models\PhrNegativeAssertion;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientVital;
 use App\Models\PhrPortalMessage;
 use App\Models\PhrProcedure;
+use App\Services\PHR\Documents\PhrDocumentTextReader;
+use App\Services\PHR\Import\PhrFhirDocumentReferences;
+use App\Support\PHR\PhrClinicalNote;
+use App\Support\PHR\PhrDocumentUploadLimits;
+use App\Support\PHR\PhrEncounterVocabulary;
 use App\Support\PHR\PhrLabReferenceRangeNotation;
+use App\Support\PHR\PhrMedicationCategory;
+use App\Support\PHR\PhrVisitParticipants;
+use App\Support\PHR\Validation\EpisodeDataRules;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
 
 class PhrFhirExporter
 {
     private const string UCUM_SYSTEM = 'http://unitsofmeasure.org';
+
+    /** Classes of a stay, which may still be under way while it has no end. */
+    private const array STAY_CLASSES = ['IMP', 'ACUTE', 'NONAC', 'OBSENC', 'SS', 'HH'];
+
+    /** A markdown document larger than this carries its text/plain rendition by URL, not inline. */
+    private const int MAX_INLINE_TEXT_BYTES = 1024 * 1024;
 
     /**
      * Stored dose units that are unambiguous UCUM units, mapped to their UCUM code.
@@ -38,6 +56,22 @@ class PhrFhirExporter
         'ug' => 'ug',
     ];
 
+    /** @var array<string, array<int, int>> link type => record id => the exported visit it was made in */
+    private array $encounterLinks = [];
+
+    /** @var array<int, list<int>> exported visit id => the exported episodes it is grouped under */
+    private array $episodeEncounters = [];
+
+    /**
+     * A medication transition (#414), on the resource of the medication it is about: an
+     * order's MedicationRequest for continued, changed and new, the home medication's
+     * MedicationStatement for held and stopped.
+     */
+    public const string TRANSITION_EXTENSION = 'urn:phr:fhir:medication-transition';
+
+    /** @var array<int, list<PhrMedicationTransition>> medication id => the transitions its resource carries */
+    private array $transitions = [];
+
     /**
      * @param  array<string, mixed>  $data
      */
@@ -45,6 +79,12 @@ class PhrFhirExporter
     {
         /** @var PhrPatient $patient */
         $patient = $data['patient'];
+        $this->encounterLinks = is_array($data['encounter_links'] ?? null) ? $data['encounter_links'] : [];
+        $this->episodeEncounters = is_array($data['episode_encounters'] ?? null) ? $data['episode_encounters'] : [];
+        $this->transitions = [];
+        foreach ($data['medication_transitions'] ?? [] as $transition) {
+            $this->transitions[(int) ($transition->order_medication_id ?? $transition->home_medication_id)][] = $transition;
+        }
         $entries = [$this->entry($this->patientResource($patient))];
 
         foreach ($data['lab_results'] as $lab) {
@@ -75,6 +115,9 @@ class PhrFhirExporter
             $entries[] = $this->entry($this->encounterResource($visit));
             $entries[] = $this->entry($this->clinicalImpressionResource($visit));
         }
+        foreach ($data['episodes'] ?? [] as $episode) {
+            $entries[] = $this->entry($this->episodeOfCareResource($episode));
+        }
         foreach ($data['portal_messages'] as $message) {
             $entries[] = $this->entry($this->portalMessageResource($message));
         }
@@ -84,8 +127,12 @@ class PhrFhirExporter
         foreach ($data['dicom_studies'] as $study) {
             $entries[] = $this->entry($this->imagingStudyResource($study));
         }
+        $exportedDocuments = [];
         foreach ($data['documents'] as $document) {
-            $entries[] = $this->entry($this->documentReferenceResource($document));
+            $exportedDocuments[(int) $document->id] = true;
+        }
+        foreach ($data['documents'] as $document) {
+            $entries[] = $this->entry($this->documentReferenceResource($document, $exportedDocuments));
         }
 
         return json_encode([
@@ -130,6 +177,7 @@ class PhrFhirExporter
         return [
             'resourceType' => 'Observation',
             'id' => 'phr-lab-'.$lab->id,
+            'encounter' => $this->encounterReference('lab-result', (int) $lab->id),
             'status' => $lab->result_status ?: 'final',
             'category' => [$this->coding('http://terminology.hl7.org/CodeSystem/observation-category', 'laboratory', 'Laboratory')],
             'code' => $this->textCode($lab->analyte ?? $lab->test_name ?? 'Lab result'),
@@ -179,6 +227,7 @@ class PhrFhirExporter
         return [
             'resourceType' => 'Observation',
             'id' => 'phr-vital-'.$vital->id,
+            'encounter' => $this->encounterReference('vital', (int) $vital->id),
             'status' => 'final',
             'category' => [$this->coding('http://terminology.hl7.org/CodeSystem/observation-category', 'vital-signs', 'Vital Signs')],
             'code' => $this->textCode($vital->vital_name ?? 'Vital sign'),
@@ -218,25 +267,176 @@ class PhrFhirExporter
     }
 
     /**
+     * A medication, in its setting (#413). An order for a hospital stay, a clinic or
+     * the list the patient went home with is a MedicationRequest (intent order) with
+     * its medicationrequest-category; a home medication, or one whose setting is
+     * unknown, stays a MedicationStatement, a home one with the statement category
+     * system's community. Statuses use each resource's codes. In R4 a statement's
+     * category is one CodeableConcept (0..1) and a request's a list (0..*) (#432).
+     *
      * @return array<string, mixed>
      */
     private function medicationResource(PhrMedication $medication): array
     {
+        $category = $medication->category;
+        $dosage = $this->dosage($medication);
+        $concept = $this->textCode($medication->name, $medication->rxnorm_code, 'http://www.nlm.nih.gov/research/umls/rxnorm');
+        $reason = $medication->reason_for_use ? [$this->textCode($medication->reason_for_use)] : null;
+        $encounter = $this->encounterReference('medication', (int) $medication->id);
+
+        if (PhrMedicationCategory::isHomeList($category)) {
+            return [
+                'resourceType' => 'MedicationStatement',
+                'id' => 'phr-medication-'.$medication->id,
+                'category' => $category === null ? null : $this->category(PhrMedicationCategory::STATEMENT_SYSTEM, $category),
+                'context' => $encounter,
+                'subject' => $this->patientReference($medication->patient_id),
+                'status' => match ($medication->status) {
+                    'on_hold' => 'on-hold',
+                    'discontinued' => 'stopped',
+                    'completed' => 'completed',
+                    default => 'active',
+                },
+                'medicationCodeableConcept' => $concept,
+                'effectivePeriod' => [
+                    'start' => $this->fhirDateTime($medication->started_at) ?? $this->fhirDate($medication->started_on),
+                    'end' => $this->fhirDateTime($medication->ended_at) ?? $this->fhirDate($medication->ended_on),
+                ],
+                'dosage' => $dosage === null ? null : [$dosage],
+                'reasonCode' => $reason,
+                'extension' => $this->transitionExtensions($medication),
+            ];
+        }
+
+        $start = $this->fhirDateTime($medication->started_at) ?? $this->fhirDate($medication->started_on);
+        $end = $this->fhirDateTime($medication->ended_at) ?? $this->fhirDate($medication->ended_on);
+        if ($start !== null || $end !== null) {
+            $dosage = [...($dosage ?? []), 'timing' => ['repeat' => ['boundsPeriod' => array_filter(['start' => $start, 'end' => $end])]]];
+        }
+
         return [
-            'resourceType' => 'MedicationStatement',
+            'resourceType' => 'MedicationRequest',
             'id' => 'phr-medication-'.$medication->id,
+            'status' => match ($medication->status) {
+                'on_hold' => 'on-hold',
+                'discontinued' => 'stopped',
+                'completed' => 'completed',
+                default => 'active',
+            },
+            'intent' => 'order',
+            'category' => [$this->category(PhrMedicationCategory::REQUEST_SYSTEM, (string) $category)],
+            'medicationCodeableConcept' => $concept,
+            'encounter' => $encounter,
             'subject' => $this->patientReference($medication->patient_id),
-            'status' => $medication->status,
-            'medicationCodeableConcept' => $this->textCode($medication->name, $medication->rxnorm_code, 'http://www.nlm.nih.gov/research/umls/rxnorm'),
-            'effectivePeriod' => [
-                'start' => $this->fhirDate($medication->started_on),
-                'end' => $this->fhirDate($medication->ended_on),
-            ],
-            'dosage' => $medication->dose || $medication->frequency ? [[
-                'text' => trim(implode(' ', array_filter([$medication->dose, $medication->dose_unit, $medication->route, $medication->frequency]))),
-            ]] : null,
-            'reasonCode' => $medication->reason_for_use ? [$this->textCode($medication->reason_for_use)] : null,
+            'authoredOn' => $start,
+            'requester' => $medication->prescriber_name ? ['display' => $medication->prescriber_name] : null,
+            'reasonCode' => $reason,
+            'dosageInstruction' => $dosage === null ? null : [$dosage],
+            // The home medication an order continues or changes (#414). R4 priorPrescription and
+            // basedOn reference only a MedicationRequest, and a home medication is a
+            // MedicationStatement, so the reference is supporting information and the
+            // transition itself is in the extension.
+            'supportingInformation' => $this->transitionHomeReferences($medication),
+            'extension' => $this->transitionExtensions($medication),
         ];
+    }
+
+    /**
+     * @return list<array{reference: string}>|null
+     */
+    private function transitionHomeReferences(PhrMedication $medication): ?array
+    {
+        $references = [];
+        foreach ($this->transitions[(int) $medication->id] ?? [] as $transition) {
+            if ($transition->order_medication_id === (int) $medication->id && $transition->home_medication_id !== null) {
+                $references[$transition->home_medication_id] = ['reference' => 'MedicationStatement/phr-medication-'.$transition->home_medication_id];
+            }
+        }
+
+        return $references === [] ? null : array_values($references);
+    }
+
+    /**
+     * One complex extension per transition the medication's resource carries: its phase,
+     * action, stay, the home medication an order continues or changes, its note and its id.
+     *
+     * @return list<array<string, mixed>>|null
+     */
+    private function transitionExtensions(PhrMedication $medication): ?array
+    {
+        $extensions = [];
+        foreach ($this->transitions[(int) $medication->id] ?? [] as $transition) {
+            $home = $transition->order_medication_id !== null ? $transition->home_medication_id : null;
+            $extensions[] = ['url' => self::TRANSITION_EXTENSION, 'extension' => array_values(array_filter([
+                ['url' => 'id', 'valueString' => 'phr-medication-transition-'.$transition->id],
+                ['url' => 'phase', 'valueCode' => $transition->phase],
+                ['url' => 'action', 'valueCode' => $transition->action],
+                ['url' => 'encounter', 'valueReference' => ['reference' => 'Encounter/phr-visit-'.$transition->office_visit_id]],
+                $home === null ? null : ['url' => 'homeMedication', 'valueReference' => ['reference' => 'MedicationStatement/phr-medication-'.$home]],
+                $transition->note === null || $transition->note === '' ? null : ['url' => 'note', 'valueString' => $transition->note],
+            ]))];
+        }
+
+        return $extensions === [] ? null : $extensions;
+    }
+
+    /**
+     * One category CodeableConcept.
+     *
+     * @return array{coding: list<array{system: string, code: string, display: string}>}
+     */
+    private function category(string $system, string $code): array
+    {
+        return ['coding' => [['system' => $system, 'code' => $code, 'display' => $code]]];
+    }
+
+    /**
+     * A medication's dosage: its sig as text, how it is taken, as needed or not, and
+     * its dose and rate as quantities where they are plain numbers with a unit.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function dosage(PhrMedication $medication): ?array
+    {
+        $text = trim(implode(' ', array_filter([$medication->dose, $medication->dose_unit, $medication->route, $medication->frequency, $medication->rate ? 'at '.$medication->rate : null])));
+        $doseAndRate = array_filter([
+            'doseQuantity' => is_numeric($medication->dose) && $medication->dose_unit ? $this->quantity((float) $medication->dose, $medication->dose_unit) : null,
+            'rateQuantity' => $this->rateQuantity($medication->rate),
+        ]);
+        $dosage = array_filter([
+            'text' => $text === '' ? null : $text,
+            'route' => $medication->route ? ['text' => $medication->route] : null,
+            'asNeededCodeableConcept' => $medication->as_needed && $medication->as_needed_reason ? ['text' => $medication->as_needed_reason] : null,
+            'asNeededBoolean' => $medication->as_needed !== null && ! ($medication->as_needed && $medication->as_needed_reason) ? $medication->as_needed : null,
+            'doseAndRate' => $doseAndRate === [] ? null : [$doseAndRate],
+        ], static fn (mixed $value): bool => $value !== null);
+
+        return $dosage === [] ? null : $dosage;
+    }
+
+    /**
+     * A rate stored as "75 mL/h" as a Quantity; a rate in any other form stays only
+     * in the dosage text.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function rateQuantity(?string $rate): ?array
+    {
+        if ($rate === null || preg_match('#^\s*(\d+(?:\.\d+)?)\s*([A-Za-z]+/[A-Za-z]+)\s*$#', $rate, $m) !== 1) {
+            return null;
+        }
+
+        return ['value' => (float) $m[1], 'unit' => $m[2], 'system' => self::UCUM_SYSTEM, 'code' => $m[2]];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function quantity(float $value, string $unit): array
+    {
+        $code = self::UCUM_DOSE_UNITS[$unit] ?? null;
+
+        return ['value' => $value, 'unit' => $unit, ...($code === null ? [] : ['system' => self::UCUM_SYSTEM, 'code' => $code])];
     }
 
     /**
@@ -292,6 +492,7 @@ class PhrFhirExporter
         return [
             'resourceType' => 'Procedure',
             'id' => 'phr-procedure-'.$procedure->id,
+            'encounter' => $this->encounterReference('procedure', (int) $procedure->id),
             'subject' => $this->patientReference($procedure->patient_id),
             'status' => $procedure->status,
             'code' => $this->textCode($procedure->name, $procedure->cpt_code, 'http://www.ama-assn.org/go/cpt'),
@@ -386,10 +587,20 @@ class PhrFhirExporter
      */
     private function encounterResource(PhrOfficeVisit $visit): array
     {
+        $diagnoses = $this->encounterDiagnoses($visit);
+        $participants = $this->encounterParticipants($visit);
+        $contained = [...array_column($diagnoses, 'condition'), ...array_merge(...array_column($participants, 'contained'))];
+        $hospitalization = array_filter([
+            'admitSource' => $this->vocabularyConcept(PhrEncounterVocabulary::ADMIT_SOURCE_SYSTEM, PhrEncounterVocabulary::ADMIT_SOURCES, $visit->admit_source, $visit->admit_source_text),
+            'dischargeDisposition' => $this->vocabularyConcept(PhrEncounterVocabulary::DISCHARGE_DISPOSITION_SYSTEM, PhrEncounterVocabulary::DISCHARGE_DISPOSITIONS, $visit->discharge_disposition, $visit->discharge_disposition_text),
+        ]);
+
         return [
             'resourceType' => 'Encounter',
             'id' => 'phr-visit-'.$visit->id,
-            'status' => 'finished',
+            'contained' => $contained === [] ? null : $contained,
+            'status' => $this->encounterState($visit),
+            'class' => $this->encounterClass($visit->encounter_class),
             'subject' => $this->patientReference($visit->patient_id),
             'type' => $visit->visit_type ? [$this->textCode($visit->visit_type)] : null,
             'period' => [
@@ -397,9 +608,232 @@ class PhrFhirExporter
                 'start' => $this->visitMoment($visit->startZoneIsUnrecorded(), $visit->visit_started_at ?? $visit->visit_date),
                 'end' => $this->visitMoment($visit->endZoneIsUnrecorded(), $visit->visit_ended_at),
             ],
-            'participant' => $visit->provider_name ? [['individual' => ['display' => $visit->provider_name]]] : null,
+            'participant' => $participants !== []
+                ? array_column($participants, 'participant')
+                : ($visit->provider_name ? [['individual' => ['display' => $visit->provider_name]]] : null),
             'reasonCode' => $visit->chief_complaint ? [$this->textCode($visit->chief_complaint)] : null,
+            'diagnosis' => $diagnoses === [] ? null : array_column($diagnoses, 'diagnosis'),
+            'hospitalization' => $hospitalization === [] ? null : $hospitalization,
+            'location' => $visit->location ? [['location' => ['display' => $visit->location]]] : null,
             'serviceProvider' => $visit->facility_name ? ['display' => $visit->facility_name] : null,
+            'episodeOfCare' => array_map(
+                static fn (int $episodeId): array => ['reference' => 'EpisodeOfCare/phr-episode-'.$episodeId],
+                $this->episodeEncounters[(int) $visit->id] ?? [],
+            ),
+        ];
+    }
+
+    /**
+     * An episode of care (#415). R4 has no field for a title or a reason, so they go in the
+     * narrative. diagnosis is left out (no condition is linked to an episode) and so is
+     * managingOrganization (PHR keeps no organization records).
+     *
+     * @return array<string, mixed>
+     */
+    private function episodeOfCareResource(PhrEpisode $episode): array
+    {
+        $narrative = implode('', array_filter([
+            '<div xmlns="http://www.w3.org/1999/xhtml"><p>'.e($episode->title).'</p>',
+            $episode->reason !== null && trim($episode->reason) !== '' ? '<p>'.e($episode->reason).'</p>' : null,
+            '</div>',
+        ]));
+        $kind = $episode->kind !== null ? (EpisodeDataRules::KINDS[$episode->kind] ?? null) : null;
+
+        return [
+            'resourceType' => 'EpisodeOfCare',
+            'id' => 'phr-episode-'.$episode->id,
+            'text' => ['status' => 'generated', 'div' => $narrative],
+            'status' => $this->episodeStatus($episode),
+            'type' => $kind === null ? null : [$this->textCode($kind, $episode->kind, 'urn:phr:episode-kind')],
+            'patient' => $this->patientReference($episode->patient_id),
+            'period' => array_filter([
+                'start' => $this->episodeMoment($episode->started_at),
+                'end' => $this->episodeMoment($episode->ended_at),
+            ]) ?: null,
+        ];
+    }
+
+    /** The stored FHIR status, else what the dates say: finished once it ended, active before. */
+    private function episodeStatus(PhrEpisode $episode): string
+    {
+        if (in_array($episode->status, EpisodeDataRules::STATUSES, true)) {
+            return (string) $episode->status;
+        }
+
+        return $episode->ended_at !== null ? 'finished' : 'active';
+    }
+
+    /** A moment PHR stored without a time of day goes out as its date. */
+    private function episodeMoment(?Carbon $moment): ?string
+    {
+        if ($moment === null) {
+            return null;
+        }
+
+        return $moment->format('H:i:s') === '00:00:00' ? $moment->toDateString() : $moment->toIso8601String();
+    }
+
+    /**
+     * The visit's state, else what its dates say: a visit that ended, or a visit
+     * other than a stay on a day already past, is finished. A stay with no end may
+     * still be under way, and a visit with no date says nothing, so those are unknown.
+     */
+    private function encounterState(PhrOfficeVisit $visit): string
+    {
+        if (PhrEncounterVocabulary::isState($visit->encounter_state)) {
+            return (string) $visit->encounter_state;
+        }
+        if ($visit->visit_ended_at !== null) {
+            return 'finished';
+        }
+        $began = $visit->visit_started_at ?? $visit->visit_date;
+        if ($began === null || in_array($visit->encounter_class, self::STAY_CLASSES, true)) {
+            return 'unknown';
+        }
+
+        return $began->copy()->startOfDay()->lte(now()) ? 'finished' : 'unknown';
+    }
+
+    /**
+     * R4 requires a class. A visit that states none says so with a null flavor
+     * rather than a guessed ActCode.
+     *
+     * @return array{system: string, code: string, display: string}
+     */
+    private function encounterClass(?string $class): array
+    {
+        if (PhrEncounterVocabulary::isClass($class)) {
+            return ['system' => PhrEncounterVocabulary::ACT_CODE_SYSTEM, 'code' => (string) $class, 'display' => PhrEncounterVocabulary::CLASSES[$class]];
+        }
+
+        return ['system' => 'http://terminology.hl7.org/CodeSystem/v3-NullFlavor', 'code' => 'UNK', 'display' => 'unknown'];
+    }
+
+    /**
+     * Each encounter diagnosis as a contained Condition and the diagnosis entry that
+     * refers to it, in the visit's order (rank 1 first).
+     *
+     * @return list<array{condition: array<string, mixed>, diagnosis: array<string, mixed>}>
+     */
+    private function encounterDiagnoses(PhrOfficeVisit $visit): array
+    {
+        $diagnoses = [];
+        foreach ($visit->encounter_diagnoses ?? [] as $entry) {
+            $name = is_scalar($entry['name'] ?? null) ? trim((string) $entry['name']) : '';
+            if ($name === '') {
+                continue;
+            }
+            $id = 'diagnosis-'.(count($diagnoses) + 1);
+            $code = is_scalar($entry['code'] ?? null) ? (string) $entry['code'] : null;
+            $system = is_scalar($entry['code_system'] ?? null) ? (string) $entry['code_system'] : null;
+            $use = is_scalar($entry['use'] ?? null) ? (string) $entry['use'] : null;
+            $diagnoses[] = [
+                'condition' => [
+                    'resourceType' => 'Condition',
+                    'id' => $id,
+                    'category' => [$this->coding('http://terminology.hl7.org/CodeSystem/condition-category', 'encounter-diagnosis', 'Encounter Diagnosis')],
+                    'code' => $this->textCode($name, $code, $system),
+                    'subject' => $this->patientReference($visit->patient_id),
+                ],
+                'diagnosis' => [
+                    'condition' => ['reference' => '#'.$id, 'display' => $name],
+                    'use' => $use === null ? null : ['coding' => [['system' => 'http://terminology.hl7.org/CodeSystem/diagnosis-role', 'code' => $use]]],
+                    'rank' => count($diagnoses) + 1,
+                ],
+            ];
+        }
+
+        return $diagnoses;
+    }
+
+    /**
+     * Each member of the visit's care team (#412) as an Encounter.participant, in the
+     * visit's order, and the contained resources that name them: a Practitioner with the
+     * member's name and credentials (as a name suffix), and, for a member with a
+     * specialty, a PractitionerRole holding it. The participant's type is the member's
+     * ParticipationType code with the source's label as its text, and PPRF beside it for
+     * a member who is primary in another role.
+     *
+     * @return list<array{participant: array<string, mixed>, contained: list<array<string, mixed>>}>
+     */
+    private function encounterParticipants(PhrOfficeVisit $visit): array
+    {
+        $participants = [];
+        foreach ($visit->participants as $position => $participant) {
+            $member = $participant->toMember();
+            $id = 'participant-'.($position + 1);
+            $display = PhrVisitParticipants::display($member);
+            $contained = [[
+                'resourceType' => 'Practitioner',
+                'id' => $id,
+                'name' => [[
+                    'text' => $member['name'],
+                    'suffix' => $member['credentials'] === null ? null : [$member['credentials']],
+                ]],
+            ]];
+            $individual = '#'.$id;
+            if ($member['specialty'] !== null) {
+                $contained[] = [
+                    'resourceType' => 'PractitionerRole',
+                    'id' => $id.'-role',
+                    'practitioner' => ['reference' => '#'.$id, 'display' => $display],
+                    'specialty' => [['text' => $member['specialty']]],
+                ];
+                $individual = '#'.$id.'-role';
+            }
+            $codings = [$this->participationCoding($member['role_code'])];
+            if ($member['is_primary'] && $member['role_code'] !== PhrVisitParticipants::PRIMARY) {
+                $codings[] = $this->participationCoding(PhrVisitParticipants::PRIMARY);
+            }
+            $participants[] = [
+                'participant' => [
+                    'type' => [['coding' => $codings, 'text' => $member['role_label']]],
+                    'period' => [
+                        'start' => $this->participantMoment($participant->period_start),
+                        'end' => $this->participantMoment($participant->period_end),
+                    ],
+                    'individual' => ['reference' => $individual, 'display' => $display],
+                ],
+                'contained' => $contained,
+            ];
+        }
+
+        return $participants;
+    }
+
+    /** @return array{system: string, code: string, display: string} */
+    private function participationCoding(string $code): array
+    {
+        return ['system' => PhrVisitParticipants::PARTICIPATION_TYPE_SYSTEM, 'code' => $code, 'display' => PhrVisitParticipants::ROLES[$code] ?? PhrVisitParticipants::ROLES[PhrVisitParticipants::OTHER]];
+    }
+
+    /** A member's start or end: a date when it was stated as one (midnight), else a time. */
+    private function participantMoment(?Carbon $moment): ?string
+    {
+        if ($moment === null) {
+            return null;
+        }
+
+        return $moment->equalTo($moment->copy()->startOfDay()) ? $moment->toDateString() : $this->fhirDateTime($moment);
+    }
+
+    /**
+     * A code from one of the visit's FHIR vocabularies with the source's words beside
+     * it; the words alone when the code is not one of them.
+     *
+     * @param  array<string, string>  $displays
+     * @return array<string, mixed>|null
+     */
+    private function vocabularyConcept(string $system, array $displays, ?string $code, ?string $text): ?array
+    {
+        $known = $code !== null && isset($displays[$code]);
+        if (! $known && ($text === null || trim($text) === '')) {
+            return null;
+        }
+
+        return [
+            'coding' => $known ? [['system' => $system, 'code' => $code, 'display' => $displays[$code]]] : null,
+            'text' => $text !== null && trim($text) !== '' ? $text : null,
         ];
     }
 
@@ -499,27 +933,162 @@ class PhrFhirExporter
     }
 
     /**
+     * A document as a US Core DocumentReference (phr#409).
+     *
+     * - type: the document's own LOINC code, else its type's export default (never
+     *   a guessed one), with PHR's type as a second coding and the source's label
+     *   as text; a clinical note carries the US Core `clinical-note` category.
+     * - author and authenticator are the names the document records. A document
+     *   an agent or an AI read wrote carries no authenticator: a person approving
+     *   it admitted it to the export, nobody authenticated it as its author.
+     * - date is when it was signed (else written); attachment.creation when written.
+     * - relatesTo names only a document this export also carries.
+     * - Attachment.hash is base64 SHA-1, read from the stored file; with no
+     *   readable file it is left out rather than guessed. A markdown document
+     *   also carries its text as a text/plain attachment.
+     *
+     * @param  array<int, true>  $exportedDocuments
      * @return array<string, mixed>
      */
-    private function documentReferenceResource(PhrDocument $document): array
+    private function documentReferenceResource(PhrDocument $document, array $exportedDocuments): array
     {
+        $encounter = $this->encounterReference('document', (int) $document->id);
+        $loinc = PhrClinicalNote::exportLoinc($document);
+        $coding = [];
+        if ($loinc !== null) {
+            $coding[] = ['system' => PhrClinicalNote::LOINC_SYSTEM, 'code' => $loinc];
+        }
+        $coding[] = ['system' => PhrFhirDocumentReferences::PHR_TYPE_SYSTEM, 'code' => $document->document_type];
+        $url = $document->storage_path ? 'documents/'.$document->id.'-'.$this->safeFilename($document->original_filename ?? ('document-'.$document->id)) : null;
+        $file = $this->storedFile($document);
+        $authored = $this->fhirDateTime($document->authored_at);
+        $content = [[
+            'attachment' => [
+                'contentType' => $document->mime_type,
+                'title' => $document->original_filename ?? $document->title,
+                'url' => $url,
+                'size' => $document->byte_size,
+                'hash' => $file['sha1'],
+                'creation' => $authored,
+            ],
+        ]];
+        if ($url !== null && PhrDocumentTextReader::normalizedType($document->mime_type) === PhrDocumentUploadLimits::MARKDOWN) {
+            $content[] = ['attachment' => $file['text'] !== null ? [
+                'contentType' => 'text/plain; charset=utf-8',
+                'data' => base64_encode($file['text']),
+                'size' => strlen($file['text']),
+                'hash' => base64_encode(sha1($file['text'], true)),
+                'creation' => $authored,
+            ] : [
+                'contentType' => 'text/plain; charset=utf-8',
+                'url' => $url,
+                'size' => $document->byte_size,
+                'hash' => $file['sha1'],
+                'creation' => $authored,
+            ]];
+        }
+        $relation = $document->relatesTo;
+        $relatesTo = $relation !== null && $relation->related_document_id !== null && isset($exportedDocuments[$relation->related_document_id])
+            ? [['code' => $relation->relation, 'target' => ['reference' => 'DocumentReference/phr-document-'.$relation->related_document_id]]]
+            : null;
+        $author = null;
+        $contained = null;
+        if ($document->author_name !== null) {
+            if ($document->author_role !== null) {
+                // A contained PractitionerRole carries the role a bare Reference cannot.
+                $contained = [['resourceType' => 'PractitionerRole', 'id' => 'author', 'practitioner' => ['display' => $document->author_name], 'code' => [['text' => $document->author_role]]]];
+                $author = [['reference' => '#author', 'display' => $document->author_name]];
+            } else {
+                $author = [['display' => $document->author_name]];
+            }
+        }
+
         return [
             'resourceType' => 'DocumentReference',
             'id' => 'phr-document-'.$document->id,
+            'contained' => $contained,
             'status' => 'current',
+            'docStatus' => $document->doc_status,
+            'type' => ['coding' => $coding, 'text' => $document->source_type_label],
+            'category' => PhrClinicalNote::isNote($document)
+                ? [['coding' => [['system' => PhrFhirDocumentReferences::US_CORE_CATEGORY_SYSTEM, 'code' => 'clinical-note', 'display' => 'Clinical Note']]]]
+                : null,
             'subject' => $this->patientReference($document->patient_id),
-            'type' => $this->textCode($document->document_type),
+            'date' => $this->fhirDateTime($document->signed_at ?? $document->authored_at),
+            'author' => $author,
+            'authenticator' => $document->cosigner_name !== null && ! PhrClinicalNote::isAgentAuthored($document)
+                ? ['display' => $document->cosigner_name]
+                : null,
+            'relatesTo' => $relatesTo,
             'description' => $document->summary ?? $document->title,
-            'content' => [[
-                'attachment' => [
-                    'contentType' => $document->mime_type,
-                    'title' => $document->original_filename ?? $document->title,
-                    'url' => $document->storage_path ? 'documents/'.$document->id.'-'.$this->safeFilename($document->original_filename ?? ('document-'.$document->id)) : null,
-                    'size' => $document->byte_size,
-                    'hash' => $document->file_hash,
-                ],
-            ]],
+            'content' => $content,
+            // The visit it was written in (#411) and the moment it describes.
+            'context' => $encounter === null && $document->observed_at === null ? null : array_filter([
+                'encounter' => $encounter === null ? null : [$encounter],
+                'period' => $document->observed_at === null ? null : ['start' => $this->fhirDateTime($document->observed_at)],
+            ], static fn (mixed $value): bool => $value !== null),
         ];
+    }
+
+    /**
+     * The stored file's base64 SHA-1 and, for a markdown document no larger than
+     * MAX_INLINE_TEXT_BYTES, its text, read through the documents disk's stream.
+     * Both are null when there is no readable file.
+     *
+     * @return array{sha1: string|null, text: string|null}
+     */
+    private function storedFile(PhrDocument $document): array
+    {
+        $none = ['sha1' => null, 'text' => null];
+        if ($document->storage_disk !== PhrDocument::STORAGE_DISK || ! is_string($document->storage_path)) {
+            return $none;
+        }
+        try {
+            $disk = Storage::disk(PhrDocument::STORAGE_DISK);
+            if (! $disk->exists($document->storage_path)) {
+                return $none;
+            }
+            $stream = $disk->readStream($document->storage_path);
+        } catch (Throwable) {
+            return $none;
+        }
+        if (! is_resource($stream)) {
+            return $none;
+        }
+        $keepText = PhrDocumentTextReader::normalizedType($document->mime_type) === PhrDocumentUploadLimits::MARKDOWN;
+        $context = hash_init('sha1');
+        $text = '';
+        try {
+            while (! feof($stream)) {
+                $chunk = fread($stream, 1_048_576);
+                if ($chunk === false) {
+                    return $none;
+                }
+                hash_update($context, $chunk);
+                if ($keepText && strlen($text) <= self::MAX_INLINE_TEXT_BYTES) {
+                    $text .= $chunk;
+                }
+            }
+        } finally {
+            fclose($stream);
+        }
+
+        return [
+            'sha1' => base64_encode(hash_final($context, true)),
+            'text' => $keepText && strlen($text) <= self::MAX_INLINE_TEXT_BYTES ? $text : null,
+        ];
+    }
+
+    /**
+     * The visit a record was made in, when this export carries that visit.
+     *
+     * @return array{reference: string}|null
+     */
+    private function encounterReference(string $type, int $recordId): ?array
+    {
+        $visitId = $this->encounterLinks[$type][$recordId] ?? null;
+
+        return $visitId === null ? null : ['reference' => 'Encounter/phr-visit-'.$visitId];
     }
 
     /**

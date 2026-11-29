@@ -14,7 +14,9 @@ use App\Http\Controllers\Api\V1\AgentDicomUploadController;
 use App\Http\Controllers\Api\V1\AgentDiscoveryController;
 use App\Http\Controllers\Api\V1\AgentDocumentController;
 use App\Http\Controllers\Api\V1\AgentDocumentUploadController;
+use App\Http\Controllers\Api\V1\AgentEncounterController;
 use App\Http\Controllers\Api\V1\AgentEobController;
+use App\Http\Controllers\Api\V1\AgentEpisodeController;
 use App\Http\Controllers\Api\V1\AgentEvidenceController;
 use App\Http\Controllers\Api\V1\AgentExportController;
 use App\Http\Controllers\Api\V1\AgentFillDuplicateController;
@@ -36,14 +38,17 @@ use App\Http\Controllers\PHR\DICOM\DicomFileController as PHRDicomFileController
 use App\Http\Controllers\PHR\DICOM\DicomStudyController as PHRDicomStudyController;
 use App\Http\Controllers\PHR\DICOM\DicomUploadController as PHRDicomUploadController;
 use App\Http\Controllers\PHR\DICOM\DicomVolumeCacheController as PHRDicomVolumeCacheController;
+use App\Http\Controllers\PHR\EpisodeController as PHREpisodeController;
 use App\Http\Controllers\PHR\HealthLogController as PHRHealthLogController;
 use App\Http\Controllers\PHR\HealthLogEntryController as PHRHealthLogEntryController;
 use App\Http\Controllers\PHR\ImmunizationController as PHRImmunizationController;
 use App\Http\Controllers\PHR\LabResultController as PHRLabResultController;
 use App\Http\Controllers\PHR\MedicationController as PHRMedicationController;
 use App\Http\Controllers\PHR\MedicationFillController as PHRMedicationFillController;
+use App\Http\Controllers\PHR\MedicationTransitionController as PHRMedicationTransitionController;
 use App\Http\Controllers\PHR\NdcController as PHRNdcController;
 use App\Http\Controllers\PHR\OfficeVisitController as PHROfficeVisitController;
+use App\Http\Controllers\PHR\OfficeVisitLinkController as PHROfficeVisitLinkController;
 use App\Http\Controllers\PHR\PatientAccessController as PHRPatientAccessController;
 use App\Http\Controllers\PHR\PatientController as PHRPatientController;
 use App\Http\Controllers\PHR\PhrAiImportController;
@@ -70,6 +75,7 @@ use App\Http\Middleware\EnsureOAuthUserCanLogin;
 use App\Http\Middleware\ExpectAnyOAuthResource;
 use App\Http\Middleware\GenAiRestHttpSecurityMiddleware;
 use App\Http\Middleware\PreventAgentApiResponseCaching;
+use App\Services\PHR\Encounters\PhrEncounterLinks;
 use App\Support\AgentApi\AgentClinicalResourceCatalog;
 use Bherila\GenAiLaravel\Mcp\Http\AttachmentController as GenAiAttachmentController;
 use Bherila\GenAiLaravel\Mcp\Http\McpApiController as GenAiMcpApiController;
@@ -171,6 +177,10 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
         Route::operation('patients.get', [AgentPatientController::class, 'show'])
             ->whereNumber('patient')
             ->middleware('throttle:agent-api');
+        // Deleting a patient stays the browser's owner-only workflow.
+        Route::operation('patients.update', [AgentPatientController::class, 'update'])
+            ->whereNumber('patient')
+            ->middleware('throttle:agent-api');
 
         Route::operation('records.search', [AgentRecordSearchController::class, 'search'])
             ->whereNumber('patient')
@@ -197,9 +207,17 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
             ->whereNumber('patient')->middleware('throttle:agent-api');
         Route::operation('documents.upload', [AgentDocumentController::class, 'store'])
             ->whereNumber('patient')->middleware('throttle:agent-api');
+        Route::operation('documents.create_text', [AgentDocumentController::class, 'createText'])
+            ->whereNumber('patient')->middleware('throttle:agent-api');
         Route::operation('documents.get', [AgentDocumentController::class, 'show'])
             ->whereNumber(['patient', 'document'])->middleware('throttle:agent-api');
         Route::operation('documents.download_access.create', [AgentDocumentController::class, 'createDownloadAccess'])
+            ->whereNumber(['patient', 'document'])->middleware('throttle:agent-api');
+        Route::operation('documents.content.get', [AgentDocumentController::class, 'content'])
+            ->whereNumber(['patient', 'document'])->middleware('throttle:agent-api');
+        Route::operation('documents.update', [AgentDocumentController::class, 'update'])
+            ->whereNumber(['patient', 'document'])->middleware('throttle:agent-api');
+        Route::operation('documents.delete', [AgentDocumentController::class, 'destroy'])
             ->whereNumber(['patient', 'document'])->middleware('throttle:agent-api');
         Route::operation('documents.upload_access_create', [AgentDocumentUploadController::class, 'open'])
             ->whereNumber('patient')->middleware('throttle:agent-api');
@@ -214,11 +232,34 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
             ->whereNumber('patient')->middleware('throttle:agent-api');
         Route::operation('eobs.update', [AgentEobController::class, 'update'])
             ->whereNumber(['patient', 'eob'])->middleware('throttle:agent-api');
+        // The browser's soft delete (#444), under clinical:delete like every clinical delete.
+        Route::operation('eobs.delete', [AgentEobController::class, 'destroy'])
+            ->whereNumber(['patient', 'eob'])->middleware('throttle:agent-api');
 
         Route::operation('medication_fills.resolve_duplicate', [AgentFillDuplicateController::class, 'resolve'])
             ->whereNumber(['patient', 'fill'])->middleware('throttle:agent-api');
         Route::operation('medication_fills.answer_eob_link', [AgentFillEobLinkController::class, 'answer'])
             ->whereNumber(['patient', 'fill'])->middleware('throttle:agent-api');
+
+        // The records made during an encounter (#411).
+        Route::operation('office_visits.link_record', [AgentEncounterController::class, 'link'])
+            ->whereNumber(['patient', 'visit'])->middleware('throttle:agent-api');
+        Route::operation('office_visits.unlink_record', [AgentEncounterController::class, 'unlink'])
+            ->whereNumber(['patient', 'visit', 'record'])->whereIn('type', ['document', 'lab-result', 'vital', 'medication', 'procedure'])
+            ->middleware('throttle:agent-api');
+        Route::operation('office_visits.get_stay', [AgentEncounterController::class, 'stay'])
+            ->whereNumber(['patient', 'visit'])->middleware('throttle:agent-api');
+        // Suggest the records dated inside a stay, and link those the person confirms (#450).
+        Route::operation('office_visits.suggest_links', [AgentEncounterController::class, 'suggest'])
+            ->whereNumber(['patient', 'visit'])->middleware('throttle:agent-api');
+        Route::operation('office_visits.link_records', [AgentEncounterController::class, 'linkMany'])
+            ->whereNumber(['patient', 'visit'])->middleware('throttle:agent-api');
+
+        // The encounters grouped under an episode of care (#415).
+        Route::operation('episodes.link_encounter', [AgentEpisodeController::class, 'link'])
+            ->whereNumber(['patient', 'episode'])->middleware('throttle:agent-api');
+        Route::operation('episodes.unlink_encounter', [AgentEpisodeController::class, 'unlink'])
+            ->whereNumber(['patient', 'episode', 'visit'])->middleware('throttle:agent-api');
 
         Route::operation('imports.list', [AgentImportController::class, 'index'])
             ->whereNumber('patient')->middleware('throttle:agent-api');
@@ -257,9 +298,19 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
             ->whereNumber(['patient', 'healthLog'])->middleware('throttle:agent-api');
         Route::operation('health_log_entries.get', [AgentHealthLogController::class, 'entry'])
             ->whereNumber(['patient', 'healthLog', 'entry'])->middleware('throttle:agent-api');
+        Route::operation('health_log_entries.update', [AgentHealthLogController::class, 'updateEntry'])
+            ->whereNumber(['patient', 'healthLog', 'entry'])->middleware('throttle:agent-api');
+        Route::operation('health_log_entries.delete', [AgentHealthLogController::class, 'destroyEntry'])
+            ->whereNumber(['patient', 'healthLog', 'entry'])->middleware('throttle:agent-api');
+        Route::operation('health_logs.update', [AgentHealthLogController::class, 'update'])
+            ->whereNumber(['patient', 'healthLog'])->middleware('throttle:agent-api');
+        Route::operation('health_logs.delete', [AgentHealthLogController::class, 'destroy'])
+            ->whereNumber(['patient', 'healthLog'])->middleware('throttle:agent-api');
         Route::operation('respiratory_events.list', [AgentRespiratoryEventController::class, 'index'])
             ->whereNumber('patient')->middleware('throttle:agent-api');
         Route::operation('respiratory_events.ingest', [AgentRespiratoryEventController::class, 'batch'])
+            ->whereNumber('patient')->middleware('throttle:agent-api');
+        Route::operation('respiratory_events.delete', [AgentRespiratoryEventController::class, 'destroyBatch'])
             ->whereNumber('patient')->middleware('throttle:agent-api');
 
         // DICOM metadata remains bounded; file bytes are sent one-at-a-time to a
@@ -315,6 +366,13 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
         // degrades to a receipt without read scope, and an upsert hands a
         // write-only client the version this precondition needs.
         Route::operation('clinical.retract', [AgentClinicalWriteController::class, 'retract'])
+            ->whereNumber(['patient', 'record'])
+            ->whereIn('resource', AgentClinicalResourceCatalog::writableIds())
+            ->middleware('throttle:agent-api');
+        // The browser's soft delete, for a record whoever wrote it. Destructive
+        // access is its own scope, clinical:delete, and the record ID and version
+        // come from a read, so it requires clinical:read as well.
+        Route::operation('clinical.delete', [AgentClinicalWriteController::class, 'delete'])
             ->whereNumber(['patient', 'record'])
             ->whereIn('resource', AgentClinicalResourceCatalog::writableIds())
             ->middleware('throttle:agent-api');
@@ -431,6 +489,7 @@ Route::middleware(['web', 'auth'])
         Route::get('/patients/{patient}/review', [PhrReviewController::class, 'index'])->whereNumber('patient')->name('patients.review.index');
         Route::get('/patients/{patient}/review/summary', [PhrReviewController::class, 'summary'])->whereNumber('patient')->name('patients.review.summary');
         Route::get('/patients/{patient}/review/rejected', [PhrReviewController::class, 'rejected'])->whereNumber('patient')->name('patients.review.rejected');
+        Route::post('/patients/{patient}/review/records', [PhrReviewController::class, 'decideRecords'])->whereNumber('patient')->name('patients.review.records');
         Route::patch('/patients/{patient}', [PHRPatientController::class, 'update'])->whereNumber('patient')->name('patients.update');
         Route::delete('/patients/{patient}', [PHRPatientController::class, 'destroy'])->whereNumber('patient')->name('patients.destroy');
         Route::get('/patients/{patient}/lab-results', [PHRLabResultController::class, 'index'])->whereNumber('patient')->name('patients.lab-results.index');
@@ -459,15 +518,30 @@ Route::middleware(['web', 'auth'])
         Route::delete('/patients/{patient}/office-visits/{visit}/eobs/{eob}', [PHRClinicalEobController::class, 'unlinkOfficeVisit'])->whereNumber(['patient', 'visit', 'eob'])->name('patients.office-visits.eobs.destroy');
         Route::post('/patients/{patient}/office-visits/{visit}/imaging-studies/{study}', [PHROfficeVisitController::class, 'linkImagingStudy'])->whereNumber(['patient', 'visit', 'study'])->name('patients.office-visits.imaging-studies.store');
         Route::delete('/patients/{patient}/office-visits/{visit}/imaging-studies/{study}', [PHROfficeVisitController::class, 'unlinkImagingStudy'])->whereNumber(['patient', 'visit', 'study'])->name('patients.office-visits.imaging-studies.destroy');
+        // Attach existing records to a visit or stay, and remove them (#449), and suggest those dated inside it (#450).
+        Route::get('/patients/{patient}/office-visits/{visit}/linkable-records', [PHROfficeVisitLinkController::class, 'linkable'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.linkable-records.index');
+        Route::get('/patients/{patient}/office-visits/{visit}/link-suggestions', [PHROfficeVisitLinkController::class, 'suggestions'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.link-suggestions.index');
+        Route::post('/patients/{patient}/office-visits/{visit}/links', [PHROfficeVisitLinkController::class, 'link'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.links.store');
+        Route::delete('/patients/{patient}/office-visits/{visit}/links/{type}/{record}', [PHROfficeVisitLinkController::class, 'unlink'])->whereNumber(['patient', 'visit', 'record'])->whereIn('type', PhrEncounterLinks::types())->name('patients.office-visits.links.destroy');
         Route::patch('/patients/{patient}/office-visits/{visit}', [PHROfficeVisitController::class, 'update'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.update');
         Route::delete('/patients/{patient}/office-visits/{visit}', [PHROfficeVisitController::class, 'destroy'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.destroy');
         Route::patch('/patients/{patient}/office-visits/{visit}/review', [PHROfficeVisitController::class, 'review'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.review');
+        Route::get('/patients/{patient}/episodes', [PHREpisodeController::class, 'index'])->whereNumber('patient')->name('patients.episodes.index');
+        Route::post('/patients/{patient}/episodes', [PHREpisodeController::class, 'store'])->whereNumber('patient')->name('patients.episodes.store');
+        Route::get('/patients/{patient}/episodes/{episode}', [PHREpisodeController::class, 'show'])->whereNumber(['patient', 'episode'])->name('patients.episodes.show');
+        Route::patch('/patients/{patient}/episodes/{episode}', [PHREpisodeController::class, 'update'])->whereNumber(['patient', 'episode'])->name('patients.episodes.update');
+        Route::delete('/patients/{patient}/episodes/{episode}', [PHREpisodeController::class, 'destroy'])->whereNumber(['patient', 'episode'])->name('patients.episodes.destroy');
+        Route::patch('/patients/{patient}/episodes/{episode}/review', [PHREpisodeController::class, 'review'])->whereNumber(['patient', 'episode'])->name('patients.episodes.review');
         Route::get('/patients/{patient}/medications', [PHRMedicationController::class, 'index'])->whereNumber('patient')->name('patients.medications.index');
         Route::post('/patients/{patient}/medications', [PHRMedicationController::class, 'store'])->whereNumber('patient')->name('patients.medications.store');
         Route::get('/patients/{patient}/medications/{medication}', [PHRMedicationController::class, 'show'])->whereNumber(['patient', 'medication'])->name('patients.medications.show');
         Route::patch('/patients/{patient}/medications/{medication}', [PHRMedicationController::class, 'update'])->whereNumber(['patient', 'medication'])->name('patients.medications.update');
         Route::delete('/patients/{patient}/medications/{medication}', [PHRMedicationController::class, 'destroy'])->whereNumber(['patient', 'medication'])->name('patients.medications.destroy');
         Route::patch('/patients/{patient}/medications/{medication}/review', [PHRMedicationController::class, 'review'])->whereNumber(['patient', 'medication'])->name('patients.medications.review');
+        Route::get('/patients/{patient}/medication-transitions', [PHRMedicationTransitionController::class, 'index'])->whereNumber('patient')->name('patients.medication-transitions.index');
+        Route::get('/patients/{patient}/medication-transitions/{transition}', [PHRMedicationTransitionController::class, 'show'])->whereNumber(['patient', 'transition'])->name('patients.medication-transitions.show');
+        Route::delete('/patients/{patient}/medication-transitions/{transition}', [PHRMedicationTransitionController::class, 'destroy'])->whereNumber(['patient', 'transition'])->name('patients.medication-transitions.destroy');
+        Route::patch('/patients/{patient}/medication-transitions/{transition}/review', [PHRMedicationTransitionController::class, 'review'])->whereNumber(['patient', 'transition'])->name('patients.medication-transitions.review');
         Route::get('/patients/{patient}/medication-fills', [PHRMedicationFillController::class, 'index'])->whereNumber('patient')->name('patients.medication-fills.index');
         Route::post('/patients/{patient}/medication-fills', [PHRMedicationFillController::class, 'store'])->whereNumber('patient')->name('patients.medication-fills.store');
         Route::get('/patients/{patient}/medication-fills/{fill}', [PHRMedicationFillController::class, 'show'])->whereNumber(['patient', 'fill'])->name('patients.medication-fills.show');
@@ -501,6 +575,7 @@ Route::middleware(['web', 'auth'])
         Route::patch('/patients/{patient}/immunizations/{immunization}/review', [PHRImmunizationController::class, 'review'])->whereNumber(['patient', 'immunization'])->name('patients.immunizations.review');
         Route::get('/patients/{patient}/eobs', [PHRClinicalEobController::class, 'index'])->whereNumber('patient')->name('patients.eobs.index');
         Route::patch('/patients/{patient}/eobs/{eob}/review', [PHRClinicalEobController::class, 'review'])->whereNumber(['patient', 'eob'])->name('patients.eobs.review');
+        Route::delete('/patients/{patient}/eobs/{eob}', [PHRClinicalEobController::class, 'destroy'])->whereNumber(['patient', 'eob'])->name('patients.eobs.destroy');
         Route::get('/patients/{patient}/allergies', [PHRAllergyController::class, 'index'])->whereNumber('patient')->name('patients.allergies.index');
         Route::post('/patients/{patient}/allergies', [PHRAllergyController::class, 'store'])->whereNumber('patient')->name('patients.allergies.store');
         Route::get('/patients/{patient}/allergies/{allergy}', [PHRAllergyController::class, 'show'])->whereNumber(['patient', 'allergy'])->name('patients.allergies.show');
@@ -537,6 +612,7 @@ Route::middleware(['web', 'auth'])
         Route::get('/patients/{patient}/documents/{document}/file', [PhrDocumentController::class, 'file'])->whereNumber(['patient', 'document'])->name('patients.documents.file');
         Route::patch('/patients/{patient}/documents/{document}', [PhrDocumentController::class, 'update'])->whereNumber(['patient', 'document'])->name('patients.documents.update');
         Route::delete('/patients/{patient}/documents/{document}', [PhrDocumentController::class, 'destroy'])->whereNumber(['patient', 'document'])->name('patients.documents.destroy');
+        Route::patch('/patients/{patient}/documents/{document}/review', [PhrDocumentController::class, 'review'])->whereNumber(['patient', 'document'])->name('patients.documents.review');
         Route::post('/patients/{patient}/documents/{document}/process', [PhrDocumentController::class, 'process'])->whereNumber(['patient', 'document'])->name('patients.documents.process');
         // Epic EHI Tables import from the browser (#235): chunked ZIP upload, queued
         // intake, binding, preview, and per-proposal review over the CLI's services.

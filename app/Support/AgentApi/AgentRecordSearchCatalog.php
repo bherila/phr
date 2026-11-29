@@ -4,11 +4,16 @@ namespace App\Support\AgentApi;
 
 use App\Models\PhrAllergy;
 use App\Models\PhrCondition;
+use App\Models\PhrDocument;
+use App\Models\PhrEob;
+use App\Models\PhrEpisode;
 use App\Models\PhrHealthLog;
+use App\Models\PhrHealthLogEntry;
 use App\Models\PhrImmunization;
 use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
+use App\Models\PhrMedicationTransition;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatientVital;
 use App\Models\PhrProcedure;
@@ -27,7 +32,7 @@ final class AgentRecordSearchCatalog
      * @var array<string, array{
      *   model: class-string<Model>, event: non-empty-list<string>, summary: non-empty-list<string>,
      *   q: list<string>, provider: list<string>, facility: list<string>, codes: list<string>, code_arrays: list<string>,
-     *   sources: list<string>, review: list<string>, source_document: bool
+     *   sources: list<string>, review: list<string>, source_document: bool, columns?: non-empty-list<string>, scope?: string
      * }>
      */
     private const array DEFINITIONS = [
@@ -35,8 +40,8 @@ final class AgentRecordSearchCatalog
             'model' => PhrOfficeVisit::class,
             'event' => ['visit_started_at', 'visit_date', 'created_at'],
             'summary' => ['chief_complaint', 'visit_type', 'provider_name'],
-            'q' => ['chief_complaint', 'visit_type', 'provider_name', 'facility_name', 'assessment', 'plan'],
-            'provider' => ['provider_name'], 'facility' => ['facility_name'],
+            'q' => ['chief_complaint', 'visit_type', 'provider_name', 'facility_name', 'location', 'assessment', 'plan', 'admit_source_text', 'discharge_disposition_text'],
+            'provider' => ['provider_name'], 'facility' => ['facility_name', 'location'],
             'codes' => [], 'code_arrays' => ['icd10_codes', 'cpt_codes'], 'sources' => ['import_source'], 'review' => ['review_status'],
             'source_document' => true,
         ],
@@ -100,18 +105,79 @@ final class AgentRecordSearchCatalog
             'summary' => ['vital_name'], 'q' => ['vital_name', 'notes'], 'provider' => [], 'facility' => [], 'codes' => [], 'code_arrays' => [],
             'sources' => ['source', 'import_source'], 'review' => ['review_status'], 'source_document' => true,
         ],
+        'episodes' => [
+            'model' => PhrEpisode::class,
+            'event' => ['started_at', 'created_at'],
+            'summary' => ['title'], 'q' => ['title', 'reason'], 'provider' => [], 'facility' => [], 'codes' => [], 'code_arrays' => [],
+            'sources' => ['import_source'], 'review' => ['review_status'], 'source_document' => true,
+        ],
+        // What happened to a home medication during a stay (#414); its summary names the
+        // action and phase (project()). Soft-deleted, so changes.list carries its tombstones.
+        'medication-transitions' => [
+            'model' => PhrMedicationTransition::class,
+            'event' => ['created_at'],
+            'summary' => ['action'], 'q' => ['note'], 'provider' => [], 'facility' => [], 'codes' => [], 'code_arrays' => [],
+            'sources' => ['import_source'], 'review' => ['review_status'], 'source_document' => true,
+        ],
         'health-logs' => [
             'model' => PhrHealthLog::class,
             'event' => ['created_at'],
             'summary' => ['name'], 'q' => ['name', 'description', 'kind'], 'provider' => [], 'facility' => [], 'codes' => [], 'code_arrays' => [],
             'sources' => [], 'review' => [], 'source_document' => false,
         ],
+        // Each entry of a health log, dated when it happened (#444).
+        'health-log-entries' => [
+            'model' => PhrHealthLogEntry::class,
+            'event' => ['occurred_at', 'created_at'],
+            'summary' => ['title'], 'q' => ['title', 'notes'], 'provider' => [], 'facility' => [], 'codes' => [], 'code_arrays' => [],
+            'sources' => [], 'review' => [], 'source_document' => false,
+        ],
+        // Explanation-of-benefit claims (#444), dated by processing. Header columns only:
+        // the raw text, parser payload and member identifiers are never read here.
+        'eobs' => [
+            'model' => PhrEob::class,
+            'event' => ['processed_date', 'submission_date', 'print_date', 'created_at'],
+            'summary' => ['provider_name', 'claim_number'], 'q' => ['provider_name', 'claim_number', 'carrier', 'plan_name'],
+            'provider' => ['provider_name'], 'facility' => [], 'codes' => [], 'code_arrays' => [],
+            'sources' => ['import_source'], 'review' => ['review_status'], 'source_document' => true,
+            'columns' => [
+                'id', 'patient_id', 'source_document_id', 'import_source', 'claim_number', 'claim_type', 'carrier', 'plan_name',
+                'provider_name', 'submission_date', 'print_date', 'processed_date', 'review_status', 'created_at', 'updated_at', 'deleted_at',
+            ],
+        ],
+        // Metadata only, behind documents:read. q matches the title and summary:
+        // a LIKE over extracted text (up to 1 MiB a row) is a full scan on every
+        // supported database, and the text is read with documents.content.get.
+        // The selected columns leave the extracted text unread.
+        'documents' => [
+            'model' => PhrDocument::class,
+            'event' => ['observed_at', 'created_at'],
+            'summary' => ['title', 'original_filename', 'document_type'], 'q' => ['title', 'summary'], 'provider' => [], 'facility' => [],
+            'codes' => [], 'code_arrays' => [], 'sources' => ['source', 'import_source'], 'review' => ['review_status'], 'source_document' => false,
+            'columns' => [
+                'id', 'patient_id', 'title', 'original_filename', 'document_type', 'observed_at', 'source', 'import_source',
+                'review_status', 'created_at', 'updated_at', 'deleted_at', 'retracted_at',
+            ],
+            'scope' => AgentApiScopes::DOCUMENTS_READ,
+        ],
     ];
+
+    /**
+     * How many types a request may name: all of them. records.search,
+     * timeline.list and changes.list (REST and MCP) declare this bound.
+     */
+    public const int RESOURCE_TYPE_COUNT = 15;
 
     /** @return list<string> */
     public static function ids(): array
     {
         return array_keys(self::DEFINITIONS);
+    }
+
+    /** The scope a type needs beyond the operation's own, or null when it needs none. */
+    public static function requiredScope(string $id): ?string
+    {
+        return self::DEFINITIONS[$id]['scope'] ?? null;
     }
 
     /** @return array<string, mixed> */

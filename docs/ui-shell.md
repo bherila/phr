@@ -34,14 +34,15 @@ dot and "Pending review", or a muted dot and "Rejected" (visible only when rejec
 shown). Approved records show nothing, so rows do not repeat "Confirmed". A table's Review
 column (`showWhenAnyRow` on the column) appears only while some visible row is pending or
 rejected, and approved rows leave their cell empty. Each row's approve and reject actions are
-unchanged. **(shipped)** Other status badges (clinical status, criticality) still use tinted
-text; they move to the dot as each page is revisited. **(planned)**
+unchanged. **(shipped)** Clinical status in Conditions, Allergies and Procedures, and allergy
+criticality and severity, use the same dot with a foreground-colored label. Unknown values keep
+their label with a neutral dot, and absent optional values show nothing. **(shipped)**
 
 ## Layout
 
 ```
 ┌──────────────────────── top bar ────────────────────────┐
-│ PHR   [Search this patient… ⌘K]   Patients · Manage · Imports · Data Hub · Config · ⓤ │
+│ PHR   [Search this patient… ⌘K]   Patients · Imports · Data Hub · Config · ⓤ │
 ├──────────┬───────────────────────────────┬──────────────┤
 │ sidebar  │ page                          │ detail panel │
 │ (patient │ breadcrumb, title, actions,   │ (optional)   │
@@ -82,7 +83,7 @@ At most three panes. Nothing stacks beyond them. **(shipped)**
     and EHI reviews) fetches the summary again, so the counts follow without a reload. The
     Review page's own listing carries the summary, so opening it costs no second request.
 
-  Section pages (Imports, Data Hub, Config, Manage Patients, Patients) have no patient
+  Section pages (Patients, Imports, Data Hub, Config) have no patient
   sidebar. **(shipped)**
 - **Page.** A breadcrumb (`Patient / Section [/ Item]`), then the page's own title and
   actions, and the content. Page content (breadcrumb, header, toolbar, list) stops at 1280px
@@ -112,8 +113,9 @@ At most three panes. Nothing stacks beyond them. **(shipped)**
     lines up with the other numbers.
   - The review status sits on the row's line as a dot and a label (beside the review actions,
     or after the name), not as a pill under the name.
-  - **A list changes shape with its own width, and nothing is cut off.** Medications and Fills
-    do this; other sections move over as they are revisited. **(planned)** The list's box is a
+  - **A list changes shape with its own width, and nothing is cut off.** Medications, Fills,
+    Labs, Vitals, Conditions, Allergies, Immunizations, Visits, Procedures, Documents, Imaging
+    and Review use their own container width. **(shipped)** The list's box is a
     size container (`showFrom` on a column), because a detail panel narrows the list without
     changing the window, so a viewport breakpoint would give the wrong answer. Text wraps and
     is never clipped, and the box should not need to scroll sideways. **(shipped)**
@@ -123,6 +125,12 @@ At most three panes. Nothing stacks beyond them. **(shipped)**
     | 960px and up | All columns, with the row's actions at the end |
     | 560–960px | Secondary columns go, and so do the row's actions: they are in the detail |
     | Under 560px | Rows of two lines, name then what matters, that open the record's own page |
+
+    Review keeps its selection checkboxes and Open, Compare or Review action at every width;
+    the source, section and change context move under the proposed record. Other row actions
+    remain available in the record detail, including the selected lab result’s own review
+    (a panel is never approved as a whole), vital trends and review, and document metadata,
+    review and deletion. Sharing and access cards retain their administrative actions.
 
     Whatever a column loses at a width must still be reachable: on a line under the name (the
     `RECORD_ONLY_*` classes), or in the record's detail. Only short values get `fit`: a column
@@ -134,6 +142,16 @@ At most three panes. Nothing stacks beyond them. **(shipped)**
     Approve and Reject in a bar (`RecordReviewBar`). **(shipped)** A list and its detail load
     their own copies of a record, so each says when it changed one (`recordChanges.ts`) and the
     other reloads. **(shipped)**
+  - **Adding, editing and deleting never move the list.** Add and Edit open the record's form in
+    a dialog over the page (`RecordFormDialog`), from the list or from the record's detail, and
+    a click outside it does not discard what was typed. A problem is reported under its field in
+    the form's own words ("Enter the condition's name."), with focus on the first one, and a
+    refused save is shown inside the dialog, which keeps what was typed. A new record opens in
+    the detail once saved. Delete asks in a dialog (`ConfirmDeleteDialog`) that names the record
+    and stays open with the reason if the delete is refused. Conditions, Immunizations,
+    Medications, Fills, Allergies, Vitals (adding a reading) and Visits (adding a visit) work
+    this way; a visit's own fields have no edit in PHR, and its linked records already attach
+    in a dialog. **(shipped)** Procedures still adds and edits in place. **(planned)**
 - **Loading.** Nothing moves when data arrives. **(shipped)**
   - On the first load a record list renders skeleton rows in its real columns and row classes
     (8, or the expected count), with `aria-busy="true"` on the region, one visually hidden live
@@ -196,7 +214,7 @@ Every view has a real path, so browser Back and Forward, reloads and shared link
 
 | Path | View |
 |---|---|
-| `/phr/patients`, `/phr/patients/manage`, `/phr/imports`, `/phr/data-hub`, `/phr/config` | Top-level sections. Their query string is part of the view, e.g. `/phr/imports?patient_id={id}` preselects a patient |
+| `/phr/patients`, `/phr/imports`, `/phr/data-hub`, `/phr/config` | Top-level sections. Their query string is part of the view, e.g. `/phr/imports?patient_id={id}` preselects a patient and `/phr/data-hub?patient_id={id}` opens at that patient's card. The old `/phr/patients/manage` redirects to `/phr/patients` |
 | `/phr/patient/{patientId}` | The patient's Summary |
 | `/phr/patient/{patientId}/{section}` | A record section. The segment is the section's id: `review`, `summary`, `health-log`, `labs`, `vitals`, `office-visits` (Visits), `medications`, `medication-fills` (Fills), `conditions`, `procedures`, `immunizations`, `allergies`, `documents`, `imaging`, `access` |
 | `/phr/patient/{patientId}/{section}/{recordId}` | That section with one of its own records open |
@@ -318,10 +336,14 @@ giving its date, in Edit. **(shipped)**
   **(shipped)**
 - On Fills and the Medications view a table becomes two-line rows that open the record's own page, and
   a pending row is marked by its dot alone, named for a screen reader, so rows stay two lines.
-  Fills' dates collapse to a button that opens them in a sheet, beside the search. **(shipped)** Other sections'
-  tables still scroll inside their own box. **(planned)**
+  Fills' dates collapse to a button that opens them in a sheet, beside the search. **(shipped)**
+  The other clinical lists also adapt to their own width, keeping compact summaries and opening
+  the record's own page for its details and actions. Review keeps its selection and workflow
+  actions directly reachable. **(shipped)**
 - Approve and Reject sit in a full-width bar held at the bottom of the screen on a medication's
-  or a fill's page. **(shipped)** Other records keep their inline buttons. **(planned)**
+  or a fill's page. Conditions, Allergies, Immunizations, Procedures, selected lab results and
+  vital readings use the same detail bar. **(shipped)** Visits and documents keep their inline
+  review buttons. **(planned)**
 - Tap targets on those pages are at least 44px: Add, the tabs, the filter sheet, the review
   bar, a detail's Edit, ⋯ and close, and the top bar. **(shipped)** Other sections' controls are
   not there yet. **(planned)**
@@ -387,6 +409,28 @@ route's own authorization and conflict checks.
   record" for one you own for someone else, "Shared with you" for one shared with you, which
   is also marked "View only" when you cannot edit it), its record count, its last update,
   and "N waiting for review".
+- **Card actions.** A ⋯ menu beside each card you can manage, outside the card's link: Edit
+  profile, and for a record you own, Sharing and access (the patient's Access page), Export or
+  back up and Delete patient… (both open the Data Hub at that patient's card, where the
+  deletion preview and typed confirmation live). A view-only card has no menu.
+- **Add and edit.** Add patient opens a dialog asking for the name, birth date and
+  relationship, with names on documents, sex at birth and notes under More details. Its button,
+  Add and open record, opens the new patient's Summary. Edit profile opens the same dialog with
+  every field shown. Both write to the shared patient list, so the navbar, sidebar, cards and
+  import picker follow without a reload. There is no separate Manage Patients page any more.
+  - Relationship stays free text, with suggestions (Self, Child, Spouse or partner, Parent,
+    Sibling) that fill it in.
+  - Sex at birth is a choice of Not recorded, Female, Male or Intersex, stored as the label,
+    which the C-CDA and FHIR exports already map. An older value the choices don't name ("X")
+    is kept and shown as its own choice until another is picked; "M" and "F" select Male and
+    Female without being rewritten.
+  - Names on documents are added one at a time (Enter, Add, or leaving the field), refused
+    when already listed regardless of case, and capped at the server's 20.
+  - A missing name is reported on the field, not in a banner.
+- **Inside the record.** Summary's header names the patient and, under the name, what
+  identifies them: relationship, birth date with age (months under two), sex at birth and how
+  many names on documents. Someone who can manage the record has Edit profile there, which opens
+  the same dialog, and an owner has the card's other actions in a ⋯ menu beside it.
 - **Needs your attention.** Below the cards, across patients: records ready to review, EHI
   exports and finished AI extractions with proposals to review, and AI extractions and EHI
   uploads that failed in the last 30 days. Ready items come first and link to the patient's

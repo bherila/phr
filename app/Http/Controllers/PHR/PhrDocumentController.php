@@ -4,6 +4,7 @@ namespace App\Http\Controllers\PHR;
 
 use App\DataTransferObjects\PHR\DocumentUploadData;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\PHR\ReviewClinicalRecordRequest;
 use App\Http\Requests\PHR\StorePhrDocumentRequest;
 use App\Http\Requests\PHR\UpdatePhrDocumentRequest;
 use App\Models\PhrDocument;
@@ -11,12 +12,22 @@ use App\Models\PhrLabResult;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatientVital;
 use App\Services\PHR\Access\PhrPatientAccessService;
+use App\Services\PHR\Documents\PhrDocumentNotePayload;
+use App\Services\PHR\Documents\PhrDocumentRelations;
+use App\Services\PHR\Documents\PhrDocumentTextReader;
 use App\Services\PHR\Documents\PhrDocumentUploadService;
 use App\Services\PHR\Import\PhrDocumentProcessingService;
+use App\Services\PHR\Review\ClinicalReviewDecisions;
+use App\Support\AgentApi\AgentClinicalRecordVersion;
+use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrDocumentTags;
+use App\Support\PHR\PhrDocumentUploadLimits;
+use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -34,8 +45,10 @@ class PhrDocumentController extends Controller
         $userId = (int) $request->user()?->id;
         $resolvedPatient = $this->accessService->accessiblePatient($patient, $userId);
 
+        // Each document's link is part of its payload and its version.
         $query = PhrDocument::query()
-            ->where('patient_id', $resolvedPatient->id);
+            ->where('patient_id', $resolvedPatient->id)
+            ->with('relatesTo');
 
         $type = $this->stringQuery($request, 'type');
         if ($type !== null && $type !== 'all') {
@@ -47,6 +60,12 @@ class PhrDocumentController extends Controller
         if ($source !== null && $source !== 'all') {
             abort_unless(in_array($source, PhrDocument::SOURCES, true), 422, 'Invalid document source.');
             $query->where('source', $source);
+        }
+
+        // A rejected document leaves the working list, as a rejected record does.
+        // It stays reachable, so a mistaken rejection can be undone, on request.
+        if (! $request->boolean('include_rejected')) {
+            $query->where('review_status', '!=', PhrReviewStatus::REJECTED);
         }
 
         $dateFrom = $this->stringQuery($request, 'date_from');
@@ -95,7 +114,8 @@ class PhrDocumentController extends Controller
             DocumentUploadData::fromValidated($file, $request->validated()),
         )->document;
 
-        return response()->json(['document' => $this->payload($document)], 201);
+        // Read back, so the version handed out is the one a later read reports.
+        return response()->json(['document' => $this->payload($document->refresh())], 201);
     }
 
     public function show(Request $request, int $patient, int $document): JsonResponse
@@ -115,15 +135,48 @@ class PhrDocumentController extends Controller
     public function update(UpdatePhrDocumentRequest $request, int $patient, int $document): JsonResponse
     {
         $resolvedDocument = $this->resolveWritableDocument($request, $patient, $document);
-        $validated = $request->validated();
+        $validated = PhrClinicalNote::normalizedChanges($request->validated());
 
         if (array_key_exists('tags', $validated)) {
             $validated['tags'] = PhrDocumentTags::normalize($validated['tags'] ?? []);
         }
+        $relates = array_key_exists('relates_to', $validated);
+        $relatesTo = $validated['relates_to'] ?? null;
+        unset($validated['relates_to']);
 
-        $resolvedDocument->update($validated);
+        DB::transaction(function () use ($resolvedDocument, $validated, $relates, $relatesTo): void {
+            $resolvedDocument->fill($validated);
+            if ($relates && app(PhrDocumentRelations::class)->set($resolvedDocument, $relatesTo === null ? null : ['document_id' => (int) $relatesTo['document_id'], 'relation' => (string) $relatesTo['relation']]) && ! $resolvedDocument->isDirty()) {
+                // The link is the document's: a client syncing on updated_at sees it.
+                $resolvedDocument->touch();
+            }
+            $resolvedDocument->save();
+        });
 
         return response()->json(['document' => $this->payload($resolvedDocument->refresh())]);
+    }
+
+    /**
+     * Records a reviewer's decision on a document, the only way one leaves
+     * `pending_review`. With a version, the decision applies only if the document
+     * is unchanged since the reviewer read it (409 otherwise), as for a record.
+     */
+    public function review(ReviewClinicalRecordRequest $request, int $patient, int $document): JsonResponse
+    {
+        $userId = (int) $request->user()?->id;
+        $resolvedPatient = $this->accessService->writablePatient($patient, $userId);
+        $expected = $request->expectedVersion();
+        $reviewed = DB::transaction(function () use ($resolvedPatient, $document, $expected, $request): PhrDocument {
+            $locked = PhrDocument::query()
+                ->where('patient_id', $resolvedPatient->id)
+                ->lockForUpdate()
+                ->findOrFail($document);
+            app(ClinicalReviewDecisions::class)->reviewLocked($locked, $request->reviewStatus(), $expected);
+
+            return $locked;
+        });
+
+        return response()->json(['document' => $this->payload($reviewed->refresh())]);
     }
 
     public function destroy(Request $request, int $patient, int $document): JsonResponse
@@ -194,12 +247,18 @@ class PhrDocumentController extends Controller
 
         $filename = $this->safeDownloadName($document->original_filename ?? ('phr-document-'.$document->id));
         $disposition = $inline ? 'inline' : 'attachment';
+        $contentType = $document->mime_type ?: 'application/octet-stream';
+        // Browsers download text/markdown rather than show it, so the preview
+        // frame is served it as the plain text it is.
+        if ($inline && PhrDocumentTextReader::normalizedType($contentType) === PhrDocumentUploadLimits::MARKDOWN) {
+            $contentType = 'text/plain; charset=utf-8';
+        }
 
         return response()->stream(function () use ($stream): void {
             fpassthru($stream);
             fclose($stream);
         }, 200, [
-            'Content-Type' => $document->mime_type ?: 'application/octet-stream',
+            'Content-Type' => $contentType,
             'Content-Length' => (string) $document->byte_size,
             'Content-Disposition' => "{$disposition}; filename=\"{$filename}\"",
             'Cache-Control' => 'private, no-store',
@@ -229,6 +288,11 @@ class PhrDocumentController extends Controller
             'summary' => $document->summary,
             'source' => $document->source,
             'tags' => $document->tags ?? [],
+            'review_status' => $document->review_status,
+            // The opaque version a review decision is conditional on, so a person
+            // never approves content that changed after the page loaded.
+            'version' => app(AgentClinicalRecordVersion::class)->for($document),
+            ...PhrDocumentNotePayload::of($document, static fn (?\DateTimeInterface $moment): ?string => $moment === null ? null : Carbon::instance($moment)->toDateTimeString()),
             'imported_at' => $document->imported_at?->toDateTimeString(),
             'created_at' => $document->created_at?->toDateTimeString(),
             'updated_at' => $document->updated_at?->toDateTimeString(),

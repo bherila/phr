@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { formatDate } from '@/lib/dateFormat'
 import { displayUnits } from '@/lib/measureUnits'
 import { cn } from '@/lib/utils'
+import { ConfirmDeleteDialog } from '@/phr/clinical/ConfirmDeleteDialog'
 import { useClinicalCrud } from '@/phr/clinical/crud'
 import { recordChanged, useRecordChanges } from '@/phr/clinical/recordChanges'
 import { ReviewActions } from '@/phr/clinical/review'
@@ -30,9 +31,17 @@ import {
   medicationPayload,
   medicationStatusLabel,
 } from './medicationForm'
+import { medicationDoseText, medicationRegimenText, medicationScheduleText } from './medicationRegimen'
 import {
+  initialMedicationCategory,
   initialMedicationStatus,
+  matchesMedicationCategory,
   matchesMedicationStatus,
+  medicationCategoryCounts,
+  type MedicationCategoryFilter,
+  medicationCategoryFilterOf,
+  MedicationCategoryFilters,
+  medicationCategoryLabel,
   MedicationSectionHeader,
   medicationStatusCounts,
   type MedicationStatusFilter,
@@ -49,12 +58,13 @@ const EMPTY_TEXT: Record<MedicationStatusFilter, string> = {
 const HEAD = 'px-3 py-2.5 font-medium'
 const CELL = 'px-3 py-2.5'
 
-function doseText(medication: PhrMedication): string {
-  return displayUnits([medication.dose, medication.dose_unit].filter(Boolean).join(' '))
-}
-
-function regimen(medication: PhrMedication): string {
-  return [doseText(medication), medication.route, medication.frequency].filter(Boolean).join(' · ')
+/** Where the list's filters are kept in the address, so a reload or a shared link lands on them. */
+function listQuery(status: MedicationStatusFilter, list: MedicationCategoryFilter): string {
+  const params = new URLSearchParams()
+  if (status !== 'active') params.set('status', status)
+  if (list !== 'home') params.set('list', list)
+  const query = params.toString()
+  return query === '' ? '' : `?${query}`
 }
 
 function StatusCell({ medication }: { medication: PhrMedication }) {
@@ -64,6 +74,7 @@ function StatusCell({ medication }: { medication: PhrMedication }) {
 export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrListPageProps) {
   const openRowId = openRecordId(openRecord, 'medication-detail')
   const [statusFilter, setStatusFilter] = useState<MedicationStatusFilter>(initialMedicationStatus)
+  const [categoryFilter, setCategoryFilter] = useState<MedicationCategoryFilter>(initialMedicationCategory)
   const [addForm, setAddForm] = useState<MedicationFormState | null>(null)
   const [seenOpenRowId, setSeenOpenRowId] = useState<string | null>(null)
 
@@ -88,18 +99,26 @@ export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrL
   function selectStatus(next: MedicationStatusFilter): void {
     setStatusFilter(next)
     // In the address, so a reload or a shared link lands on the same filter; an open record stays open.
-    replacePhrLocation(`${window.location.pathname}${next === 'active' ? '' : `?status=${next}`}`)
+    replacePhrLocation(`${window.location.pathname}${listQuery(next, categoryFilter)}`)
   }
 
-  // A record opened from a link, Back or the palette may be on another tab: show its row.
+  function selectCategory(next: MedicationCategoryFilter): void {
+    setCategoryFilter(next)
+    replacePhrLocation(`${window.location.pathname}${listQuery(statusFilter, next)}`)
+  }
+
+  // A record opened from a link, Back or the palette may be on another tab or list: show its row.
   const openMedication = openRowId === null ? undefined : crud.records.find((medication) => String(medication.id) === openRowId)
   if (openRowId !== seenOpenRowId && (openRowId === null || openMedication)) {
     setSeenOpenRowId(openRowId)
+    if (openMedication && !matchesMedicationCategory(openMedication, categoryFilter)) setCategoryFilter(medicationCategoryFilterOf(openMedication))
     if (openMedication && !matchesMedicationStatus(openMedication, statusFilter)) setStatusFilter(matchesMedicationStatus(openMedication, 'active') ? 'active' : 'ended')
   }
 
-  const rows = useMemo(() => crud.records.filter((medication) => matchesMedicationStatus(medication, statusFilter)), [crud.records, statusFilter])
-  const counts = useMemo(() => medicationStatusCounts(crud.records), [crud.records])
+  const listed = useMemo(() => crud.records.filter((medication) => matchesMedicationCategory(medication, categoryFilter)), [crud.records, categoryFilter])
+  const rows = useMemo(() => listed.filter((medication) => matchesMedicationStatus(medication, statusFilter)), [listed, statusFilter])
+  const counts = useMemo(() => medicationStatusCounts(listed), [listed])
+  const categoryCounts = useMemo(() => medicationCategoryCounts(crud.records), [crud.records])
 
   async function addMedication(form: MedicationFormState): Promise<void> {
     if (!form.name.trim()) {
@@ -133,8 +152,13 @@ export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrL
         <div className="flex gap-2">
           <span className="w-2 shrink-0 pt-1.5"><ReviewDot status={medication.review_status} /></span>
           <div className="min-w-0">
-            <div className="font-medium text-card-foreground">{displayUnits(medication.name)}</div>
-            <div className={cn('mt-0.5 text-xs text-muted-foreground empty:hidden', RECORD_ONLY_BELOW_WIDE)}>{regimen(medication)}</div>
+            <div className="font-medium text-card-foreground">
+              {displayUnits(medication.name)}
+              {medicationCategoryLabel(medication) && (
+                <span className="ml-2 inline-block rounded-full border border-border px-2 align-middle text-xs font-normal text-muted-foreground">{medicationCategoryLabel(medication)}</span>
+              )}
+            </div>
+            <div className={cn('mt-0.5 text-xs text-muted-foreground empty:hidden', RECORD_ONLY_BELOW_WIDE)}>{medicationRegimenText(medication)}</div>
             {(showsEnded || lastFillOf(medication)) && (
               <div className={cn('mt-0.5 text-xs text-muted-foreground', RECORD_ONLY_BELOW_MEDIUM)}>
                 {[showsEnded ? medicationStatusLabel(medication.status) : null, lastFillOf(medication) ? `Last fill ${formatDate(lastFillOf(medication)!.lastFilledOn)}` : null].filter(Boolean).join(' · ')}
@@ -145,8 +169,8 @@ export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrL
       ),
     },
     { id: 'route', header: 'Route', showFrom: 'wide', headerClassName: HEAD, className: cn(CELL, 'text-muted-foreground'), cell: (medication) => medication.route ?? '—' },
-    { id: 'dose', header: 'Dose', showFrom: 'wide', headerClassName: HEAD, className: CELL, cell: (medication) => <span className="inline-block min-w-22">{doseText(medication) || '—'}</span> },
-    { id: 'schedule', header: 'Schedule', showFrom: 'wide', headerClassName: cn(HEAD, 'w-[22%]'), className: cn(CELL, 'text-muted-foreground'), cell: (medication) => medication.frequency ?? '—' },
+    { id: 'dose', header: 'Dose', showFrom: 'wide', headerClassName: HEAD, className: CELL, cell: (medication) => <span className="inline-block min-w-22">{medicationDoseText(medication) || '—'}</span> },
+    { id: 'schedule', header: 'Schedule', showFrom: 'wide', headerClassName: cn(HEAD, 'w-[22%]'), className: cn(CELL, 'text-muted-foreground'), cell: (medication) => medicationScheduleText(medication) ?? '—' },
     { id: 'started', header: 'Started', fit: true, showFrom: 'medium', headerClassName: HEAD, className: cn(CELL, 'tabular-nums'), cell: (medication) => formatDate(medication.started_on) || '—' },
     ...(showsEnded
       ? [{ id: 'ended', header: 'Ended', fit: true, showFrom: 'medium', headerClassName: HEAD, className: cn(CELL, 'tabular-nums'), cell: (medication) => formatDate(medication.ended_on) || '—' } satisfies RecordColumn<PhrMedication>]
@@ -194,7 +218,7 @@ export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrL
             disabled={busyFor(medication)}
             actions={[
               { label: 'Edit', onSelect: () => crud.startEdit(medication) },
-              { label: 'Delete', destructive: true, onSelect: () => crud.startDelete(medication.id) },
+              { label: 'Delete', destructive: true, onSelect: () => { crud.setError(null); crud.startDelete(medication.id) } },
             ]}
           />
         </div>
@@ -203,13 +227,14 @@ export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrL
   }
 
   const editing = crud.editingId === null ? undefined : crud.records.find((medication) => medication.id === crud.editingId)
+  const deletingMedication = crud.deletingId === null ? null : crud.records.find((medication) => medication.id === crud.deletingId) ?? null
 
   return (
     <div className="flex flex-col gap-3">
       <MedicationSectionHeader
         patientId={patientId}
         value="medications"
-        counts={{ fills: fills?.total ?? null, medications: firstLoad ? null : crud.records.length }}
+        counts={{ fills: fills?.total ?? null, medications: firstLoad ? null : categoryCounts.home }}
         action={crud.canManage ? (
           <Button aria-label="Add medication" className="max-md:size-11 max-md:px-0" onClick={() => setAddForm(EMPTY_MEDICATION_FORM)}>
             <Plus className="size-4" aria-hidden="true" />
@@ -218,9 +243,10 @@ export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrL
         ) : undefined}
       />
 
+      <MedicationCategoryFilters value={categoryFilter} counts={firstLoad ? null : categoryCounts} onSelect={selectCategory} />
       <MedicationStatusFilters value={statusFilter} counts={firstLoad ? null : counts} onSelect={selectStatus} />
 
-      {crud.error && !addForm && !editing && (
+      {crud.error && !addForm && !editing && !deletingMedication && (
         <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {crud.error}
         </div>
@@ -271,32 +297,18 @@ export default function MedicationsPage({ patientId, onDrill, openRecord }: PhrL
             headClassName="text-left text-muted-foreground"
             bodyClassName="divide-y divide-border"
             rowClassName="align-top hover:bg-muted/30"
-            renderAfterRow={(medication, colSpan) => {
-              if (crud.deletingId !== medication.id) return null
-              const deleting = crud.isMutating(`delete:${medication.id}`)
-              return (
-                <tr>
-                  <td colSpan={colSpan} className="bg-destructive/5 px-4 py-4">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-sm text-foreground">
-                        Delete <strong>{medication.name}</strong>? This cannot be undone.
-                      </p>
-                      <div className="flex gap-2">
-                        <Button variant="destructive" size="sm" disabled={deleting} onClick={() => void crud.deleteRecord(medication.id)}>
-                          {deleting ? 'Deleting…' : 'Delete'}
-                        </Button>
-                        <Button type="button" variant="outline" size="sm" disabled={deleting} onClick={crud.cancelDelete}>
-                          Cancel
-                        </Button>
-                      </div>
-                    </div>
-                  </td>
-                </tr>
-              )
-            }}
           />
         </section>
       )}
+      <ConfirmDeleteDialog
+        open={deletingMedication !== null}
+        title="Delete this medication?"
+        description={<><strong>{deletingMedication?.name}</strong> will be removed from this record. You can't undo this.</>}
+        busy={deletingMedication !== null && crud.isMutating(`delete:${deletingMedication.id}`)}
+        error={deletingMedication !== null ? crud.error : null}
+        onConfirm={() => { if (deletingMedication) void crud.deleteRecord(deletingMedication.id) }}
+        onCancel={() => { crud.setError(null); crud.cancelDelete() }}
+      />
     </div>
   )
 }

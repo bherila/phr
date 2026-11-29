@@ -11,6 +11,7 @@ use App\DataTransferObjects\AgentApi\HealthLogEntryAppendData;
 use App\DataTransferObjects\AgentApi\ImportReviewData;
 use App\DataTransferObjects\AgentApi\PatientCreateData;
 use App\DataTransferObjects\AgentApi\RespiratoryEventBatchData;
+use App\DataTransferObjects\PHR\DocumentTextData;
 use App\Services\AgentApi\Client\AgentApiWriteDao;
 use Bherila\McpLaravelBridge\Mcp\RequestArguments;
 use Closure;
@@ -131,6 +132,28 @@ final readonly class AgentMcpWriteTools
         #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
     ): array {
         return $this->api->clinicalRetract($patient_id, $resource_type, $record_id, $expected_version)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function clinicalDelete(
+        string $resource_type,
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $record_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+    ): array {
+        return $this->api->clinicalDelete($patient_id, $resource_type, $record_id, $expected_version)->toArray();
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function patientsUpdate(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+        #[Schema(type: 'object')] array $data,
+    ): array {
+        return $this->api->patientUpdate($patient_id, $expected_version, $data)->toArray();
     }
 
     /**
@@ -277,11 +300,68 @@ final readonly class AgentMcpWriteTools
         #[Schema(minimum: 1)] int $patient_id,
         #[Schema(enum: ['eob', 'pharmacy_receipt', 'rx_label', 'statement', 'other'])] string $kind,
         #[Schema(minLength: 1, maxLength: 255)] string $filename,
-        #[Schema(enum: ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'text/plain', 'text/html'])] string $content_type,
+        #[Schema(enum: ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'image/tiff', 'text/plain', 'text/markdown', 'text/html'])] string $content_type,
         #[Schema(minimum: 1, maximum: 52428800)] int $byte_size,
         #[Schema(pattern: '^[a-fA-F0-9]{64}$')] ?string $sha256 = null,
+        #[Schema(description: 'The stored document\'s type. Defaults to the type kind implies.')] ?string $document_type = null,
     ): array {
-        return $this->api->documentUploadAccessCreate($patient_id, compact('kind', 'filename', 'content_type', 'byte_size', 'sha256'))->toArray();
+        return $this->api->documentUploadAccessCreate($patient_id, compact('kind', 'document_type', 'filename', 'content_type', 'byte_size', 'sha256'))->toArray();
+    }
+
+    /**
+     * @param  list<string>  $tags
+     * @param  array{document_id: int, relation: string}|null  $relates_to
+     * @return array<string, mixed>
+     */
+    public function documentsCreateText(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minLength: 1, maxLength: 255, pattern: self::NO_CONTROL_CHARACTERS)] string $external_id,
+        #[Schema(minLength: 1, maxLength: DocumentTextData::MAX_BODY_BYTES)] string $body,
+        string $document_type,
+        #[Schema(maxLength: 255)] ?string $title = null,
+        #[Schema(description: 'Document date or datetime accepted by the PHR API.')] ?string $observed_at = null,
+        #[Schema(maxLength: 20000)] ?string $summary = null,
+        #[Schema(items: ['type' => 'string', 'maxLength' => 50], maxItems: 30, uniqueItems: true)] array $tags = [],
+        ?string $loinc_code = null,
+        ?string $source_type_label = null,
+        ?string $author_name = null,
+        ?string $author_role = null,
+        ?string $cosigner_name = null,
+        ?string $authored_at = null,
+        ?string $signed_at = null,
+        ?string $doc_status = null,
+        ?string $patient_signature_status = null,
+        ?string $patient_signed_at = null,
+        #[Schema(type: 'object')] ?array $relates_to = null,
+    ): array {
+        $note = array_filter(
+            compact('external_id', 'body', 'document_type', 'title', 'observed_at', 'summary', 'tags', 'loinc_code', 'source_type_label', 'author_name', 'author_role', 'cosigner_name', 'authored_at', 'signed_at', 'doc_status', 'patient_signature_status', 'patient_signed_at', 'relates_to'),
+            static fn (mixed $value): bool => $value !== null,
+        );
+
+        return $this->api->documentCreateText($patient_id, $note)->toArray();
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function documentsUpdate(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $document_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+        #[Schema(type: 'object')] array $data,
+    ): array {
+        return $this->api->documentUpdate($patient_id, $document_id, $expected_version, $data)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function documentsDelete(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $document_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+    ): array {
+        return $this->api->documentDelete($patient_id, $document_id, $expected_version)->toArray();
     }
 
     /** @return array<string, mixed> */
@@ -319,6 +399,64 @@ final readonly class AgentMcpWriteTools
         #[Schema(minimum: 1)] ?int $eob_id = null,
     ): array {
         return $this->api->medicationFillAnswerEobLink($patient_id, $fill_id, $action, $eob_id)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function officeVisitsLinkRecord(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $visit_id,
+        #[Schema(enum: ['document', 'lab-result', 'vital', 'medication', 'procedure'])] string $resource_type,
+        #[Schema(minimum: 1)] int $resource_id,
+    ): array {
+        return $this->api->officeVisitLinkRecord($patient_id, $visit_id, $resource_type, $resource_id)->toArray();
+    }
+
+    /**
+     * @param  list<array{resource_type: string, resource_id: int}>  $links
+     * @return array<string, mixed>
+     */
+    public function officeVisitsLinkRecords(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $visit_id,
+        #[Schema(type: 'array', minItems: 1, maxItems: 100, items: [
+            'type' => 'object',
+            'required' => ['resource_type', 'resource_id'],
+            'properties' => [
+                'resource_type' => ['type' => 'string', 'enum' => ['document', 'lab-result', 'vital', 'medication', 'procedure']],
+                'resource_id' => ['type' => 'integer', 'minimum' => 1],
+            ],
+            'additionalProperties' => false,
+        ], description: 'The records the person confirmed.')] array $links,
+    ): array {
+        return $this->api->officeVisitLinkRecords($patient_id, $visit_id, $links)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function officeVisitsUnlinkRecord(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $visit_id,
+        #[Schema(enum: ['document', 'lab-result', 'vital', 'medication', 'procedure'])] string $resource_type,
+        #[Schema(minimum: 1)] int $resource_id,
+    ): array {
+        return $this->api->officeVisitUnlinkRecord($patient_id, $visit_id, $resource_type, $resource_id)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function episodesLinkEncounter(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $episode_id,
+        #[Schema(minimum: 1)] int $visit_id,
+    ): array {
+        return $this->api->episodeLinkEncounter($patient_id, $episode_id, $visit_id)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function episodesUnlinkEncounter(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $episode_id,
+        #[Schema(minimum: 1)] int $visit_id,
+    ): array {
+        return $this->api->episodeUnlinkEncounter($patient_id, $episode_id, $visit_id)->toArray();
     }
 
     /** @return array<string, mixed> */
@@ -364,6 +502,15 @@ final readonly class AgentMcpWriteTools
             'source_document_id' => $source_document_id,
             'data' => $data,
         ], static fn (mixed $value): bool => $value !== null))->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function eobsDelete(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $eob_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+    ): array {
+        return $this->api->eobDelete($patient_id, $eob_id, $expected_version)->toArray();
     }
 
     /** @return array<string, mixed> */
@@ -414,6 +561,67 @@ final readonly class AgentMcpWriteTools
                 'details' => $this->requestArguments->value($context, 'details', $details),
             ]),
         )->toArray();
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function healthLogsUpdate(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $health_log_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+        #[Schema(type: 'object')] array $data,
+    ): array {
+        return $this->api->healthLogUpdate($patient_id, $health_log_id, $expected_version, $data)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function healthLogsDelete(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $health_log_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+    ): array {
+        return $this->api->healthLogDelete($patient_id, $health_log_id, $expected_version)->toArray();
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function healthLogEntriesUpdate(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $health_log_id,
+        #[Schema(minimum: 1)] int $entry_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+        #[Schema(type: 'object')] array $data,
+        RequestContext $context,
+    ): array {
+        // details keeps its wire shape ({} stays an object), as on append.
+        $wire = $this->requestArguments->value($context, 'data', $data);
+
+        return $this->api->healthLogEntryUpdate($patient_id, $health_log_id, $entry_id, $expected_version, is_array($wire) ? $wire : $data)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function healthLogEntriesDelete(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $health_log_id,
+        #[Schema(minimum: 1)] int $entry_id,
+        #[Schema(pattern: '^[a-f0-9]{64}$')] string $expected_version,
+    ): array {
+        return $this->api->healthLogEntryDelete($patient_id, $health_log_id, $entry_id, $expected_version)->toArray();
+    }
+
+    /**
+     * @param  list<string>  $uuids
+     * @return array<string, mixed>
+     */
+    public function respiratoryEventsDelete(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(type: 'array', minItems: 1, maxItems: 500, items: ['type' => 'string', 'maxLength' => 64])] array $uuids,
+    ): array {
+        return $this->api->respiratoryEventsDelete($patient_id, $uuids)->toArray();
     }
 
     /**

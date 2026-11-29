@@ -1,16 +1,20 @@
 import { CalendarDays, Plus, ShieldPlus, Stethoscope, Syringe } from 'lucide-react'
 import type { FormEvent } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 
 import { RecordList } from '@/components/record-list/RecordList'
+import { RECORD_ONLY_BELOW_WIDE } from '@/components/record-list/RecordTable'
 import { SkeletonBlock } from '@/components/record-list/Skeleton'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { fetchWrapper } from '@/fetchWrapper'
 import { formatDate, formatDateTime } from '@/lib/dateFormat'
+import { useRecordChanges } from '@/phr/clinical/recordChanges'
+import { RecordFormDialog } from '@/phr/clinical/RecordFormDialog'
 import { ShowRejectedToggle } from '@/phr/clinical/review'
-import { reviewStatusBadge } from '@/phr/clinical/ui'
 import { EhiPendingBanner } from '@/phr/imports/ehi/EhiPendingBanner'
+import { encounterClassLabel } from '@/phr/office-visits/encounterLabels'
 import { useKnownPatientCanManage } from '@/phr/patients/usePhrPatients'
 import { reviewStateChanged } from '@/phr/review/reviewSummary'
 import { compactPayload, errorMessage } from '@/phr/shared'
@@ -24,6 +28,8 @@ import {
   type PhrProcedure,
   PhrProceduresResponseSchema,
 } from '@/phr/types'
+
+import { TimelineReviewStatus } from './TimelineReviewStatus'
 
 const ALLERGY_ADMINISTRATION_CODES = new Set(['95115', '95117'])
 const DAY_IN_MILLISECONDS = 86_400_000
@@ -109,7 +115,7 @@ function eventsFromRecords(
     date: visit.visit_started_at ?? visit.visit_date,
     displayDate: displayDate(visit.visit_started_at ?? visit.visit_date),
     title: visit.visit_type ?? 'Office Visit',
-    subtitle: [visit.provider_name, visit.facility_name].filter(Boolean).join(' · ') || 'Provider or facility not recorded',
+    subtitle: [encounterClassLabel(visit.encounter_class), visit.provider_name, visit.facility_name, visit.location].filter(Boolean).join(' · ') || 'Provider or facility not recorded',
     detail: visit.chief_complaint ? `CC: ${visit.chief_complaint}` : visit.assessment,
     badge: 'Office Visit',
     reviewStatus: visit.review_status,
@@ -150,13 +156,18 @@ function eventsFromRecords(
   })
 }
 
-interface AddFormProps {
+interface AddVisitDialogProps {
   patientId: number
   onAdded: (visit: PhrOfficeVisit) => void
+  onClose: () => void
 }
 
-function AddForm({ patientId, onAdded }: AddFormProps) {
-  const [open, setOpen] = useState(false)
+/**
+ * Adds a visit over the page, so the timeline stays where it is. Every field is optional; the
+ * inputs stop at the lengths the server accepts, and a refused save is shown in the dialog.
+ */
+function AddVisitDialog({ patientId, onAdded, onClose }: AddVisitDialogProps) {
+  const id = useId()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [visitDate, setVisitDate] = useState('')
@@ -171,16 +182,10 @@ function AddForm({ patientId, onAdded }: AddFormProps) {
     try {
       const raw: unknown = await fetchWrapper.post(
         `/api/phr/patients/${patientId}/office-visits`,
-        compactPayload({ visit_date: visitDate, visit_type: visitType, provider_name: providerName, chief_complaint: chiefComplaint }),
+        compactPayload({ visit_date: visitDate, visit_type: visitType.trim(), provider_name: providerName.trim(), chief_complaint: chiefComplaint.trim() }),
       )
-      const visit = (raw as { office_visit: PhrOfficeVisit }).office_visit
-      onAdded(visit)
       void reviewStateChanged(patientId)
-      setVisitDate('')
-      setVisitType('')
-      setProviderName('')
-      setChiefComplaint('')
-      setOpen(false)
+      onAdded((raw as { office_visit: PhrOfficeVisit }).office_visit)
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -188,30 +193,35 @@ function AddForm({ patientId, onAdded }: AddFormProps) {
     }
   }
 
-  if (!open) {
-    return (
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        <Plus className="size-4" />
-        Add Visit
-      </Button>
-    )
-  }
-
   return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <h3 className="mb-3 text-sm font-semibold">Add Office Visit</h3>
-      <form onSubmit={(event) => void handleSubmit(event)} className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1 text-sm font-medium">Date <Input type="date" value={visitDate} onChange={(event) => setVisitDate(event.target.value)} /></label>
-        <label className="grid gap-1 text-sm font-medium">Type <Input value={visitType} onChange={(event) => setVisitType(event.target.value)} placeholder="Office, Telehealth…" /></label>
-        <label className="grid gap-1 text-sm font-medium">Provider <Input value={providerName} onChange={(event) => setProviderName(event.target.value)} /></label>
-        <label className="grid gap-1 text-sm font-medium sm:col-span-2">Chief Complaint <Input value={chiefComplaint} onChange={(event) => setChiefComplaint(event.target.value)} /></label>
-        {error && <p className="text-sm text-destructive sm:col-span-2">{error}</p>}
-        <div className="flex gap-2 sm:col-span-2">
-          <Button type="submit" size="sm" disabled={busy}>{busy ? 'Adding…' : 'Add'}</Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+    <RecordFormDialog
+      title="Add visit"
+      description="When the visit was, what kind, the provider and the chief complaint."
+      submitLabel="Add visit"
+      busy={busy}
+      error={error}
+      onSubmit={(event) => void handleSubmit(event)}
+      onClose={onClose}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-1">
+          <label htmlFor={`${id}-date`} className="text-sm font-medium">Date</label>
+          <Input id={`${id}-date`} type="date" value={visitDate} onChange={(event) => setVisitDate(event.target.value)} />
         </div>
-      </form>
-    </div>
+        <div className="grid gap-1">
+          <label htmlFor={`${id}-type`} className="text-sm font-medium">Type</label>
+          <Input id={`${id}-type`} value={visitType} maxLength={100} placeholder="Office, Telehealth…" onChange={(event) => setVisitType(event.target.value)} />
+        </div>
+        <div className="grid gap-1 sm:col-span-2">
+          <label htmlFor={`${id}-provider`} className="text-sm font-medium">Provider</label>
+          <Input id={`${id}-provider`} value={providerName} maxLength={255} onChange={(event) => setProviderName(event.target.value)} />
+        </div>
+        <div className="grid gap-1 sm:col-span-2">
+          <label htmlFor={`${id}-complaint`} className="text-sm font-medium">Chief Complaint</label>
+          <Textarea id={`${id}-complaint`} value={chiefComplaint} maxLength={10000} onChange={(event) => setChiefComplaint(event.target.value)} />
+        </div>
+      </div>
+    </RecordFormDialog>
   )
 }
 
@@ -225,6 +235,7 @@ export default function OfficeVisitsPage({ patientId, onDrill, openRecord }: Phr
   const [showRejected, setShowRejected] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [adding, setAdding] = useState(false)
 
   const load = useCallback(async () => {
     setBusy(true)
@@ -253,6 +264,9 @@ export default function OfficeVisitsPage({ patientId, onDrill, openRecord }: Phr
   }, [patientId, showRejected])
 
   useEffect(() => { void load() }, [load])
+  useRecordChanges('procedures', patientId, 'detail', () => { void load() })
+  useRecordChanges('procedures', patientId, 'list', () => { void load() })
+  useRecordChanges('immunizations', patientId, 'detail', () => { void load() })
 
   const allEvents = useMemo(
     () => eventsFromRecords(visits, procedures, immunizations),
@@ -279,7 +293,12 @@ export default function OfficeVisitsPage({ patientId, onDrill, openRecord }: Phr
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">A chronological view of care encounters.</p>
         </div>
-        {canManage && <AddForm patientId={patientId} onAdded={(visit) => setVisits((current) => [visit, ...current])} />}
+        {canManage && (
+          <Button type="button" size="sm" variant="outline" onClick={() => setAdding(true)}>
+            <Plus className="size-4" aria-hidden="true" />
+            Add visit
+          </Button>
+        )}
       </div>
       <EhiPendingBanner patientId={patientId} mapping="encounter" className="mb-4" />
 
@@ -319,7 +338,7 @@ export default function OfficeVisitsPage({ patientId, onDrill, openRecord }: Phr
           skeletonRows={5}
           skeletonItem={<div className="rounded-lg border border-border bg-card px-4 py-3"><SkeletonBlock className="w-1/3 text-sm" /><SkeletonBlock className="mt-1 w-2/3" /></div>}
           as="ol"
-          className="relative space-y-4 border-l border-border pl-5"
+          className="@container/record-list relative min-w-0 space-y-3 border-l border-border pl-5"
           itemClassName="relative"
           rows={filteredEvents}
           rowId={(event) => event.key}
@@ -330,22 +349,25 @@ export default function OfficeVisitsPage({ patientId, onDrill, openRecord }: Phr
             return (
               <>
                 <span className="absolute -left-[1.65rem] top-4 size-3 rounded-full border-2 border-background bg-primary" />
-                <div className="w-full rounded-lg border border-border bg-card px-4 py-3 text-left transition-colors hover:bg-muted/30 in-data-[open]:bg-accent/60">
-                  <div className="grid gap-2 md:grid-cols-[190px_minmax(0,1fr)_auto] md:items-start">
-                    <div>
+                <div className="w-full min-w-0 rounded-lg border border-border bg-card px-3 py-3 text-left wrap-anywhere transition-colors hover:bg-muted/30 in-data-[open]:bg-accent/60 @[560px]/record-list:px-4">
+                  <div className="grid min-w-0 grid-cols-1 gap-1 @[960px]/record-list:grid-cols-[190px_minmax(0,1fr)_auto] @[960px]/record-list:items-start @[960px]/record-list:gap-2">
+                    <div className="hidden @[960px]/record-list:block">
                       <p className="text-sm font-medium text-muted-foreground">{event.displayDate}</p>
                       {interval !== null && interval >= 0 && (
                         <p className="mt-1 text-xs font-medium text-primary">{intervalLabel(interval, filter)}</p>
                       )}
                     </div>
                     <div className="min-w-0">
-                      <p className="font-medium text-card-foreground">{event.title}</p>
-                      <p className="mt-1 text-sm text-muted-foreground">{event.subtitle}</p>
-                      {event.detail && <p className="mt-2 text-sm text-foreground">{event.detail}</p>}
+                      <div className="flex min-w-0 items-start justify-between gap-2"><p className="min-w-0 font-medium text-card-foreground">{event.title}</p><TimelineReviewStatus status={event.reviewStatus} /></div>
+                      <p className={`mt-1 text-sm text-muted-foreground ${RECORD_ONLY_BELOW_WIDE}`}>
+                        {[event.displayDate, event.badge, interval !== null && interval >= 0 ? intervalLabel(interval, filter) : null].filter(Boolean).join(' · ')}<span className="hidden @[560px]/record-list:inline">{event.subtitle && ` · ${event.subtitle}`}</span>
+                      </p>
+                      <p className="mt-1 hidden text-sm text-muted-foreground @[960px]/record-list:block">{event.subtitle}</p>
+                      {event.detail && <p className="mt-2 hidden text-sm text-foreground @[960px]/record-list:block">{event.detail}</p>}
                     </div>
-                    <div className="flex flex-wrap justify-end gap-1.5">
-                      <span className="w-fit rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">{event.badge}</span>
-                      {event.reviewStatus && reviewStatusBadge(event.reviewStatus)}
+                    <div className="flex min-w-0 flex-wrap gap-1.5 @[960px]/record-list:justify-end">
+                      <span className="hidden w-fit rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground @[960px]/record-list:inline">{event.badge}</span>
+
                     </div>
                   </div>
                 </div>
@@ -354,6 +376,18 @@ export default function OfficeVisitsPage({ patientId, onDrill, openRecord }: Phr
           }}
         />
       </>
+      {adding && (
+        <AddVisitDialog
+          patientId={patientId}
+          onClose={() => setAdding(false)}
+          onAdded={(visit) => {
+            setVisits((current) => [visit, ...current])
+            setAdding(false)
+            // A new visit opens, so its detail shows what was saved.
+            onDrill?.({ id: 'office-visit-detail', instance: String(visit.id) })
+          }}
+        />
+      )}
     </div>
   )
 }

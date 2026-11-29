@@ -31,6 +31,15 @@ use Illuminate\Support\Carbon;
  * @property string|null $prescriber_name
  * @property string|null $reason_for_use
  * @property string|null $raw_text
+ * @property string|null $category
+ * @property bool|null $as_needed
+ * @property string|null $as_needed_reason
+ * @property string|null $brand_name
+ * @property string|null $rate
+ * @property Carbon|null $started_at
+ * @property Carbon|null $ended_at
+ * @property list<array{code: string, message: string, external_id?: string}>|null $review_flags
+ * @property Carbon|null $retracted_at
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -61,7 +70,62 @@ class PhrMedication extends Model
         'prescriber_name',
         'reason_for_use',
         'raw_text',
+        'category',
+        'as_needed',
+        'as_needed_reason',
+        'brand_name',
+        'rate',
+        'started_at',
+        'ended_at',
+        'review_flags',
     ];
+
+    /**
+     * The setting and order columns added for hospital medication lists (#413). See
+     * PhrMedicationCategory.
+     */
+    public const array SETTING = [
+        'category',
+        'as_needed',
+        'as_needed_reason',
+        'brand_name',
+        'rate',
+        'started_at',
+        'ended_at',
+        'review_flags',
+    ];
+
+    /** Each date and the time that may stand beside it: the time is the same moment, more precisely. */
+    private const array TIMES = ['started_on' => 'started_at', 'ended_on' => 'ended_at'];
+
+    protected static function booted(): void
+    {
+        static::saving(static function (PhrMedication $medication): void {
+            foreach (self::TIMES as $date => $time) {
+                $medication->dropTimeOffItsDate($date, $time);
+            }
+        });
+    }
+
+    /**
+     * A write that moves a date without stating its time, as the browser form does and as an
+     * agent may, leaves the stored time standing for the old date. Read first by status() and
+     * the exports, it would undo the edit: an order moved to end yesterday would run until its
+     * old evening (#435). So the time goes with the date unless it still falls on the new one;
+     * a time written in the same save is the writer's and is kept as stated. Done here, on the
+     * model, so that every write path is covered.
+     */
+    private function dropTimeOffItsDate(string $date, string $time): void
+    {
+        if (! $this->isDirty($date) || $this->isDirty($time)) {
+            return;
+        }
+        $moment = $this->getAttribute($time);
+        $day = $this->getAttribute($date);
+        if ($moment instanceof Carbon && ! ($day instanceof Carbon && $moment->isSameDay($day))) {
+            $this->setAttribute($time, null);
+        }
+    }
 
     protected function casts(): array
     {
@@ -72,6 +136,10 @@ class PhrMedication extends Model
             'source_document_id' => 'integer',
             'started_on' => 'date',
             'ended_on' => 'date',
+            'as_needed' => 'boolean',
+            'started_at' => 'datetime',
+            'ended_at' => 'datetime',
+            'review_flags' => 'array',
         ];
     }
 
@@ -81,15 +149,19 @@ class PhrMedication extends Model
      * date still ahead, such as the last day of a course, takes effect by itself. The stored
      * value is untouched, so taking the date away restores it. "completed" is also the FHIR code.
      *
+     * The end's time, when the source gave one, is when it ended: an order ending at six this
+     * evening is still running at noon, though its date has arrived (#432). A date alone has
+     * arrived from its first moment.
+     *
      * @return Attribute<string|null, never>
      */
     protected function status(): Attribute
     {
         return Attribute::get(function (?string $value): ?string {
-            $endedOn = $this->ended_on;
+            $ended = $this->ended_at ?? $this->ended_on;
             $stillRunning = $value === null || in_array($value, ['active', 'on_hold'], true);
 
-            return $stillRunning && $endedOn !== null && ! $endedOn->isFuture() ? 'completed' : $value;
+            return $stillRunning && $ended !== null && ! $ended->isFuture() ? 'completed' : $value;
         });
     }
 

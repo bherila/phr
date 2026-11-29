@@ -49,13 +49,27 @@ async function ownerPatientId(page: Page, patientName: string): Promise<number> 
 async function addConditionThroughUi(page: Page, patientId: number, name: string): Promise<number> {
   const created = page.waitForResponse((response) => response.request().method() === 'POST'
     && new URL(response.url()).pathname === `/api/phr/patients/${patientId}/conditions`)
-  await page.getByRole('button', { name: 'Add Condition' }).click()
-  await page.getByLabel('Name *').fill(name)
-  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await page.getByRole('button', { name: 'Add condition' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add condition' })
+  await dialog.getByLabel('Name *').fill(name)
+  await dialog.getByRole('button', { name: 'Add condition', exact: true }).click()
   const response = await created
+  // A new condition opens in the detail panel once the dialog closes.
+  await expect(dialog).toBeHidden()
   expect(response.status()).toBe(201)
   const payload = await response.json() as { condition: { id: number } }
   return payload.condition.id
+}
+
+/** POST JSON through the signed-in session with the page's CSRF token, and return the created record. */
+async function createThroughApi<T>(page: Page, url: string, data: Record<string, unknown>): Promise<T> {
+  const token = await page.locator('meta[name="csrf-token"]').getAttribute('content')
+  const response = await page.request.post(url, {
+    data,
+    headers: { Accept: 'application/json', 'X-CSRF-TOKEN': token ?? '', 'X-Requested-With': 'XMLHttpRequest' },
+  })
+  expect(response.status()).toBe(201)
+  return await response.json() as T
 }
 
 /** The synthetic C-CDA document the PHPUnit suites use, as a file on disk. */
@@ -115,19 +129,12 @@ test.describe.serial('PHR browser journeys', () => {
   test('lets the owner create and open a patient profile through the UI', async ({ page }, testInfo) => {
     const patientName = patientNameForAttempt(testInfo.retry)
     await signIn(page, ownerCredentials)
-    await page.getByRole('link', { name: 'Add Patient' }).first().click()
-    await expect(page.getByRole('heading', { name: 'Manage Patients' })).toBeVisible()
-
-    await page.getByLabel('Name *').fill(patientName)
-    await page.getByLabel('Relationship').fill('self')
-    await page.getByRole('button', { name: 'Add Profile' }).click()
-    // The shared list updates the still-mounted Patients column as well.
-    const managePage = page.getByRole('heading', { name: 'Manage Patients', exact: true }).locator('..').locator('..')
-    await expect(managePage.getByText(patientName, { exact: true })).toBeVisible()
-
-    await page.goto('/phr/patients')
-    await page.getByRole('link', { name: new RegExp(patientName) }).click()
-    // A patient opens on their Summary, with the record sections in the sidebar.
+    await page.getByRole('button', { name: 'Add patient' }).first().click()
+    const dialog = page.getByRole('dialog', { name: 'Add patient' })
+    await dialog.getByLabel('Name *').fill(patientName)
+    await dialog.getByLabel('Relationship', { exact: true }).fill('self')
+    await dialog.getByRole('button', { name: 'Add and open record' }).click()
+    // Adding a patient opens their record on Summary, with the record sections in the sidebar.
     const sidebar = page.getByRole('complementary', { name: 'Patient record' })
     await expect(sidebar.getByRole('link', { name: 'Summary', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(page.getByRole('heading', { name: patientName })).toBeVisible()
@@ -347,28 +354,23 @@ test.describe.serial('PHR browser journeys', () => {
     await page.getByRole('link', { name: /Synthetic Bootstrap Patient/ }).click()
     await expect(page.getByRole('button', { name: 'Switch patient: Synthetic Bootstrap Patient' })).toBeVisible()
 
-    await page.getByRole('link', { name: 'Manage Patients', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Manage Patients', exact: true })).toBeVisible()
-    await page.getByLabel('Name *').fill(patientName)
-    await page.getByLabel('Relationship').fill('self')
-    await page.getByRole('button', { name: 'Add Profile', exact: true }).click()
-    await expect(page.getByText(patientName, { exact: true })).toBeVisible()
-
     await page.getByRole('link', { name: 'Patients', exact: true }).click()
-    await page.getByRole('link', { name: new RegExp(patientName) }).click()
+    await page.getByRole('button', { name: 'Add patient' }).first().click()
+    const addDialog = page.getByRole('dialog', { name: 'Add patient' })
+    await addDialog.getByLabel('Name *').fill(patientName)
+    await addDialog.getByLabel('Relationship', { exact: true }).fill('self')
+    await addDialog.getByRole('button', { name: 'Add and open record' }).click()
     await expect(page.getByRole('button', { name: `Switch patient: ${patientName}` })).toBeVisible()
     const patientId = new URL(page.url()).pathname.match(/\/phr\/patient\/(\d+)/)?.[1]
     expect(patientId).toBeDefined()
 
-    await page.getByRole('link', { name: 'Manage Patients', exact: true }).click()
-    const profileCard = page.getByText(patientName, { exact: true }).locator('..').locator('..').locator('..')
-    await profileCard.getByTitle('Edit', { exact: true }).click()
-    const editForm = page.getByRole('heading', { name: 'Edit Profile', exact: true }).locator('..')
-    await editForm.getByLabel('Name *').fill(renamed)
-    await editForm.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(page.getByText(renamed, { exact: true })).toBeVisible()
-
     await page.getByRole('link', { name: 'Patients', exact: true }).click()
+    await page.getByRole('button', { name: `More actions for ${patientName}` }).click()
+    await page.getByRole('menuitem', { name: 'Edit profile' }).click()
+    const editDialog = page.getByRole('dialog', { name: 'Edit profile' })
+    await editDialog.getByLabel('Name *').fill(renamed)
+    await editDialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(editDialog).toBeHidden()
     await expect(page.getByRole('link', { name: new RegExp(renamed) })).toBeVisible()
     await expect(page.getByText(patientName, { exact: true })).toHaveCount(0)
     await page.getByRole('link', { name: new RegExp(renamed) }).click()
@@ -413,8 +415,8 @@ test.describe.serial('PHR browser journeys', () => {
     await page.goto('/phr/patients')
     await expect(page.getByRole('link', { name: /Synthetic Bootstrap Patient/ })).toBeVisible()
     expect(patientRequests).toHaveLength(1)
-    await page.getByRole('link', { name: 'Manage Patients', exact: true }).click()
-    await expect(page.getByRole('heading', { name: 'Manage Patients', exact: true })).toBeVisible()
+    await page.getByRole('link', { name: 'Data Hub', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'PHR Data Hub', exact: true })).toBeVisible()
     await page.getByRole('link', { name: 'Imports', exact: true }).click()
     await expect(page.getByRole('combobox', { name: 'Import into', exact: true }).getByRole('option', { name: 'Synthetic Bootstrap Patient', exact: true })).toBeAttached()
     expect(patientRequests).toHaveLength(1)
@@ -709,5 +711,108 @@ test.describe.serial('PHR browser journeys', () => {
 
     await expect(page.getByText('Approved 1.', { exact: true })).toBeVisible()
     await expect(sidebar.getByRole('link', { name: before - 1 > 0 ? `Review, ${before - 1} waiting for review` : 'Review', exact: true })).toBeVisible()
+  })
+
+  test('attaches an existing lab result to an in-progress stay from its page, then removes it', async ({ page }, testInfo) => {
+    await signIn(page, ownerCredentials)
+    const patientId = await ownerPatientId(page, patientNameForAttempt(testInfo.retry))
+    // A record made before the stay was entered, so it is on no visit yet.
+    const analyte = `Synthetic attach creatinine ${testInfo.retry}`
+    const { lab_result: lab } = await createThroughApi<{ lab_result: { id: number } }>(page, `/api/phr/patients/${patientId}/lab-results`, {
+      analyte, test_name: 'Synthetic basic metabolic panel', value: '1.8', unit: 'mg/dL', collection_datetime: '2026-03-03 06:00:00',
+    })
+    const { office_visit: stay } = await createThroughApi<{ office_visit: { id: number } }>(page, `/api/phr/patients/${patientId}/office-visits`, {
+      visit_date: '2026-03-02', visit_started_at: '2026-03-02 14:20:00', visit_type: 'Synthetic hospital admission',
+      facility_name: 'Example General Hospital', encounter_class: 'IMP', encounter_state: 'in-progress',
+    })
+
+    await page.goto(`/phr/patient/${patientId}/office-visits/${stay.id}`)
+    const records = page.getByRole('region', { name: 'Records from this visit' })
+    await records.getByRole('button', { name: 'Attach records' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Attach records' })
+    // The search starts from the stay's own dates; an open stay has no end.
+    await expect(dialog.getByLabel('From')).toHaveValue('2026-03-02')
+    await dialog.getByRole('searchbox').fill(analyte)
+    await dialog.getByRole('button', { name: 'Search' }).click()
+    await dialog.getByRole('checkbox', { name: `Select ${analyte}` }).check()
+
+    const attached = page.waitForResponse((response) => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === `/api/phr/patients/${patientId}/office-visits/${stay.id}/links`)
+    await dialog.getByRole('button', { name: 'Attach 1 selected' }).click()
+    const response = await attached
+    expect(response.status()).toBe(200)
+    expect(await response.json()).toMatchObject({ results: [{ type: 'lab-result', id: lab.id, outcome: 'linked' }] })
+
+    await expect(dialog).toBeHidden()
+    await expect(records.getByRole('status')).toContainText('Attached 1 record.')
+    await expect(records.getByRole('button', { name: `Remove ${analyte} from this visit` })).toBeVisible()
+
+    await records.getByRole('button', { name: `Remove ${analyte} from this visit` }).click()
+    await expect(records.getByRole('status')).toContainText(`Removed ${analyte} from this visit.`)
+    await expect(records.getByRole('button', { name: `Remove ${analyte} from this visit` })).toHaveCount(0)
+    // Off the stay but dated inside it, so it is suggested for it again (#450).
+    await expect(records.getByRole('region', { name: 'Suggested from these dates' }).getByRole('checkbox', { name: `Select ${analyte}` })).toBeChecked()
+  })
+
+  test('confirms the records a finished stay suggests from its dates, widened by a day', async ({ page }, testInfo) => {
+    await signIn(page, ownerCredentials)
+    const patientId = await ownerPatientId(page, patientNameForAttempt(testInfo.retry))
+    // Dates no other journey uses, so the stay suggests only these records.
+    const name = (label: string) => `Synthetic suggested ${label} ${testInfo.retry}`
+    const lab = async (label: string, collected: string) => (await createThroughApi<{ lab_result: { id: number } }>(page, `/api/phr/patients/${patientId}/lab-results`, {
+      analyte: name(label), test_name: 'Synthetic basic metabolic panel', value: '1.8', unit: 'mg/dL', collection_datetime: collected,
+    })).lab_result.id
+    const visit = async (fields: Record<string, unknown>) => (await createThroughApi<{ office_visit: { id: number } }>(page, `/api/phr/patients/${patientId}/office-visits`, {
+      facility_name: 'Example General Hospital', ...fields,
+    })).office_visit.id
+    const stayId = await visit({
+      visit_date: '2019-05-06', visit_started_at: '2019-05-06 09:00:00', visit_ended_at: '2019-05-10 11:00:00',
+      visit_type: 'Synthetic hospital admission', encounter_class: 'IMP', encounter_state: 'finished',
+    })
+    const consultId = await visit({ visit_date: '2019-05-08', visit_type: 'Synthetic consult', encounter_class: 'AMB', encounter_state: 'finished' })
+    const creatinine = await lab('creatinine', '2019-05-07 06:00:00')
+    const potassium = await lab('potassium', '2019-05-08 06:00:00')
+    const sodium = await lab('sodium', '2019-05-05 06:00:00')
+    const glucose = await lab('glucose', '2019-05-09 06:00:00')
+    // The glucose is already on the consult, so the stay shows it but can't take it.
+    const token = await page.locator('meta[name="csrf-token"]').getAttribute('content')
+    const onConsult = await page.request.post(`/api/phr/patients/${patientId}/office-visits/${consultId}/links`, {
+      data: { links: [{ type: 'lab-result', id: glucose }] },
+      headers: { Accept: 'application/json', 'X-CSRF-TOKEN': token ?? '', 'X-Requested-With': 'XMLHttpRequest' },
+    })
+    expect(onConsult.status()).toBe(200)
+
+    await page.goto(`/phr/patient/${patientId}/office-visits/${stayId}`)
+    const records = page.getByRole('region', { name: 'Records from this visit' })
+    const suggested = records.getByRole('region', { name: 'Suggested from these dates' })
+    await expect(suggested.getByRole('checkbox', { name: `Select ${name('creatinine')}` })).toBeChecked({ timeout: 15_000 })
+    await expect(suggested.getByRole('checkbox', { name: `Select ${name('potassium')}` })).toBeChecked()
+    await expect(suggested.getByRole('checkbox', { name: `Select ${name('glucose')}` })).toBeDisabled()
+    await expect(suggested.getByRole('checkbox', { name: `Select ${name('glucose')}` })).not.toBeChecked()
+    await expect(suggested.getByText(name('sodium'), { exact: true })).toHaveCount(0)
+
+    // A day either side brings in the lab drawn the day before admission.
+    await suggested.getByLabel('Include').selectOption({ label: '1 day either side' })
+    await expect(suggested.getByRole('checkbox', { name: `Select ${name('sodium')}` })).toBeChecked({ timeout: 15_000 })
+    // The person decides the potassium doesn't belong to this stay.
+    await suggested.getByRole('checkbox', { name: `Select ${name('potassium')}` }).uncheck()
+
+    const attached = page.waitForResponse((response) => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === `/api/phr/patients/${patientId}/office-visits/${stayId}/links`)
+    await suggested.getByRole('button', { name: 'Attach selected' }).click()
+    const response = await attached
+    expect(response.status()).toBe(200)
+    const sent = (response.request().postDataJSON() as { links: Array<{ type: string, id: number }> }).links.map((link) => link.id)
+    expect(sent).toEqual(expect.arrayContaining([creatinine, sodium]))
+    expect(sent).not.toContain(potassium)
+    expect(sent).not.toContain(glucose)
+    expect(await response.json()).toMatchObject({ summary: { refused: 0 } })
+
+    await expect(records.getByRole('status')).toContainText('Attached', { timeout: 15_000 })
+    await expect(records.getByRole('button', { name: `Remove ${name('creatinine')} from this visit` })).toBeVisible()
+    await expect(records.getByRole('button', { name: `Remove ${name('sodium')} from this visit` })).toBeVisible()
+    // What was attached is no longer suggested; the potassium still is.
+    await expect(suggested.getByRole('checkbox', { name: `Select ${name('creatinine')}` })).toHaveCount(0, { timeout: 15_000 })
+    await expect(suggested.getByRole('checkbox', { name: `Select ${name('potassium')}` })).toBeVisible()
   })
 })

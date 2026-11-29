@@ -10,7 +10,10 @@ use App\Http\Resources\PHR\OfficeVisitResource;
 use App\Models\PhrDicomStudy;
 use App\Models\PhrOfficeVisit;
 use App\Services\PHR\Access\PhrPatientAccessService;
+use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -122,7 +125,29 @@ class OfficeVisitController extends Controller
      */
     protected function showQuery(Builder $query): Builder
     {
-        return $query->with(['eobs.lines', 'imagingStudies']);
+        // The records made during the visit (#411), a bounded preview of each kind.
+        $linked = static fn (BelongsToMany $relation) => $relation
+            ->whereNull($relation->getRelated()->qualifyColumn('retracted_at'))
+            ->orderBy($relation->getRelated()->qualifyColumn('id'))
+            ->limit(OfficeVisitResource::LINKED_PREVIEW_LIMIT);
+
+        return $query->with([
+            'eobs.lines',
+            'imagingStudies',
+            'participants',
+            'linkedDocuments' => $linked,
+            'linkedLabResults' => $linked,
+            'linkedVitals' => $linked,
+            'linkedMedications' => $linked,
+            'linkedProcedures' => $linked,
+            // What happened to each home medication during the stay (#414), with the medications named.
+            'medicationTransitions' => static fn (HasMany $transitions) => $transitions
+                ->whereNull('retracted_at')
+                ->where('review_status', '!=', PhrReviewStatus::REJECTED)
+                ->with(['homeMedication:id,name,dose,dose_unit,route,frequency,as_needed,as_needed_reason,rate,category', 'orderMedication:id,name,dose,dose_unit,route,frequency,as_needed,as_needed_reason,rate,category'])
+                ->orderBy('id')
+                ->limit(OfficeVisitResource::LINKED_PREVIEW_LIMIT),
+        ]);
     }
 
     /**
@@ -146,6 +171,7 @@ class OfficeVisitController extends Controller
     protected function indexQuery(Builder $query): Builder
     {
         return $query
+            ->with('participants')
             ->orderByDesc('visit_date')
             ->orderByDesc('id');
     }

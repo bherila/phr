@@ -197,7 +197,7 @@ final readonly class AgentApiWriteDao
         ), ['resource_type', 'patient_id', 'results']);
     }
 
-    /** @param array{kind: string, filename: string, content_type: string, byte_size: int, sha256: string|null} $declared */
+    /** @param array{kind: string, document_type: string|null, filename: string, content_type: string, byte_size: int, sha256: string|null} $declared */
     public function documentUploadAccessCreate(int $patientId, array $declared): AgentApiPayload
     {
         return AgentApiPayload::item($this->transport->send(
@@ -205,6 +205,26 @@ final readonly class AgentApiWriteDao
             "patients/{$patientId}/documents/upload-access",
             json: array_filter($declared, static fn (mixed $value): bool => $value !== null),
         ), ['resource_type', 'patient_id', 'data']);
+    }
+
+    /** @param array<string, mixed> $note the markdown body, its metadata and its external_id */
+    public function documentCreateText(int $patientId, array $note): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'POST',
+            "patients/{$patientId}/documents/text",
+            json: $note,
+        ), ['resource_type', 'patient_id', 'outcome', 'data']);
+    }
+
+    /** @param array<string, mixed> $data the fields to change */
+    public function documentUpdate(int $patientId, int $documentId, string $expectedVersion, array $data): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'PATCH',
+            "patients/{$patientId}/documents/{$documentId}",
+            json: ['expected_version' => $expectedVersion, 'data' => $data],
+        ), ['resource_type', 'patient_id', 'outcome', 'version', 'data']);
     }
 
     public function documentUploadFinalize(int $patientId, string $uploadId): AgentApiPayload
@@ -252,6 +272,11 @@ final readonly class AgentApiWriteDao
         ));
     }
 
+    public function eobDelete(int $patientId, int $eobId, string $expectedVersion): AgentApiPayload
+    {
+        return $this->deletion("patients/{$patientId}/eobs/{$eobId}", $expectedVersion);
+    }
+
     public function medicationFillResolveDuplicate(int $patientId, int $fillId, string $action, string $expectedVersion, ?int $candidateFillId): AgentApiPayload
     {
         return AgentApiPayload::item($this->transport->send(
@@ -261,12 +286,126 @@ final readonly class AgentApiWriteDao
         ), ['resource_type', 'patient_id', 'outcome', 'data']);
     }
 
+    public function officeVisitLinkRecord(int $patientId, int $visitId, string $resourceType, int $resourceId): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'POST',
+            "patients/{$patientId}/office-visits/{$visitId}/links",
+            json: ['resource_type' => $resourceType, 'resource_id' => $resourceId],
+        ), ['resource_type', 'patient_id', 'outcome', 'data']);
+    }
+
+    /** @param  list<array{resource_type: string, resource_id: int}>  $links */
+    public function officeVisitLinkRecords(int $patientId, int $visitId, array $links): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'POST',
+            "patients/{$patientId}/office-visits/{$visitId}/links/batch",
+            json: ['links' => $links],
+        ), ['resource_type', 'patient_id', 'data']);
+    }
+
+    public function officeVisitUnlinkRecord(int $patientId, int $visitId, string $resourceType, int $resourceId): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'DELETE',
+            "patients/{$patientId}/office-visits/{$visitId}/links/{$resourceType}/{$resourceId}",
+        ), ['resource_type', 'patient_id', 'outcome', 'data']);
+    }
+
+    public function episodeLinkEncounter(int $patientId, int $episodeId, int $visitId): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'POST',
+            "patients/{$patientId}/episodes/{$episodeId}/encounters",
+            json: ['office_visit_id' => $visitId],
+        ), ['resource_type', 'patient_id', 'outcome', 'data']);
+    }
+
+    public function episodeUnlinkEncounter(int $patientId, int $episodeId, int $visitId): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'DELETE',
+            "patients/{$patientId}/episodes/{$episodeId}/encounters/{$visitId}",
+        ), ['resource_type', 'patient_id', 'outcome', 'data']);
+    }
+
     public function medicationFillAnswerEobLink(int $patientId, int $fillId, string $action, ?int $eobId): AgentApiPayload
     {
         return AgentApiPayload::item($this->transport->send(
             'POST',
             "patients/{$patientId}/medication-fills/{$fillId}/eob-link",
             json: array_filter(['action' => $action, 'eob_id' => $eobId], static fn (mixed $value): bool => $value !== null),
+        ), ['resource_type', 'patient_id', 'outcome', 'data']);
+    }
+
+    /** @param array<string, mixed> $data the fields to change */
+    public function patientUpdate(int $patientId, string $expectedVersion, array $data): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'PATCH',
+            "patients/{$patientId}",
+            json: ['expected_version' => $expectedVersion, 'data' => $data],
+        ), ['resource_type', 'patient_id', 'outcome', 'version', 'data']);
+    }
+
+    public function clinicalDelete(int $patientId, string $resource, int $recordId, string $expectedVersion): AgentApiPayload
+    {
+        return $this->deletion("patients/{$patientId}/{$resource}/{$recordId}", $expectedVersion);
+    }
+
+    public function documentDelete(int $patientId, int $documentId, string $expectedVersion): AgentApiPayload
+    {
+        return $this->deletion("patients/{$patientId}/documents/{$documentId}", $expectedVersion);
+    }
+
+    /** @param array<string, mixed> $data the fields to change */
+    public function healthLogUpdate(int $patientId, int $healthLogId, string $expectedVersion, array $data): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'PATCH',
+            "patients/{$patientId}/health-logs/{$healthLogId}",
+            json: ['expected_version' => $expectedVersion, 'data' => $data],
+        ), ['resource_type', 'patient_id', 'outcome', 'version', 'data']);
+    }
+
+    public function healthLogDelete(int $patientId, int $healthLogId, string $expectedVersion): AgentApiPayload
+    {
+        return $this->deletion("patients/{$patientId}/health-logs/{$healthLogId}", $expectedVersion);
+    }
+
+    /** @param array<string, mixed> $data the fields to change, in their wire shape */
+    public function healthLogEntryUpdate(int $patientId, int $healthLogId, int $entryId, string $expectedVersion, array $data): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'PATCH',
+            "patients/{$patientId}/health-logs/{$healthLogId}/entries/{$entryId}",
+            json: ['expected_version' => $expectedVersion, 'data' => $data],
+        ), ['resource_type', 'patient_id', 'health_log_id', 'outcome', 'version', 'data']);
+    }
+
+    public function healthLogEntryDelete(int $patientId, int $healthLogId, int $entryId, string $expectedVersion): AgentApiPayload
+    {
+        return $this->deletion("patients/{$patientId}/health-logs/{$healthLogId}/entries/{$entryId}", $expectedVersion);
+    }
+
+    /** @param list<string> $uuids */
+    public function respiratoryEventsDelete(int $patientId, array $uuids): AgentApiPayload
+    {
+        return AgentApiPayload::from($this->transport->send(
+            'DELETE',
+            "patients/{$patientId}/respiratory-events/batch",
+            json: ['uuids' => $uuids],
+        ), ['resource_type', 'patient_id', 'deleted', 'results']);
+    }
+
+    /** Every single-record delete answers with the tombstone it left. */
+    private function deletion(string $path, string $expectedVersion): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'DELETE',
+            $path,
+            json: ['expected_version' => $expectedVersion],
         ), ['resource_type', 'patient_id', 'outcome', 'data']);
     }
 }

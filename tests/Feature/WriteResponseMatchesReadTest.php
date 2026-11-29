@@ -33,7 +33,8 @@ use Tests\TestCase;
  *
  * test_every_write_route_is_covered_or_excused() enumerates the registered
  * routes, so a new write endpoint must join a provider below or be excused
- * with a reason.
+ * with a reason. An agent API delete counts as a write too: its response is the
+ * tombstone changes.list then reads, which AgentApiRecordDeletionTest pins.
  */
 final class WriteResponseMatchesReadTest extends TestCase
 {
@@ -60,6 +61,11 @@ final class WriteResponseMatchesReadTest extends TestCase
         'agent-api.v1.eobs.upsert' => 'AgentApiEobWriteTest pins that its data is exactly what eobs.get reads',
         'agent-api.v1.eobs.update' => 'AgentApiEobWriteTest pins that its data is exactly what eobs.get reads',
         'agent-api.v1.medication-fills.answer-eob-link' => 'returns the answer recorded, not a record; FillEobLinkerTest pins it',
+        'agent-api.v1.clinical.medication_transitions.upsert' => 'a transition names a visit and medications the generic provider cannot create; PhrMedicationTransitionsTest pins that its data is exactly what clinical.get reads',
+        'phr.patients.medication-transitions.review' => 'transitions have no browser create to pair it with; PhrMedicationTransitionsTest pins that its response is exactly what a later GET reads',
+        'agent-api.v1.office-visits.link-record' => 'returns the link outcome, not a record; PhrEncounterLinksTest reads the link back as encounter_id',
+        'agent-api.v1.office-visits.link-records' => 'returns per-record link outcomes, not a record; PhrLinkSuggestionsTest reads the links back through office_visits.get_stay',
+        'agent-api.v1.episodes.link-encounter' => 'returns the link outcome, not a record; PhrEpisodesTest reads the link back as encounter_ids',
         'agent-api.v1.medication-fills.resolve-duplicate' => 'returns the decision (outcome, merged_into_fill_id); a merged fill is retracted and leaves every read. MedicationFillDuplicateResolutionTest pins it',
         'phr.patients.medication-fills.resolve-duplicate' => 'returns the decision and the fill as the browser reads it; MedicationFillDuplicateResolutionTest pins it',
         'phr.patients.medication-fills.eob-link' => 'returns the decision and the fill as the browser reads it; FillEobLinkerTest pins it',
@@ -74,6 +80,18 @@ final class WriteResponseMatchesReadTest extends TestCase
         'agent-api.v1.respiratory-events.batch' => 'returns per-event batch results',
         'agent-api.v1.clinical.resolve' => 'a read: maps external IDs to record identity',
         'agent-api.v1.clinical.retract' => 'a retracted record leaves every read, so no GET can match it',
+        'agent-api.v1.clinical.delete' => 'a deleted record leaves every read; AgentApiRecordDeletionTest pins that the response is its changes.list tombstone',
+        'agent-api.v1.documents.destroy' => 'a deleted document leaves every read; AgentApiRecordDeletionTest pins that the response is its changes.list tombstone',
+        'agent-api.v1.eobs.destroy' => 'a deleted EOB leaves every read; EobDeletionTest pins that the response is its changes.list tombstone',
+        'agent-api.v1.health-logs.destroy' => 'a deleted log leaves every read; AgentApiRecordDeletionTest pins that the response is its changes.list tombstone',
+        'agent-api.v1.health-log-entries.destroy' => 'a deleted entry leaves every read; AgentApiRecordDeletionTest pins that the response is its changes.list tombstone',
+        'agent-api.v1.respiratory-events.batch-destroy' => 'returns per-event batch results',
+        'agent-api.v1.mcp.session.delete' => 'MCP transport session, not a record',
+        'agent-api.v1.oauth-consent.destroy' => 'revokes a consent, not a record',
+        'agent-api.v1.oauth-patient-consent.destroy' => 'revokes a consent, not a record',
+        'agent-api.v1.oauth-token.destroy' => 'revokes a token, not a record',
+        'agent-api.v1.office-visits.unlink-record' => 'returns the link outcome, not a record; PhrEncounterLinksTest pins it',
+        'agent-api.v1.episodes.unlink-encounter' => 'returns the link outcome, not a record; PhrEpisodesTest pins it',
         'agent-api.v1.genai.claim' => 'GenAI queue lease, not a PHR record',
         'agent-api.v1.genai.requests.renew' => 'GenAI queue lease, not a PHR record',
         'agent-api.v1.genai.requests.complete' => 'GenAI queue completion, not a PHR record',
@@ -84,9 +102,11 @@ final class WriteResponseMatchesReadTest extends TestCase
         'phr.data-hub.native-restores.preview' => 'returns a restore preview',
         'phr.data-hub.native-restores.apply' => 'returns a restore job',
         'phr.patients.access.store' => 'returns an access grant, read only as part of the patient',
+        'phr.patients.review.records' => 'returns per-record decision receipts, not clinical payloads; ClinicalBatchReviewTest pins the saved states, per-item failures and single-route parity',
         'phr.patients.eobs.review' => 'returns the reviewed EOB summary; the EOB has no browser read of its own beyond the service-date lookup',
         'phr.patients.office-visits.eobs.store' => 'returns the link, not the visit',
         'phr.patients.office-visits.imaging-studies.store' => 'returns the link, not the visit',
+        'phr.patients.office-visits.links.store' => 'returns per-record link outcomes, not a record; PhrOfficeVisitLinksTest reads the links back through the visit page and office_visits.get_stay',
         'phr.patients.procedures.eobs.store' => 'returns the link, not the procedure',
         'phr.patients.dicom.uploads.open' => 'returns an upload session',
         'phr.patients.dicom.uploads.files.store' => 'returns upload-session progress',
@@ -140,13 +160,14 @@ final class WriteResponseMatchesReadTest extends TestCase
             'patients' => ['phr.patients.store', 'phr.patients.update', 'patient', ['display_name' => 'Synthetic Patient'], ['display_name' => 'Synthetic Patient Renamed']],
             'lab results' => ['phr.patients.lab-results.store', 'phr.patients.lab-results.update', 'lab_result', ['analyte' => 'Synthetic analyte'], ['value' => '14.1']],
             'vitals' => ['phr.patients.vitals.store', 'phr.patients.vitals.update', 'vital', ['vital_name' => 'Heart Rate'], ['vital_value' => '72']],
-            'office visits' => ['phr.patients.office-visits.store', 'phr.patients.office-visits.update', 'office_visit', ['visit_date' => '2026-01-15'], ['assessment' => 'Synthetic assessment']],
+            'office visits' => ['phr.patients.office-visits.store', 'phr.patients.office-visits.update', 'office_visit', ['visit_date' => '2026-01-15'], ['assessment' => 'Synthetic assessment', 'participants' => [['name' => 'Synthetic Attending', 'credentials' => 'MD', 'role_code' => 'ATND', 'is_primary' => true, 'period_start' => '2026-01-15T08:00:00Z']]]],
             'medications' => ['phr.patients.medications.store', 'phr.patients.medications.update', 'medication', ['name' => 'Synthetic medication'], ['dose' => '10']],
             'medication fills' => ['phr.patients.medication-fills.store', 'phr.patients.medication-fills.update', 'medication_fill', ['filled_on' => '2026-01-15', 'quantity' => '30', 'drug_as_printed' => 'Synthetic drug 10 mg tab'], ['quantity_unit' => 'tablet']],
             'conditions' => ['phr.patients.conditions.store', 'phr.patients.conditions.update', 'condition', ['name' => 'Synthetic condition'], ['notes' => 'Synthetic note']],
             'procedures' => ['phr.patients.procedures.store', 'phr.patients.procedures.update', 'procedure', ['name' => 'Synthetic procedure'], ['outcome' => 'Synthetic outcome']],
             'immunizations' => ['phr.patients.immunizations.store', 'phr.patients.immunizations.update', 'immunization', ['vaccine_name' => 'Synthetic vaccine'], ['site' => 'Left deltoid']],
             'allergies' => ['phr.patients.allergies.store', 'phr.patients.allergies.update', 'allergy', ['substance' => 'Synthetic substance'], ['reaction' => 'Synthetic hives']],
+            'episodes' => ['phr.patients.episodes.store', 'phr.patients.episodes.update', 'episode', ['title' => 'Synthetic episode'], ['reason' => 'Synthetic reason']],
             'documents' => ['phr.patients.documents.store', 'phr.patients.documents.update', 'document', ['document_type' => 'other'], ['summary' => 'Synthetic summary']],
             'health logs' => ['phr.patients.health-logs.store', 'phr.patients.health-logs.update', 'health_log', ['name' => 'Synthetic log', 'kind' => 'custom'], ['description' => 'Synthetic description']],
             'health log entries' => ['phr.patients.health-logs.entries.store', 'phr.patients.health-logs.entries.update', 'entry', ['occurred_at' => '2026-03-01T08:30:00Z'], ['notes' => 'Synthetic entry note']],
@@ -198,13 +219,14 @@ final class WriteResponseMatchesReadTest extends TestCase
     public static function agentWrites(): array
     {
         $cases = [
-            'patients' => ['agent-api.v1.patients.store', '/api/v1/patients/{id}', ['display_name' => 'Synthetic Agent Patient'], null],
-            'documents' => ['agent-api.v1.documents.store', '/api/v1/patients/{patient}/documents/{id}', ['external_id' => 'synthetic-document-001', 'document_type' => 'other'], null],
-            'health logs' => ['agent-api.v1.health-logs.store', '/api/v1/patients/{patient}/health-logs/{id}', ['external_id' => 'synthetic-log-001', 'name' => 'Synthetic agent log', 'kind' => 'custom'], null],
-            'health log entries' => ['agent-api.v1.health-log-entries.store', '/api/v1/patients/{patient}/health-logs/{healthLog}/entries/{id}', ['external_id' => 'synthetic-entry-001', 'occurred_at' => '2026-03-01T08:30:00Z'], null],
+            'patients' => ['agent-api.v1.patients.store', '/api/v1/patients/{id}', ['display_name' => 'Synthetic Agent Patient'], ['notes' => 'Synthetic note']],
+            'documents' => ['agent-api.v1.documents.store', '/api/v1/patients/{patient}/documents/{id}', ['external_id' => 'synthetic-document-001', 'document_type' => 'other'], ['summary' => 'Synthetic summary']],
+            'text documents' => ['agent-api.v1.documents.create-text', '/api/v1/patients/{patient}/documents/{id}', ['external_id' => 'synthetic-note-001', 'document_type' => 'progress_note', 'title' => 'Synthetic progress note', 'body' => "Synthetic progress note.\n", 'author_name' => 'Synthetic Author', 'authored_at' => '2026-01-15T08:00:00Z'], ['cosigner_name' => 'Synthetic Cosigner', 'signed_at' => '2026-01-15T09:00:00Z']],
+            'health logs' => ['agent-api.v1.health-logs.store', '/api/v1/patients/{patient}/health-logs/{id}', ['external_id' => 'synthetic-log-001', 'name' => 'Synthetic agent log', 'kind' => 'custom'], ['description' => 'Synthetic description']],
+            'health log entries' => ['agent-api.v1.health-log-entries.store', '/api/v1/patients/{patient}/health-logs/{healthLog}/entries/{id}', ['external_id' => 'synthetic-entry-001', 'occurred_at' => '2026-03-01T08:30:00Z'], ['notes' => 'Synthetic entry note', 'details' => ['meal' => 'Synthetic meal']]],
         ];
         $clinical = [
-            'office-visits' => [['visit_date' => '2026-01-15'], ['assessment' => 'Synthetic assessment']],
+            'office-visits' => [['visit_date' => '2026-01-15'], ['assessment' => 'Synthetic assessment', 'participants' => [['name' => 'Synthetic Attending', 'credentials' => 'MD', 'role_code' => 'ATND', 'is_primary' => true, 'period_start' => '2026-01-15T08:00:00Z']]]],
             'procedures' => [['name' => 'Synthetic procedure'], ['outcome' => 'Synthetic outcome']],
             'immunizations' => [['vaccine_name' => 'Synthetic vaccine'], ['site' => 'Left deltoid']],
             'medications' => [['name' => 'Synthetic medication'], ['dose' => '10']],
@@ -213,6 +235,7 @@ final class WriteResponseMatchesReadTest extends TestCase
             'allergies' => [['substance' => 'Synthetic substance'], ['reaction' => 'Synthetic hives']],
             'lab-results' => [['analyte' => 'Synthetic analyte'], ['value' => '14.1']],
             'vitals' => [['vital_name' => 'Heart Rate'], ['vital_value' => '72']],
+            'episodes' => [['title' => 'Synthetic episode'], ['reason' => 'Synthetic reason']],
         ];
         foreach ($clinical as $resource => [$create, $update]) {
             $cases["{$resource} upsert"] = [
@@ -228,7 +251,7 @@ final class WriteResponseMatchesReadTest extends TestCase
 
     /**
      * @param  array<string, mixed>  $create
-     * @param  array<string, mixed>|null  $update  a clinical.update patch, for the resources that have one
+     * @param  array<string, mixed>|null  $update  a patch of the record (clinical.update, documents.update, patients.update, health_logs.update, health_log_entries.update), for the resources that have one
      */
     #[DataProvider('agentWrites')]
     public function test_agent_write_responses_match_a_later_read(
@@ -258,19 +281,21 @@ final class WriteResponseMatchesReadTest extends TestCase
         $method = in_array('PUT', $route->methods(), true) ? 'PUT' : 'POST';
 
         $written = $this->write($method, $url, $create)->assertCreated()->json();
-        $read = fn (int $id): array => $this->getJson(strtr($readPath, [
+        $member = fn (int $id): string => strtr($readPath, [
             '{patient}' => (string) $patient->id,
             '{healthLog}' => (string) $healthLogId,
             '{id}' => (string) $id,
-        ]))->assertOk()->json('data');
+        ]);
+        $read = fn (int $id): array => $this->getJson($member($id))->assertOk()->json('data');
         $id = (int) $written['data']['id'];
         $this->assertSameAsRead($this->agentRecord($written), $read($id));
 
         if ($update !== null) {
             $this->travel(1)->seconds();
-            $resource = explode('/', $url)[5];
-            $patched = $this->patchJson("/api/v1/patients/{$patient->id}/{$resource}/{$id}", [
-                'expected_version' => $written['version'],
+            // Each record is patched where it is read.
+            $patched = $this->patchJson($member($id), [
+                // A document carries its version inside data; clinical records also return it beside data.
+                'expected_version' => $written['version'] ?? $written['data']['version'],
                 'data' => $update,
             ])->assertOk()->json();
             $this->assertSameAsRead($this->agentRecord($patched), $read($id));
@@ -279,7 +304,14 @@ final class WriteResponseMatchesReadTest extends TestCase
 
     public function test_every_write_route_is_covered_or_excused(): void
     {
-        $covered = ['agent-api.v1.clinical.update' => true];
+        // The agent update routes are exercised by the agentWrites cases that carry a patch.
+        $covered = [
+            'agent-api.v1.clinical.update' => true,
+            'agent-api.v1.documents.update' => true,
+            'agent-api.v1.patients.update' => true,
+            'agent-api.v1.health-logs.update' => true,
+            'agent-api.v1.health-log-entries.update' => true,
+        ];
         foreach (self::browserWrites() as [$store, $update]) {
             $covered[$store] = true;
             $covered[$update] = true;
@@ -292,7 +324,7 @@ final class WriteResponseMatchesReadTest extends TestCase
         $uncovered = [];
         $writeRoutes = [];
         foreach (Route::getRoutes() as $route) {
-            $writes = array_intersect($route->methods(), ['POST', 'PUT', 'PATCH']);
+            $writes = array_intersect($route->methods(), str_starts_with($route->uri(), 'api/v1/') ? ['POST', 'PUT', 'PATCH', 'DELETE'] : ['POST', 'PUT', 'PATCH']);
             if ($writes === [] || ! preg_match('#^api/(phr|v1)/#', $route->uri())) {
                 continue;
             }

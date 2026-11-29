@@ -44,7 +44,10 @@ final class AgentApiReadDao
         return $this->item("patients/{$patientId}");
     }
 
-    /** @param list<string>|null $resourceTypes */
+    /**
+     * @param  list<string>|null  $resourceTypes
+     * @param  list<string>|null  $medicationCategories
+     */
     public function records(
         int $patientId,
         string $view,
@@ -61,6 +64,7 @@ final class AgentApiReadDao
         ?string $reviewStatus = null,
         ?string $updatedAfter = null,
         ?string $updatedBefore = null,
+        ?array $medicationCategories = null,
     ): AgentApiPayload {
         $operation = $view === 'timeline' ? 'timeline' : 'records/search';
 
@@ -70,6 +74,7 @@ final class AgentApiReadDao
             'provider' => $provider, 'facility' => $facility, 'code' => $code,
             'source' => $source, 'review_status' => $reviewStatus,
             'updated_after' => $updatedAfter, 'updated_before' => $updatedBefore,
+            'medication_category' => $medicationCategories,
         ]);
     }
 
@@ -91,7 +96,7 @@ final class AgentApiReadDao
         ]);
     }
 
-    /** @param array<string, scalar|null> $filters  type-specific filters, such as the fill filters */
+    /** @param array<string, scalar|list<string>|null> $filters  type-specific filters, such as the fill filters or a list of medication categories */
     public function clinicalRecords(
         int $patientId,
         string $resource,
@@ -207,6 +212,34 @@ final class AgentApiReadDao
         ]);
     }
 
+    public function officeVisitStay(int $patientId, int $visitId, ?string $group = null, int $limit = 10, ?string $cursor = null): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/office-visits/{$visitId}/stay", [
+            'group' => $group,
+            'limit' => $limit,
+            'cursor' => $cursor,
+        ], ['resource_type', 'patient_id', 'data']);
+    }
+
+    /** @param  list<string>|null  $types */
+    public function officeVisitLinkSuggestions(
+        int $patientId,
+        int $visitId,
+        int $marginDays = 0,
+        ?array $types = null,
+        ?string $list = null,
+        int $limit = 50,
+        ?string $cursor = null,
+    ): AgentApiPayload {
+        return $this->get("patients/{$patientId}/office-visits/{$visitId}/link-suggestions", [
+            'margin_days' => $marginDays,
+            'types' => $types,
+            'list' => $list,
+            'limit' => $limit,
+            'cursor' => $cursor,
+        ], ['resource_type', 'patient_id', 'data']);
+    }
+
     public function documents(
         int $patientId,
         int $limit = 25,
@@ -218,18 +251,29 @@ final class AgentApiReadDao
         ?string $dateFrom = null,
         ?string $dateTo = null,
         ?string $tag = null,
+        ?string $reviewStatus = null,
     ): AgentApiPayload {
         return $this->page("patients/{$patientId}/documents", [
             'limit' => $limit, 'cursor' => $cursor,
             'updated_after' => $updatedAfter, 'updated_before' => $updatedBefore,
             'document_type' => $documentType, 'source' => $source,
             'date_from' => $dateFrom, 'date_to' => $dateTo, 'tag' => $tag,
+            'review_status' => $reviewStatus,
         ]);
     }
 
     public function document(int $patientId, int $documentId): AgentApiPayload
     {
         return $this->item("patients/{$patientId}/documents/{$documentId}", ['resource_type', 'patient_id', 'data']);
+    }
+
+    public function documentContent(int $patientId, int $documentId, int $offset = 0, ?int $maxChars = null): AgentApiPayload
+    {
+        return AgentApiPayload::item($this->transport->send(
+            'GET',
+            "patients/{$patientId}/documents/{$documentId}/content",
+            AgentApiQuery::present(['offset' => $offset, 'max_chars' => $maxChars]),
+        ), ['resource_type', 'patient_id', 'data']);
     }
 
     public function documentDownloadAccess(int $patientId, int $documentId): AgentApiPayload

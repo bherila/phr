@@ -126,6 +126,13 @@ final class PhrNativeBackupCatalog
             'phr_lab_results' => ['patient_column' => 'patient_id', 'relationships' => $clinical()],
             'phr_patient_vitals' => ['patient_column' => 'patient_id', 'relationships' => $clinical()],
             'phr_office_visits' => ['patient_column' => 'patient_id', 'relationships' => $clinical()],
+            // A visit's care team (#412), restored after the visit it belongs to.
+            'phr_office_visit_participants' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                ],
+            ],
             'phr_office_visit_eobs' => [
                 'patient_column' => 'patient_id',
                 'relationships' => [
@@ -161,6 +168,64 @@ final class PhrNativeBackupCatalog
                 'relationships' => [
                     'procedure_id' => self::record('phr_procedures', false),
                     'eob_id' => self::record('phr_eobs', false),
+                ],
+            ],
+            // The records made during an encounter (#411), after the visits and the
+            // record tables they join: restore inserts in this order.
+            'phr_office_visit_documents' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                    'document_id' => self::record('phr_documents', false),
+                ],
+            ],
+            'phr_office_visit_lab_results' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                    'lab_result_id' => self::record('phr_lab_results', false),
+                ],
+            ],
+            'phr_office_visit_vitals' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                    'vital_id' => self::record('phr_patient_vitals', false),
+                ],
+            ],
+            'phr_office_visit_medications' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                    'medication_id' => self::record('phr_medications', false),
+                ],
+            ],
+            'phr_office_visit_procedures' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                    'procedure_id' => self::record('phr_procedures', false),
+                ],
+            ],
+            // Episodes of care (#415), then the visits grouped under them: the link
+            // follows both the episode and the visit in restore order.
+            'phr_episodes' => ['patient_column' => 'patient_id', 'relationships' => $clinical()],
+            'phr_episode_encounters' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'episode_id' => self::record('phr_episodes', false),
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                ],
+            ],
+            // What happened to each home medication during a stay (#414), after the visits
+            // and the medications it names.
+            'phr_medication_transitions' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    ...$clinical(),
+                    'office_visit_id' => self::record('phr_office_visits', false),
+                    'home_medication_id' => self::record('phr_medications', true),
+                    'order_medication_id' => self::record('phr_medications', true),
                 ],
             ],
             'phr_immunizations' => ['patient_column' => 'patient_id', 'relationships' => $clinical()],
@@ -302,6 +367,16 @@ final class PhrNativeBackupCatalog
             'phr_eob_correction_lines' => [
                 'patient_column' => 'patient_id',
                 'relationships' => ['correction_id' => self::record('phr_eob_corrections', false)],
+            ],
+            // A document's addendum or amendment link (phr#409). A link table, not a
+            // column of phr_documents: restore inserts documents page by page, so a
+            // document could name one not yet restored. Every document precedes it.
+            'phr_document_relations' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'document_id' => self::record('phr_documents', false),
+                    'related_document_id' => self::record('phr_documents', true),
+                ],
             ],
         ];
     }

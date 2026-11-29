@@ -6,6 +6,7 @@ use App\GenAiProcessor\Models\GenAiImportJob;
 use App\Models\PhrDocument;
 use App\Models\PhrPatient;
 use App\Support\PHR\PhrReviewStatus;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -37,6 +38,9 @@ class PhrStructuredDataImporter
     /** @var array{source_document_id: int, source: string}|null */
     private ?array $sourceDocument = null;
 
+    /** @var list<Model>|null the rows written inside collectingWritten(), while it runs */
+    private ?array $written = null;
+
     public function __construct(
         private PhrRecordAttributeMapper $attributeMapper,
         private PhrDocumentImporter $documentImporter,
@@ -59,7 +63,7 @@ class PhrStructuredDataImporter
 
     /**
      * @param  array<array-key, mixed>  $payload
-     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string}  $options
+     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>}  $options
      */
     public function importPayload(PhrPatient $patient, int $actorUserId, string $jobType, array $payload, array $options = []): PhrImportResult
     {
@@ -70,12 +74,14 @@ class PhrStructuredDataImporter
         return DB::transaction(function () use ($patient, $actorUserId, $jobType, $payload, $options): PhrImportResult {
             if ($jobType === 'phr_document') {
                 $document = $this->documentImporter->createOrUpdateDocument($patient, $actorUserId, $payload, $options);
+                $this->recordWritten($document);
                 $result = new PhrImportResult(
                     documents: 1,
                     created: $document->wasRecentlyCreated ? 1 : 0,
                     updated: ! $document->wasRecentlyCreated && $document->wasChanged() ? 1 : 0,
                     unchanged: ! $document->wasRecentlyCreated && ! $document->wasChanged() ? 1 : 0,
                 );
+                unset($options['content']);
                 $result->merge($this->importDocumentBundle($patient, $actorUserId, $document, $payload, $options));
 
                 return $result;
@@ -110,13 +116,45 @@ class PhrStructuredDataImporter
     }
 
     /**
+     * Runs `$import` and returns, beside its result, every row it wrote or found unchanged
+     * (a row skipped for a missing field is not one), so a caller can link what one source
+     * resource became: a FHIR Observation the lab result it was read as, say.
+     *
+     * @template TResult
+     *
+     * @param  callable(): TResult  $import
+     * @return array{0: TResult, 1: list<Model>}
+     */
+    public function collectingWritten(callable $import): array
+    {
+        $previous = $this->written;
+        $this->written = [];
+        $collected = [];
+        try {
+            $result = $import();
+            $collected = $this->written;
+        } finally {
+            $this->written = $previous === null ? null : [...$previous, ...($this->written ?? [])];
+        }
+
+        return [$result, $collected];
+    }
+
+    private function recordWritten(Model $model): void
+    {
+        if ($this->written !== null) {
+            $this->written[] = $model;
+        }
+    }
+
+    /**
      * Records read straight from a file nobody has reviewed (C-CDA, FHIR, MyChart):
      * new rows, and existing rows the file changes, wait for a person's review.
      * A row the file leaves as it is keeps the review it has. Inside
      * fromDocument(), each is linked to that document.
      *
      * @param  array<array-key, mixed>  $payload
-     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null}  $options
+     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, content?: array<string, mixed>}  $options
      */
     public function importUnreviewed(PhrPatient $patient, int $actorUserId, string $jobType, array $payload, array $options = []): PhrImportResult
     {
@@ -124,8 +162,32 @@ class PhrStructuredDataImporter
     }
 
     /**
+     * A row an importer builds itself rather than from a job type's payload (a FHIR
+     * medication transition, #414), written as importUnreviewed() writes one: matched on
+     * its import source and external id, pending review when new or changed, and inside
+     * fromDocument() linked to that document.
+     *
+     * @template TModel of Model
+     *
+     * @param  class-string<TModel>  $modelClass
+     * @param  array<string, mixed>  $attributes
+     * @return TModel
+     */
+    public function upsertUnreviewed(string $modelClass, array $attributes): Model
+    {
+        $model = $this->upserter->upsert($modelClass, [
+            ...$attributes,
+            'source_document_id' => $this->sourceDocument['source_document_id'] ?? null,
+            'review_status' => PhrReviewStatus::PENDING,
+        ], PhrReviewStatus::PENDING, ['source_document_id']);
+        $this->recordWritten($model);
+
+        return $model;
+    }
+
+    /**
      * @param  array<array-key, mixed>  $payload
-     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string}  $options
+     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>}  $options
      */
     public function importDocumentBundle(PhrPatient $patient, int $actorUserId, PhrDocument $document, array $payload, array $options = []): PhrImportResult
     {
@@ -186,14 +248,14 @@ class PhrStructuredDataImporter
     /**
      * @param  array<string, mixed>  $payload
      */
-    public function updateDocumentFromGenAiResult(PhrDocument $document, GenAiImportJob $job, array $payload): PhrDocument
+    public function updateDocumentFromGenAiResult(PhrDocument $document, GenAiImportJob $job, array $payload, bool $reopenReviewOnChange = false): PhrDocument
     {
-        return $this->documentImporter->updateDocumentFromGenAiResult($document, $job, $payload);
+        return $this->documentImporter->updateDocumentFromGenAiResult($document, $job, $payload, $reopenReviewOnChange);
     }
 
     /**
      * @param  array<array-key, mixed>  $payload
-     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string}  $options
+     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>}  $options
      */
     private function importRecords(PhrPatient $patient, int $actorUserId, string $jobType, array $payload, array $options): PhrImportResult
     {
@@ -217,6 +279,7 @@ class PhrStructuredDataImporter
                 $attributes['review_status'] = $review;
             }
             $model = $this->upserter->upsert($this->attributeMapper->modelClassFor($jobType), $attributes, $review, self::KEPT_PROVENANCE);
+            $this->recordWritten($model);
             match (true) {
                 $model->wasRecentlyCreated => $result->addCreated(),
                 $model->wasChanged() => $result->addUpdated(),

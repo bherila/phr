@@ -14,6 +14,8 @@ use App\Support\AgentApi\AgentApiCursor;
 use App\Support\AgentApi\AgentApiUpdateWindow;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentClinicalResourceCatalog;
+use App\Support\AgentApi\AgentEncounterContext;
+use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
 use Illuminate\Database\Eloquent\Builder;
@@ -29,6 +31,7 @@ final class AgentClinicalReadController extends Controller
         private PhrPatientAccessService $accessService,
         private AgentClinicalRecordVersion $versions,
         private AgentClinicalResolveService $resolver,
+        private AgentEncounterContext $encounterContext,
     ) {}
 
     public function index(Request $request, int $patient, string $resource): JsonResponse
@@ -52,12 +55,17 @@ final class AgentClinicalReadController extends Controller
             // One query for the page's evidence rather than one per fill.
             $query->with(['medication:id,name', 'evidence']);
         }
+        if ($resource === 'office-visits') {
+            // The page's care teams in one query.
+            $query->with('participants');
+        }
 
         $limit = (int) ($validated['limit'] ?? 25);
         $page = $query
             ->orderBy('id')
             ->cursorPaginate($limit, ['*'], 'cursor', AgentApiCursor::decode($this->encodedCursor($validated)));
         $resourceClass = $definition['resource'];
+        $encounters = $this->encounterContext->forRecords((int) $resolvedPatient->id, $resource, $page->getCollection()->pluck('id')->all());
 
         return response()->json([
             'resource_type' => $resource,
@@ -67,7 +75,8 @@ final class AgentClinicalReadController extends Controller
                     $resourceClass,
                     $record,
                     $request,
-                    isset($definition['write_rules']),
+                    $this->versioned($definition),
+                    fn (array $payload): array => $this->encounterContext->add($payload, $resource, (int) $record->getKey(), $encounters),
                 ))
                 ->values(),
             'pagination' => [
@@ -93,6 +102,7 @@ final class AgentClinicalReadController extends Controller
         }
 
         $resolved = $query->findOrFail($record);
+        $encounters = $this->encounterContext->forRecords((int) $resolvedPatient->id, $resource, [(int) $resolved->getKey()]);
 
         return response()->json([
             'resource_type' => $resource,
@@ -101,7 +111,8 @@ final class AgentClinicalReadController extends Controller
                 $definition['resource'],
                 $resolved,
                 $request,
-                isset($definition['write_rules']),
+                $this->versioned($definition),
+                fn (array $payload): array => $this->encounterContext->add($payload, $resource, (int) $resolved->getKey(), $encounters),
             ),
         ]);
     }
@@ -172,6 +183,11 @@ final class AgentClinicalReadController extends Controller
             'pharmacy' => $resource === 'medication-fills' ? ['sometimes', 'string', 'max:255'] : ['prohibited'],
             'review_status' => $resource === 'medication-fills' ? ['sometimes', Rule::in(PhrReviewStatus::ALL)] : ['prohibited'],
             'ndc_status' => $resource === 'medication-fills' ? ['sometimes', Rule::in(PhrMedicationFill::NDC_STATUSES)] : ['prohibited'],
+            // A medication's setting (#413); unknown is a medication with none. Refused for every other type.
+            'category' => $resource === 'medications' ? ['sometimes', 'array', 'min:1', 'max:'.count(PhrMedicationCategory::FILTERS)] : ['prohibited'],
+            'category.*' => $resource === 'medications' ? ['string', 'distinct', Rule::in(PhrMedicationCategory::FILTERS)] : ['prohibited'],
+            // The stay a medication transition happened in (#414). Refused for every other type.
+            'office_visit_id' => $resource === 'medication-transitions' ? ['sometimes', 'integer', 'min:1'] : ['prohibited'],
         ];
     }
 
@@ -189,6 +205,12 @@ final class AgentClinicalReadController extends Controller
         }
         if ($resource === 'medication-fills') {
             $this->applyFillFilters($query, $validated);
+        }
+        if ($resource === 'medication-transitions' && isset($validated['office_visit_id'])) {
+            $query->where('office_visit_id', (int) $validated['office_visit_id']);
+        }
+        if ($resource === 'medications' && isset($validated['category'])) {
+            PhrMedicationCategory::scope($query, array_values(array_map('strval', (array) $validated['category'])));
         }
         if ($resource === 'health-logs') {
             $archived = (string) ($validated['archived'] ?? 'include');
@@ -230,7 +252,19 @@ final class AgentClinicalReadController extends Controller
     }
 
     /**
+     * A record an agent may change or delete carries the version that requires:
+     * every writable clinical type, and health logs (health_logs.update and .delete).
+     *
+     * @param  array{write_rules?: mixed, health_log_aggregates?: bool}  $definition
+     */
+    private function versioned(array $definition): bool
+    {
+        return isset($definition['write_rules']) || ($definition['health_log_aggregates'] ?? false);
+    }
+
+    /**
      * @param  class-string<JsonResource>  $resourceClass
+     * @param  callable(array<string, mixed>): array<string, mixed>  $withContext
      * @return array<string, mixed>
      */
     private function resourcePayload(
@@ -238,8 +272,10 @@ final class AgentClinicalReadController extends Controller
         Model $record,
         Request $request,
         bool $includeVersion,
+        callable $withContext,
     ): array {
-        $payload = (new $resourceClass($record))->resolve($request);
+        // Encounter context sits beside the resource and before its version, as a write response has it.
+        $payload = $withContext((new $resourceClass($record))->resolve($request));
         if ($includeVersion) {
             $payload['version'] = $this->versions->for($record);
         }

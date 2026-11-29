@@ -50,6 +50,22 @@ final class PhrNativeTableCompatibility
             'phr_medication_fill_evidence',
         ],
         'eob_corrections' => ['phr_eob_corrections', 'phr_eob_correction_lines'],
+        // The records made during an encounter (#411).
+        'encounter_links' => [
+            'phr_office_visit_documents',
+            'phr_office_visit_lab_results',
+            'phr_office_visit_vitals',
+            'phr_office_visit_medications',
+            'phr_office_visit_procedures',
+        ],
+        // A visit's care team (phr#412). Archives downloaded before it existed have none.
+        'visit_participants' => ['phr_office_visit_participants'],
+        // Document addenda and amendments (phr#409). Archives written before it have none.
+        'document_relations' => ['phr_document_relations'],
+        // Episodes of care and the encounters grouped under them (#415).
+        'episodes' => ['phr_episodes', 'phr_episode_encounters'],
+        // What happened to each home medication during a stay (#414).
+        'medication_transitions' => ['phr_medication_transitions'],
     ];
 
     /**

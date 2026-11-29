@@ -17,6 +17,7 @@ use App\Support\AgentApi\AccountCredentialOwnerPolicy;
 use App\Support\AgentApi\AgentApiPrincipalResolver;
 use App\Support\AgentApi\AgentApiScopes;
 use App\Support\AgentApi\AgentApiTokenPolicy;
+use App\Support\AgentApi\AgentOperationRoutes;
 use App\Support\AgentApi\AgentOperations;
 use App\Support\AgentApi\OAuthPatientConsents;
 use Bherila\GenAiLaravel\Contracts\AttachmentResolver;
@@ -31,11 +32,11 @@ use Bherila\McpLaravelBridge\Capabilities\PrincipalResolver;
 use Bherila\McpLaravelBridge\Http\AgentApiTransport;
 use Bherila\McpLaravelBridge\Http\InternalAgentApiTransport;
 use Bherila\McpLaravelBridge\Http\McpHttpPolicy;
-use Bherila\McpLaravelBridge\Http\OperationRoutes;
 use BWH\Auth\OAuth\Credentials\CredentialOwnerPolicy;
 use BWH\Auth\OAuth\DelegatedAccess\ApplicationAccessAdapter;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Auth\StatefulGuard;
+use Illuminate\Foundation\Http\Middleware\TrimStrings;
 use Illuminate\Http\Middleware\HandleCors;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -77,7 +78,7 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(OperationRegistry::class, fn (): OperationRegistry => $this->app->make(AgentOperations::class)->restRegistry());
         $this->app->bind(Availability::class, fn (): Availability => new Availability($this->app->make(OperationRegistry::class), new ConfigDeploymentFlags([])));
         $this->app->bind(PrincipalResolver::class, AgentApiPrincipalResolver::class);
-        OperationRoutes::macro();
+        AgentOperationRoutes::macro();
         $this->app->bind(AccessTokenRepository::class, AccountAwareAccessTokenRepository::class);
         $this->app->bind(AuthCodeRepository::class, AccountAwareAuthCodeRepository::class);
         $this->app->bind(RefreshTokenRepository::class, AccountAwareRefreshTokenRepository::class);
@@ -124,6 +125,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // A note's markdown is stored byte for byte (phr#409): trailing newlines and
+        // indentation are part of it, and its hash is what an exact retry matches.
+        TrimStrings::skipWhen(static fn (Request $request): bool => $request->isMethod('POST')
+            && preg_match('#^api/v1/patients/\d+/documents/text$#', $request->path()) === 1);
         Passport::loadKeysFrom(storage_path('app/private/oauth'));
         Passport::tokensCan(AgentApiScopes::descriptions());
         Passport::tokensExpireIn(now()->addMinutes(AgentApiTokenPolicy::ACCESS_TOKEN_LIFETIME_MINUTES));

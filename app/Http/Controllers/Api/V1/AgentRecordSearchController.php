@@ -7,6 +7,7 @@ use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Support\AgentApi\AgentApiUpdateWindow;
 use App\Support\AgentApi\AgentRecordCursor;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
+use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrRecordLifecycle;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -22,7 +23,7 @@ use Illuminate\Validation\Rule;
  * @phpstan-type SearchDefinition array{
  *   model: class-string<Model>, event: non-empty-list<string>, summary: non-empty-list<string>,
  *   q: list<string>, provider: list<string>, facility: list<string>, codes: list<string>, code_arrays: list<string>,
- *   sources: list<string>, review: list<string>, source_document: bool
+ *   sources: list<string>, review: list<string>, source_document: bool, columns?: non-empty-list<string>, scope?: string
  * }
  * @phpstan-type RecordCursor array{event_at: string, resource_type: string, id: int}
  * @phpstan-type ProjectedRecord array{cursor: RecordCursor, payload: array<string, mixed>}
@@ -51,7 +52,7 @@ final class AgentRecordSearchController extends Controller
         $validated = $request->validate([
             'limit' => ['sometimes', 'integer', 'between:1,100'],
             'cursor' => ['sometimes', 'string', 'max:2048'],
-            'resource_type' => ['sometimes', 'array', 'min:1', 'max:10'],
+            'resource_type' => ['sometimes', 'array', 'min:1', 'max:'.AgentRecordSearchCatalog::RESOURCE_TYPE_COUNT],
             'resource_type.*' => ['string', 'distinct', Rule::in(AgentRecordSearchCatalog::ids())],
             'updated_after' => ['sometimes', 'date'],
             'watermark' => ['sometimes', 'date'],
@@ -65,7 +66,7 @@ final class AgentRecordSearchController extends Controller
         $watermark = Carbon::parse((string) ($validated['watermark'] ?? now()))->utc();
         $records = collect();
 
-        foreach ($validated['resource_type'] ?? AgentRecordSearchCatalog::ids() as $type) {
+        foreach ($this->resourceTypes($request, $validated) as $type) {
             $records = $records->concat($this->changesForType(
                 (string) $type,
                 AgentRecordSearchCatalog::definition((string) $type),
@@ -102,7 +103,7 @@ final class AgentRecordSearchController extends Controller
         );
         $limit = (int) ($validated['limit'] ?? 25);
         $cursor = AgentRecordCursor::decode(isset($validated['cursor']) ? (string) $validated['cursor'] : null);
-        $types = $validated['resource_type'] ?? AgentRecordSearchCatalog::ids();
+        $types = $this->resourceTypes($request, $validated);
         $records = collect();
 
         foreach ($types as $type) {
@@ -138,13 +139,36 @@ final class AgentRecordSearchController extends Controller
         ]);
     }
 
+    /**
+     * The requested types, or every type the token may read. A type behind a
+     * further scope (documents, behind documents:read) is left out of the
+     * default, and naming it without that scope is refused.
+     *
+     * @param  array<string, mixed>  $validated
+     * @return list<string>
+     */
+    private function resourceTypes(Request $request, array $validated): array
+    {
+        $readable = static fn (string $type): bool => ($scope = AgentRecordSearchCatalog::requiredScope($type)) === null
+            || (bool) $request->user('api')?->tokenCan($scope);
+        if (! isset($validated['resource_type'])) {
+            return array_values(array_filter(AgentRecordSearchCatalog::ids(), $readable));
+        }
+        $types = array_values(array_map(strval(...), (array) $validated['resource_type']));
+        foreach ($types as $type) {
+            abort_unless($readable($type), 403, "Reading {$type} needs the ".AgentRecordSearchCatalog::requiredScope($type).' scope.');
+        }
+
+        return $types;
+    }
+
     /** @return array<string, mixed> */
     private function rules(): array
     {
         return [
             'limit' => ['sometimes', 'integer', 'between:1,100'],
             'cursor' => ['sometimes', 'string', 'max:2048'],
-            'resource_type' => ['sometimes', 'array', 'min:1', 'max:10'],
+            'resource_type' => ['sometimes', 'array', 'min:1', 'max:'.AgentRecordSearchCatalog::RESOURCE_TYPE_COUNT],
             'resource_type.*' => ['string', 'distinct', Rule::in(AgentRecordSearchCatalog::ids())],
             'q' => ['sometimes', 'string', 'max:200'],
             'date_from' => ['sometimes', 'date'],
@@ -156,6 +180,9 @@ final class AgentRecordSearchController extends Controller
             'review_status' => ['sometimes', 'string', 'max:50'],
             'updated_after' => ['sometimes', 'date'],
             'updated_before' => ['sometimes', 'date', 'after_or_equal:updated_after'],
+            // Medication settings (#413); records of other types are unaffected.
+            'medication_category' => ['sometimes', 'array', 'min:1', 'max:'.count(PhrMedicationCategory::FILTERS)],
+            'medication_category.*' => ['string', 'distinct', Rule::in(PhrMedicationCategory::FILTERS)],
         ];
     }
 
@@ -185,12 +212,15 @@ final class AgentRecordSearchController extends Controller
             : 'COALESCE('.implode(', ', $eventColumns).')';
         $query = $modelClass::query()
             ->where($model->qualifyColumn('patient_id'), $patientId)
-            ->addSelect($model->qualifyColumn('*'))
+            ->addSelect($this->columns($definition, $model))
             ->selectRaw("{$eventExpression} as agent_event_at");
 
         PhrRecordLifecycle::scopeLive($query);
         AgentApiUpdateWindow::apply($query, $validated, $model->qualifyColumn('patient_id'));
         $this->applyFilters($query, $definition, $validated, $eventExpression);
+        if ($type === 'medications' && isset($validated['medication_category'])) {
+            PhrMedicationCategory::scope($query, array_values(array_map('strval', (array) $validated['medication_category'])), $model->qualifyColumn('category'));
+        }
         $this->applyCursor($query, $type, $cursor, $eventExpression, $model->qualifyColumn('id'));
 
         $records = [];
@@ -230,7 +260,7 @@ final class AgentRecordSearchController extends Controller
         }
         $query
             ->where($model->qualifyColumn('patient_id'), $patientId)
-            ->addSelect($model->qualifyColumn('*'))
+            ->addSelect($this->columns($definition, $model))
             ->selectRaw("{$updatedAt} as agent_event_at")
             ->where($updatedAt, '<=', $watermark);
         if (isset($validated['updated_after'])) {
@@ -263,6 +293,21 @@ final class AgentRecordSearchController extends Controller
         }
 
         return collect($records);
+    }
+
+    /**
+     * Every column, unless the type names the few it projects (a document's
+     * extracted text is never read here).
+     *
+     * @param  SearchDefinition  $definition
+     * @return list<string>
+     */
+    private function columns(array $definition, Model $model): array
+    {
+        return array_map(
+            static fn (string $column): string => $model->qualifyColumn($column),
+            $definition['columns'] ?? ['*'],
+        );
     }
 
     /**
@@ -423,13 +468,25 @@ final class AgentRecordSearchController extends Controller
                 }
             }
         }
+        $summary = $first($definition['summary']);
+        // A medication off the home list says which list it is on: a hospital order
+        // is not something the patient takes at home (#413).
+        $category = $type === 'medications' ? $record->getAttribute('category') : null;
+        if ($summary !== null && is_string($category) && ! PhrMedicationCategory::isHomeList($category)) {
+            $summary .= ' ('.PhrMedicationCategory::label($category).')';
+        }
+        // A transition says what happened and when in the stay: "Held at admission".
+        $phase = $type === 'medication-transitions' ? $record->getAttribute('phase') : null;
+        if ($summary !== null && is_string($phase) && $phase !== '') {
+            $summary = ucfirst($summary).' at '.$phase;
+        }
         $payload = [
             'resource_type' => $type,
             'id' => (int) $record->getKey(),
             'patient_id' => (int) $record->getAttribute('patient_id'),
             'event_at' => Carbon::parse($eventAt)->toIso8601String(),
             'updated_at' => $record->getAttribute('updated_at')?->toIso8601String(),
-            'summary' => $first($definition['summary']),
+            'summary' => $summary,
             'provider' => $first($definition['provider']),
             'facility' => $first($definition['facility']),
             'codes' => array_values($codes),

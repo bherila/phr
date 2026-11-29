@@ -14,6 +14,9 @@ use App\Models\PhrPatient;
 use App\Models\PhrPatientVital;
 use App\Models\PhrPortalMessage;
 use App\Models\PhrProcedure;
+use App\Support\PHR\PhrEncounterVocabulary;
+use App\Support\PHR\PhrMedicationCategory;
+use App\Support\PHR\PhrVisitParticipants;
 use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 
@@ -152,6 +155,7 @@ class PhrRecordAttributeMapper
                 'icd10_codes' => ValueCoercion::codes($record['icd10_codes'] ?? $record['diagnoses'] ?? null),
                 'cpt_codes' => ValueCoercion::codes($record['cpt_codes'] ?? null),
                 'raw_text' => ValueCoercion::string($record['raw_text'] ?? null),
+                ...$this->encounterCore($record),
             ],
             'phr_medication' => [
                 ...$base,
@@ -167,6 +171,7 @@ class PhrRecordAttributeMapper
                 'prescriber_name' => ValueCoercion::string($record['prescriber_name'] ?? $record['prescriber'] ?? null),
                 'reason_for_use' => ValueCoercion::string($record['reason_for_use'] ?? null),
                 'raw_text' => ValueCoercion::string($record['raw_text'] ?? null),
+                ...$this->medicationSetting($record),
             ],
             'phr_immunization' => [
                 ...$base,
@@ -253,6 +258,112 @@ class PhrRecordAttributeMapper
             ],
             default => [],
         };
+    }
+
+    /**
+     * The coded encounter fields (#410) and care team (#412) a record names. A record that does not name
+     * one leaves it out, so a source that never states them (a narrative table, a
+     * document a person transcribed) does not clear what another write set. A code
+     * outside its vocabulary is not stored; the text beside it is.
+     *
+     * @param  array<string, mixed>  $record
+     * @return array<string, mixed>
+     */
+    private function encounterCore(array $record): array
+    {
+        $fields = [
+            'encounter_class' => static fn (mixed $value): ?string => PhrEncounterVocabulary::classCode($value),
+            'encounter_state' => static fn (mixed $value): ?string => PhrEncounterVocabulary::stateCode($value),
+            'location' => static fn (mixed $value): ?string => ValueCoercion::string($value),
+            'admit_source' => static fn (mixed $value): ?string => PhrEncounterVocabulary::admitSourceCode($value),
+            'admit_source_text' => static fn (mixed $value): ?string => ValueCoercion::string($value),
+            'discharge_disposition' => static fn (mixed $value): ?string => PhrEncounterVocabulary::dischargeDispositionCode($value),
+            'discharge_disposition_text' => static fn (mixed $value): ?string => ValueCoercion::string($value),
+            'encounter_diagnoses' => static fn (mixed $value): ?array => self::encounterDiagnoses($value),
+            // The care team (#412), replacing the visit's when the source names one.
+            'participants' => static fn (mixed $value): array => PhrVisitParticipants::normalize($value),
+        ];
+
+        $attributes = [];
+        foreach ($fields as $field => $coerce) {
+            if (array_key_exists($field, $record)) {
+                $attributes[$field] = $coerce($record[$field]);
+            }
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * The medication setting and order fields (#413) a record names. As with the
+     * encounter fields, a record that does not name one leaves it out, so a source that
+     * never states a setting (a document a person transcribed) does not clear the one a
+     * person or another source gave. The importers scope a non-community row's
+     * external_id themselves (PhrMedicationCategory::scopedExternalId), before any
+     * earlier row is adopted onto it.
+     *
+     * @param  array<string, mixed>  $record
+     * @return array<string, mixed>
+     */
+    private function medicationSetting(array $record): array
+    {
+        $fields = [
+            'category' => static fn (mixed $value): ?string => PhrMedicationCategory::code($value),
+            'as_needed' => static fn (mixed $value): ?bool => ValueCoercion::boolean($value),
+            'as_needed_reason' => static fn (mixed $value): ?string => self::bounded($value, 255),
+            'brand_name' => static fn (mixed $value): ?string => self::bounded($value, 255),
+            'rate' => static fn (mixed $value): ?string => self::bounded($value, 100),
+            'started_at' => static fn (mixed $value): ?string => ValueCoercion::dateTime($value),
+            'ended_at' => static fn (mixed $value): ?string => ValueCoercion::dateTime($value),
+            'review_flags' => static fn (mixed $value): ?array => is_array($value) && $value !== [] ? array_values($value) : null,
+        ];
+
+        $attributes = [];
+        foreach ($fields as $field => $coerce) {
+            if (array_key_exists($field, $record)) {
+                $attributes[$field] = $coerce($record[$field]);
+            }
+        }
+
+        return $attributes;
+    }
+
+    private static function bounded(mixed $value, int $length): ?string
+    {
+        $string = ValueCoercion::string($value);
+
+        return $string === null ? null : mb_substr($string, 0, $length);
+    }
+
+    /**
+     * @return list<array<string, string|bool|null>>|null
+     */
+    private static function encounterDiagnoses(mixed $value): ?array
+    {
+        if (! is_array($value)) {
+            return null;
+        }
+
+        $diagnoses = [];
+        foreach ($value as $diagnosis) {
+            $name = is_array($diagnosis) ? ValueCoercion::string($diagnosis['name'] ?? null) : null;
+            if ($name === null) {
+                continue;
+            }
+            $entry = ['name' => $name];
+            foreach (['code', 'code_system', 'use'] as $key) {
+                $text = ValueCoercion::string($diagnosis[$key] ?? null);
+                if ($text !== null) {
+                    $entry[$key] = $text;
+                }
+            }
+            if (is_bool($diagnosis['primary'] ?? null)) {
+                $entry['primary'] = $diagnosis['primary'];
+            }
+            $diagnoses[] = $entry;
+        }
+
+        return $diagnoses === [] ? null : $diagnoses;
     }
 
     /**

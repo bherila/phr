@@ -2,12 +2,15 @@
 
 namespace App\Services\PHR\Documents;
 
+use App\DataTransferObjects\PHR\DocumentTextData;
 use App\DataTransferObjects\PHR\DocumentUploadData;
 use App\DataTransferObjects\PHR\DocumentUploadResult;
 use App\Models\PhrDocument;
 use App\Models\PhrPatient;
 use App\Services\PHR\DataHub\PhrPatientArtifactWriteGuard;
 use App\Services\PHR\Storage\BlobStorageQuota;
+use App\Support\PHR\PhrDocumentUploadLimits;
+use App\Support\PHR\PhrReviewStatus;
 use App\Support\Storage\PhrStorageKey;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -21,6 +24,7 @@ final readonly class PhrDocumentUploadService
     public function __construct(
         private PhrPatientArtifactWriteGuard $artifactWriteGuard,
         private PhrDocumentIdentityDao $identities,
+        private PhrDocumentRelations $relations,
     ) {}
 
     public function upload(PhrPatient $patient, int $actorUserId, DocumentUploadData $data, bool $admitted = false): DocumentUploadResult
@@ -40,10 +44,96 @@ final readonly class PhrDocumentUploadService
         $originalName = $data->file->getClientOriginalName() ?: 'document';
         $byteSize = (int) ($data->file->getSize() ?: 0);
 
+        return $this->persist(
+            $patient,
+            $data->importSource,
+            $data->externalId,
+            $hash,
+            $byteSize,
+            $originalName,
+            static function (string $storagePath) use ($realPath): bool {
+                $stream = fopen($realPath, 'rb');
+                if (! is_resource($stream)) {
+                    throw new UnprocessableEntityHttpException('The uploaded file could not be opened.');
+                }
+                try {
+                    return Storage::disk(PhrDocument::STORAGE_DISK)->put($storagePath, $stream);
+                } finally {
+                    self::closeStreamIfStillOpen($stream);
+                }
+            },
+            [
+                'uploaded_by_user_id' => $actorUserId,
+                'title' => $data->title ?? pathinfo($originalName, PATHINFO_FILENAME),
+                'document_type' => $data->documentType,
+                'observed_at' => $data->observedAt,
+                'mime_type' => PhrDocumentUploadLimits::storedMimeType($data->file->getMimeType() ?: $data->file->getClientMimeType(), $originalName),
+                'summary' => $data->summary,
+                'source' => $data->source,
+                'tags' => $data->tags,
+                'review_status' => $data->reviewStatus,
+            ],
+            $admitted,
+        );
+    }
+
+    /**
+     * documents.create_text (phr#409): store an agent's markdown note as a `.md`
+     * object, through the same identity, duplicate, quota and storage path as an
+     * upload. The same external_id with the same body is unchanged; a different
+     * body conflicts. Its text is the body, and it waits for a person's review.
+     */
+    public function createText(PhrPatient $patient, int $actorUserId, DocumentTextData $data): DocumentUploadResult
+    {
+        $body = $data->body;
+
+        return $this->persist(
+            $patient,
+            $data->importSource,
+            $data->externalId,
+            hash('sha256', $body),
+            strlen($body),
+            $data->filename,
+            static fn (string $storagePath): bool => Storage::disk(PhrDocument::STORAGE_DISK)->put($storagePath, $body),
+            [
+                ...$data->note,
+                'uploaded_by_user_id' => $actorUserId,
+                'title' => $data->title ?? pathinfo($data->filename, PATHINFO_FILENAME),
+                'document_type' => $data->documentType,
+                'observed_at' => $data->observedAt,
+                'mime_type' => PhrDocumentUploadLimits::MARKDOWN,
+                'extracted_text' => $body,
+                'summary' => $data->summary,
+                'source' => 'agent_upload',
+                'tags' => $data->tags,
+                'review_status' => PhrReviewStatus::PENDING,
+            ],
+            false,
+            $data->relatesTo === null ? null : fn (PhrDocument $document): bool => $this->relations->set($document, $data->relatesTo),
+        );
+    }
+
+    /**
+     * @param  callable(string): bool  $write  publishes the bytes at the storage key
+     * @param  array<string, mixed>  $attributes
+     * @param  (callable(PhrDocument): bool)|null  $created  runs on a new document, inside the write guard
+     */
+    private function persist(
+        PhrPatient $patient,
+        ?string $importSource,
+        ?string $externalId,
+        string $hash,
+        int $byteSize,
+        string $originalName,
+        callable $write,
+        array $attributes,
+        bool $admitted,
+        ?callable $created = null,
+    ): DocumentUploadResult {
         return $this->artifactWriteGuard->run(
             (int) $patient->id,
-            function (PhrPatient $lockedPatient) use ($actorUserId, $byteSize, $data, $hash, $originalName, $realPath, $admitted): DocumentUploadResult {
-                $existing = $this->identities->find($lockedPatient, $data);
+            function (PhrPatient $lockedPatient) use ($importSource, $externalId, $hash, $byteSize, $originalName, $write, $attributes, $admitted, $created): DocumentUploadResult {
+                $existing = $this->identities->find($lockedPatient, $importSource, $externalId);
                 if ($existing instanceof PhrDocument) {
                     if ($existing->trashed()
                         || ! is_string($existing->file_hash)
@@ -55,7 +145,7 @@ final readonly class PhrDocumentUploadService
                     return new DocumentUploadResult($existing, DocumentUploadResult::UNCHANGED);
                 }
 
-                $duplicate = $this->identities->findDuplicate($lockedPatient, $data, $hash);
+                $duplicate = $this->identities->findDuplicate($lockedPatient, $importSource, $hash);
                 if ($duplicate instanceof PhrDocument && $this->hasStoredFile($duplicate)) {
                     // Do not report success for a second stable identity unless it
                     // can be durably reserved. A conflict prevents both duplicate
@@ -73,39 +163,26 @@ final readonly class PhrDocumentUploadService
                 );
 
                 try {
-                    $stream = fopen($realPath, 'rb');
-                    if (! is_resource($stream)) {
-                        throw new UnprocessableEntityHttpException('The uploaded file could not be opened.');
-                    }
-                    try {
-                        $stored = Storage::disk(PhrDocument::STORAGE_DISK)->put($storagePath, $stream);
-                    } finally {
-                        $this->closeStreamIfStillOpen($stream);
-                    }
-                    if (! $stored) {
+                    if (! $write($storagePath)) {
                         throw new HttpException(500, 'The uploaded file could not be stored.');
                     }
 
                     $document = PhrDocument::query()->create([
+                        ...$attributes,
                         'patient_id' => $lockedPatient->id,
                         'user_id' => $lockedPatient->owner_user_id,
-                        'uploaded_by_user_id' => $actorUserId,
-                        'title' => $data->title ?? pathinfo($originalName, PATHINFO_FILENAME),
-                        'document_type' => $data->documentType,
-                        'observed_at' => $data->observedAt,
                         'original_filename' => $originalName,
                         'storage_disk' => PhrDocument::STORAGE_DISK,
                         'storage_path' => $storagePath,
-                        'mime_type' => $data->file->getMimeType() ?: $data->file->getClientMimeType(),
                         'byte_size' => $byteSize,
                         'file_hash' => $hash,
-                        'summary' => $data->summary,
-                        'source' => $data->source,
-                        'tags' => $data->tags,
-                        'import_source' => $data->importSource,
-                        'external_id' => $data->externalId,
+                        'import_source' => $importSource,
+                        'external_id' => $externalId,
                         'imported_at' => now(),
                     ]);
+                    if ($created !== null) {
+                        $created($document);
+                    }
 
                     return new DocumentUploadResult($document, DocumentUploadResult::CREATED);
                 } catch (Throwable $exception) {
@@ -129,7 +206,7 @@ final readonly class PhrDocumentUploadService
     }
 
     /** Some Flysystem adapters close streams handed to put(). */
-    private function closeStreamIfStillOpen(mixed $stream): void
+    private static function closeStreamIfStillOpen(mixed $stream): void
     {
         if (is_resource($stream)) {
             fclose($stream);

@@ -15,12 +15,14 @@ use App\Models\PhrEhiProposal;
 use App\Models\PhrEhiSource;
 use App\Models\PhrEhiUpload;
 use App\Models\PhrEob;
+use App\Models\PhrEpisode;
 use App\Models\PhrHealthLog;
 use App\Models\PhrImmunization;
 use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
 use App\Models\PhrMedicationFillEvidence;
+use App\Models\PhrMedicationTransition;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientVital;
@@ -32,8 +34,10 @@ use App\Services\PHR\Import\PhrImportJobDao;
 use App\Services\PHR\Import\PhrImportJobPresenter;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\PHR\DisplayPreferences;
+use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\Validation\EpisodeDataRules;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -49,8 +53,8 @@ use Illuminate\Support\Str;
  * clinical records in `pending_review` (decided on the browser review route of
  * their section), AI import proposals (PhrImportReviewService, as the Imports
  * page and the agent API's imports.review use) and EHI export proposals
- * (EhiProposalService). Nothing here writes; the Review page sends each
- * decision to the route that already owns it.
+ * (EhiProposalService). Nothing here writes; clinical decisions use the same
+ * locked review service in single or batch requests, and proposals keep their routes.
  *
  * The caller resolves the patient first. Every query is scoped to it and the
  * number of queries is fixed, not proportional to what is pending.
@@ -68,7 +72,15 @@ final readonly class PhrReviewQueueService
         'procedures' => PhrProcedure::class,
         'immunizations' => PhrImmunization::class,
         'allergies' => PhrAllergy::class,
+        // Documents wait for review too (phr#408): only a confirmed one is exported.
+        'documents' => PhrDocument::class,
+        // What happened to a home medication during a stay (#414). Not a page of its own:
+        // its items open the visit they belong to.
+        'medication-transitions' => PhrMedicationTransition::class,
     ];
+
+    /** Clinical review kinds with no page of their own: kind => the page their items open in. */
+    public const array SECTION_PAGES = ['medication-transitions' => 'office-visits'];
 
     /** The browser review route's segment, where it differs from the page id. */
     public const array REVIEW_SEGMENTS = ['labs' => 'lab-results'];
@@ -273,7 +285,14 @@ final readonly class PhrReviewQueueService
                 [$page, PhrReviewStatus::PENDING],
             )->groupBy('patient_id');
         }
-        foreach (['health-log' => PhrHealthLog::class, 'documents' => PhrDocument::class, 'imaging' => PhrDicomStudy::class] as $page => $model) {
+        // Episodes of care (#415) have no page of their own: they wait with the visits they group.
+        $episodes = PhrEpisode::query()->whereIn('patient_id', $patientIds)->where('review_status', PhrReviewStatus::PENDING);
+        PhrRecordLifecycle::scopeLive($episodes);
+        $parts[] = $episodes->toBase()->selectRaw(
+            'patient_id, ? as section, count(*) as records, count(*) as pending, max(updated_at) as last_updated',
+            ['episodes'],
+        )->groupBy('patient_id');
+        foreach (['health-log' => PhrHealthLog::class, 'imaging' => PhrDicomStudy::class] as $page => $model) {
             $parts[] = $model::query()->whereIn('patient_id', $patientIds)->toBase()
                 ->selectRaw('patient_id, ? as section, count(*) as records, 0 as pending, max(updated_at) as last_updated', [$page])
                 ->groupBy('patient_id');
@@ -283,8 +302,14 @@ final readonly class PhrReviewQueueService
             $union->unionAll($part);
         }
 
+        $pendingEpisodes = [];
         foreach ($union->get() as $row) {
             $patientId = (int) $row->patient_id;
+            if ((string) $row->section === 'episodes') {
+                $pendingEpisodes[$patientId] = (int) $row->pending;
+
+                continue;
+            }
             $tally['sections'][$patientId][(string) $row->section] = ['pending' => (int) $row->pending, 'records' => (int) $row->records];
             if (isset(self::CLINICAL[(string) $row->section])) {
                 $tally['clinical_pending'][$patientId] = ($tally['clinical_pending'][$patientId] ?? 0) + (int) $row->pending;
@@ -295,6 +320,12 @@ final readonly class PhrReviewQueueService
                     $tally['updated'][$patientId] = $updated;
                 }
             }
+        }
+
+        foreach ($pendingEpisodes as $patientId => $pending) {
+            $tally['sections'][$patientId]['office-visits'] ??= ['pending' => 0, 'records' => 0];
+            $tally['sections'][$patientId]['office-visits']['pending'] += $pending;
+            $tally['clinical_pending'][$patientId] = ($tally['clinical_pending'][$patientId] ?? 0) + $pending;
         }
 
         // Agent-written EOBs waiting for review count with the documents they came from.
@@ -344,7 +375,15 @@ final readonly class PhrReviewQueueService
         $rows = [];
         foreach (self::CLINICAL as $page => $model) {
             $query = $model::query()->where('patient_id', $patient->id)->where('review_status', PhrReviewStatus::PENDING);
+            if ($model === PhrDocument::class) {
+                // A document's link is part of its version.
+                $query->with('relatesTo');
+            }
             PhrRecordLifecycle::scopeLive($query);
+            if ($model === PhrMedicationTransition::class) {
+                // A transition is described by the medications it names: one query for them all.
+                $query->with(['homeMedication:id,name', 'orderMedication:id,name']);
+            }
             $records = $query->orderByDesc('updated_at')->orderByDesc('id')->limit(self::ITEM_LIMIT + 1)->get();
             foreach ($records->take(self::ITEM_LIMIT) as $record) {
                 $rows[] = [$page, $record];
@@ -365,6 +404,15 @@ final readonly class PhrReviewQueueService
         }
         if ($eobs->count() > self::ITEM_LIMIT) {
             $rows[] = ['eobs', null];
+        }
+        $episodeQuery = PhrEpisode::query()->where('patient_id', $patient->id)->where('review_status', PhrReviewStatus::PENDING);
+        PhrRecordLifecycle::scopeLive($episodeQuery);
+        $episodes = $episodeQuery->orderByDesc('updated_at')->orderByDesc('id')->limit(self::ITEM_LIMIT + 1)->get();
+        foreach ($episodes->take(self::ITEM_LIMIT) as $episode) {
+            $rows[] = ['episodes', $episode];
+        }
+        if ($episodes->count() > self::ITEM_LIMIT) {
+            $rows[] = ['episodes', null];
         }
 
         $documentIds = array_values(array_unique(array_filter(array_map(
@@ -479,9 +527,16 @@ final readonly class PhrReviewQueueService
             'type' => 'record',
             'key' => "record:{$page}:{$record->getKey()}",
             'id' => (int) $record->getKey(),
-            'section' => $page === 'eobs' ? 'documents' : $page,
+            'section' => match ($page) {
+                'eobs' => 'documents',
+                // An episode groups visits and opens beside them on the Visits page.
+                'episodes' => 'office-visits',
+                default => self::SECTION_PAGES[$page] ?? $page,
+            },
             'review_segment' => self::REVIEW_SEGMENTS[$page] ?? $page,
             ...($page === 'eobs' ? ['open_path' => '/phr/patient/'.$patient->id.'/eobs/'.$record->getKey()] : []),
+            ...($page === 'episodes' ? ['open_path' => '/phr/patient/'.$patient->id.'/office-visits/episode/'.$record->getKey()] : []),
+            ...($record instanceof PhrMedicationTransition ? ['open_path' => '/phr/patient/'.$patient->id.'/office-visits/'.$record->office_visit_id] : []),
             'title' => $title,
             'detail' => $detail,
             // Why a person should look closely, beyond the record being new.
@@ -515,6 +570,13 @@ final readonly class PhrReviewQueueService
             $printed = $mismatched[(int) $record->getKey()];
 
             return [['code' => 'patient_name_mismatch', 'message' => "Added from a fill printed for \"{$printed}\", not {$patient->display_name}. Confirm it belongs here."]];
+        }
+        if ($page === 'medications' && $record instanceof PhrMedication) {
+            // What the import flagged on the row itself: a request that may be a statement already listed (#413).
+            return array_map(
+                static fn (array $flag): array => ['code' => $flag['code'], 'message' => $flag['message']],
+                $record->review_flags ?? [],
+            );
         }
         if ($page !== 'medication-fills') {
             return [];
@@ -586,7 +648,8 @@ final readonly class PhrReviewQueueService
             ->whereIn('id', $flags->pluck('related_fill_id')->unique()->values())->get()->keyBy('id');
         $all = collect($fills)->only($flags->pluck('fill_id')->all())->union($candidates->all());
         $evidence = PhrMedicationFillEvidence::query()->where('patient_id', $patient->id)->whereIn('fill_id', $all->keys())
-            ->where(fn (Builder $query) => $query->whereNotNull('document_id')->orWhereNotNull('eob_line_id'))
+            // A line of a deleted claim (#444) is no longer a source.
+            ->where(fn (Builder $query) => $query->whereNotNull('document_id')->orWhereHas('eobLine', fn (Builder $lines) => $lines->onStandingClaims()))
             ->get()->groupBy('fill_id');
         $documentIds = $all->pluck('source_document_id')->merge($evidence->flatten(1)->pluck('document_id'))->filter()->unique()->values();
         $titles = $documentIds->isEmpty() ? collect() : PhrDocument::query()->where('patient_id', $patient->id)
@@ -681,7 +744,14 @@ final readonly class PhrReviewQueueService
                 (string) ($a('visit_type') ?: $a('chief_complaint') ?: 'Visit'),
                 $this->join([$this->date($a('visit_started_at') ?? $a('visit_date')), $a('provider_name'), $a('facility_name')]),
             ],
-            'medications' => [(string) ($a('name') ?: 'Medication'), $this->join([$this->measure($a('dose'), $a('dose_unit')), $a('frequency'), $a('route')])],
+            'medications' => [(string) ($a('name') ?: 'Medication'), $this->join([
+                PhrMedicationCategory::isHomeList($a('category')) ? null : PhrMedicationCategory::label($a('category')),
+                $this->measure($a('dose'), $a('dose_unit')),
+                $a('frequency'),
+                $a('as_needed') ? 'as needed'.($a('as_needed_reason') ? ' for '.$a('as_needed_reason') : '') : null,
+                $a('rate'),
+                $a('route'),
+            ])],
             'medication-fills' => [
                 (string) ($a('brand_name') ?: $a('drug_as_printed') ?: 'Prescription fill'),
                 $this->join([$this->date($a('filled_on')), $a('pharmacy_name'), $a('quantity') ? 'qty '.rtrim(rtrim((string) $a('quantity'), '0'), '.') : null]),
@@ -697,8 +767,34 @@ final readonly class PhrReviewQueueService
             'procedures' => [(string) ($a('name') ?: 'Procedure'), $this->join([$this->date($a('performed_at') ?? $a('performed_on')), $a('performer_name')])],
             'immunizations' => [(string) ($a('vaccine_name') ?: 'Immunization'), $this->join([$this->date($a('administered_on')), $a('dose_number') ? 'dose '.$a('dose_number') : null])],
             'allergies' => [(string) ($a('substance') ?: 'Allergy'), $this->join([$a('reaction'), $a('severity')])],
+            'documents' => [
+                (string) ($a('title') ?: $a('original_filename') ?: 'Document'),
+                $this->join([$a('document_type') ? Str::headline((string) $a('document_type')) : null, $this->date($a('observed_at'))]),
+            ],
+            'episodes' => [
+                (string) ($a('title') ?: 'Episode'),
+                $this->join(['Episode', EpisodeDataRules::KINDS[(string) $a('kind')] ?? null, $this->date($a('started_at')), $a('ended_at') ? 'to '.$this->date($a('ended_at')) : null]),
+            ],
+            'medication-transitions' => $this->describeTransition($record),
             default => [Str::headline($page), null],
         };
+    }
+
+    /**
+     * "lisinopril 10 mg tablet held at admission", with the order that carries it on.
+     *
+     * @return array{0: string, 1: string|null}
+     */
+    private function describeTransition(Model $record): array
+    {
+        if (! $record instanceof PhrMedicationTransition) {
+            return ['Medication change', null];
+        }
+        $home = $record->homeMedication?->name;
+        $order = $record->orderMedication?->name;
+        $title = sprintf('%s %s at %s', $home ?? $order ?? 'Medication', $record->action, $record->phase);
+
+        return [$title, $this->join([$home !== null && $order !== null ? 'now '.$order : null, $record->note])];
     }
 
     /** @return list<array<string, mixed>> */

@@ -126,6 +126,15 @@ final class PhrCcdaSyntheticDocument
                     'dose_unit' => 'unit',
                     'frequency' => 'daily',
                     'status' => 'active',
+                ], (object) [
+                    // A hospital stay's order: never in a summary document (#413).
+                    'name' => 'Synthetic inpatient order',
+                    'dose' => '1',
+                    'dose_unit' => 'unit',
+                    'frequency' => null,
+                    'status' => 'active',
+                    'category' => 'inpatient',
+                    'rate' => '1 mL/h',
                 ]]),
                 'allergies' => collect([(object) [
                     'substance' => 'Synthetic substance',
@@ -147,9 +156,27 @@ final class PhrCcdaSyntheticDocument
                     'visit_started_at' => null,
                     'visit_date' => null,
                     'visit_type' => 'Synthetic visit',
-                    'provider_name' => null,
-                    'chief_complaint' => null,
-                    'assessment' => null,
+                    // What a stored visit keeps in sync with its care team's primary attending.
+                    'provider_name' => 'Synthetic Attending, MD',
+                    'chief_complaint' => 'Synthetic complaint',
+                    'assessment' => 'Synthetic assessment',
+                    // An Encounter Activity with every part the exporter writes.
+                    'facility_name' => 'Synthetic hospital',
+                    'location' => 'Synthetic unit',
+                    'encounter_class' => 'IMP',
+                    'encounter_state' => 'finished',
+                    'discharge_disposition' => 'home',
+                    'discharge_disposition_text' => null,
+                    'encounter_diagnoses' => [
+                        ['name' => 'Synthetic coded diagnosis', 'code' => 'R99', 'code_system' => 'http://hl7.org/fhir/sid/icd-10-cm'],
+                        ['name' => 'Synthetic named diagnosis'],
+                    ],
+                    'icd10_codes' => null,
+                    // Its care team: Encounter Activity performers.
+                    'participants' => [
+                        ['name' => 'Synthetic Attending', 'credentials' => 'MD', 'role_code' => 'ATND', 'role_label' => 'Attending Physician', 'is_primary' => true, 'period_start' => '2026-01-01 08:00:00'],
+                        ['name' => 'Synthetic Consultant', 'credentials' => 'MD', 'role_code' => 'CON', 'specialty' => 'Synthetic specialty', 'period_start' => '2026-01-01 09:00:00', 'period_end' => '2026-01-01 17:00:00'],
+                    ],
                 ]]),
             ];
 

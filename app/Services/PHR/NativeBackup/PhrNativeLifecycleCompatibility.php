@@ -2,6 +2,7 @@
 
 namespace App\Services\PHR\NativeBackup;
 
+use App\Support\PHR\PhrMedicationCategory;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -51,7 +52,26 @@ final class PhrNativeLifecycleCompatibility
             'administration_status',
         ],
         // The review status an agent-written EOB waits in (#268). Older EOBs were all confirmed.
+        // An EOB's deleted_at (#444) is a lifecycle column (COLUMNS), tolerated on every table.
         'phr_eobs' => ['review_status', 'lines_digest', 'correction_revision'],
+        // Whether a log still holds its name (#444): every log of an older archive stood, and
+        // so held it. Its entries' deleted_at, like the log's, is a lifecycle column.
+        'phr_health_logs' => ['name_reserved'],
+        // The review status a machine-written document waits in (#408). Older documents were all confirmed.
+        // Clinical note metadata (#409): null on every document an older archive holds.
+        'phr_documents' => [
+            'review_status',
+            'loinc_code',
+            'source_type_label',
+            'author_name',
+            'author_role',
+            'cosigner_name',
+            'authored_at',
+            'signed_at',
+            'doc_status',
+            'patient_signature_status',
+            'patient_signed_at',
+        ],
         // Whether each lab reference bound is inclusive (#259); null is "not stated".
         // EHI lab provenance (#213 M3): null on every result an older archive holds.
         'phr_lab_results' => [
@@ -80,9 +100,31 @@ final class PhrNativeLifecycleCompatibility
             'visit_ended_source',
             'visit_ended_precision',
             'visit_ended_timezone',
+            // Coded encounter class, state, location, admit source and disposition (#410).
+            'encounter_class',
+            'encounter_state',
+            'location',
+            'admit_source',
+            'admit_source_text',
+            'discharge_disposition',
+            'discharge_disposition_text',
+            // The digest of the visit's care team (#412); null for a visit with none.
+            'participants_digest',
         ],
         // Which source-ID bridge justified a link (#213 M3); older links name none.
         'phr_ehi_record_links' => ['bridge_version', 'bridge_rule'],
+        // A medication's setting and order details (#413). An older medication's category
+        // is the one the migration gave the row (see legacyValue()); the rest were unknown.
+        'phr_medications' => [
+            'category',
+            'as_needed',
+            'as_needed_reason',
+            'brand_name',
+            'rate',
+            'started_at',
+            'ended_at',
+            'review_flags',
+        ],
     ];
 
     /**
@@ -103,7 +145,12 @@ final class PhrNativeLifecycleCompatibility
      *
      * @var array<string, array<string, string|int>>
      */
-    private const array LEGACY_VALUES = ['phr_eobs' => ['review_status' => 'confirmed', 'correction_revision' => 0]];
+    private const array LEGACY_VALUES = [
+        'phr_eobs' => ['review_status' => 'confirmed', 'correction_revision' => 0],
+        'phr_documents' => ['review_status' => 'confirmed'],
+        // A boolean as an archive writes it (PhrNativeRecordCodec): 1.
+        'phr_health_logs' => ['name_reserved' => 1],
+    ];
 
     /** @var array<string, list<string>> */
     private static array $columnsByTable = [];
@@ -151,7 +198,7 @@ final class PhrNativeLifecycleCompatibility
         }
 
         foreach ($missing as $column) {
-            $attributes[$column] = self::LEGACY_VALUES[$table][$column] ?? null;
+            $attributes[$column] = self::legacyValue($table, $column, $attributes);
         }
         foreach ($missingRelationships as $column) {
             $relationships[$column] = null;
@@ -167,6 +214,23 @@ final class PhrNativeLifecycleCompatibility
         );
 
         return [...$record, 'attributes' => $normalized['attributes'], 'relationships' => $normalized['relationships'], 'contentHash' => $normalized['contentHash']];
+    }
+
+    /**
+     * What a record of an archive that predates a column holds in it. A medication's
+     * category is the one the migration that added it gave a row like it
+     * (PhrMedicationCategory::backfilled()), so a row restored from an older archive
+     * matches the row the migration updated, and is recognised rather than a conflict.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private static function legacyValue(string $table, string $column, array $attributes): mixed
+    {
+        if ($table === 'phr_medications' && $column === 'category') {
+            return PhrMedicationCategory::backfilled($attributes);
+        }
+
+        return self::LEGACY_VALUES[$table][$column] ?? null;
     }
 
     /** Test seam: the column listing is memoized per process. */

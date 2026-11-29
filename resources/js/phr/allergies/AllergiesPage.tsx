@@ -1,47 +1,41 @@
 import { AlertTriangle, ChevronDown, ChevronRight, Info, Plus } from 'lucide-react'
-import type { FormEvent } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 
-import { type RecordColumn, RecordTable } from '@/components/record-list/RecordTable'
+import { RECORD_ONLY_BELOW_MEDIUM, RECORD_ONLY_WIDE_BLOCK, type RecordColumn, RecordTable } from '@/components/record-list/RecordTable'
+import type { StatusTone } from '@/components/record-list/StatusDot'
 import { Button } from '@/components/ui/button'
 import { useClinicalCrud } from '@/phr/clinical/crud'
 import { ShowRejectedToggle } from '@/phr/clinical/review'
-import { classBadge, codeChip, labelize, reviewStatusBadge } from '@/phr/clinical/ui'
+import { ReviewDot } from '@/phr/clinical/ReviewDot'
+import { codeChip, labelize, statusBadge } from '@/phr/clinical/ui'
 import { useKnownPatientCanManage } from '@/phr/patients/usePhrPatients'
-import { zodErrorMessage } from '@/phr/shared'
 import { drillOpener, type PhrListPageProps } from '@/phr/shell/phrPages'
 import { openRecordId } from '@/phr/shell/phrRoutes'
 import {
   PhrAllergiesResponseSchema,
   type PhrAllergy,
   type PhrAllergyFormData,
-  PhrAllergyFormSchema,
   PhrAllergyResponseSchema,
 } from '@/phr/types'
 
 import { subscribeToAllergyChanges } from './allergyEvents'
 import {
-  AllergyFormFields,
+  AllergyFormDialog,
   allergyFormFromRecord,
   allergyPayload,
   EMPTY_ALLERGY_FORM,
 } from './AllergyForm'
 
-const CRITICALITY_CLASS: Record<string, string> = {
-  high: 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-300',
-  low: 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/20 dark:text-yellow-300',
-  unable_to_assess: 'bg-muted text-muted-foreground',
+const CRITICALITY_TONE: Record<string, StatusTone> = {
+  high: 'danger',
+  low: 'warning',
+  unable_to_assess: 'neutral',
 }
 
-const STATUS_CLASS: Record<string, string> = {
-  active: 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-300',
-  inactive: 'bg-muted text-muted-foreground',
-  resolved: 'bg-green-100 text-green-800 dark:bg-green-900/20 dark:text-green-300',
-}
-
-interface AddFormProps {
-  busy: boolean
-  onSubmit: (form: PhrAllergyFormData) => Promise<boolean>
+const STATUS_TONE: Record<string, StatusTone> = {
+  active: 'danger',
+  inactive: 'neutral',
+  resolved: 'success',
 }
 
 interface AllergiesTableProps {
@@ -90,42 +84,6 @@ function isHighRisk(allergy: PhrAllergy): boolean {
   return allergy.criticality === 'high' || allergy.severity === 'severe'
 }
 
-function AddForm({ busy, onSubmit }: AddFormProps) {
-  const [open, setOpen] = useState(false)
-  const [form, setForm] = useState<PhrAllergyFormData>(EMPTY_ALLERGY_FORM)
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
-    const added = await onSubmit(form)
-    if (added) {
-      setForm(EMPTY_ALLERGY_FORM)
-      setOpen(false)
-    }
-  }
-
-  if (!open) {
-    return (
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        <Plus className="size-4" />
-        Add Allergy
-      </Button>
-    )
-  }
-
-  return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <h2 className="mb-3 text-sm font-semibold text-card-foreground">Add Allergy</h2>
-      <form onSubmit={(event) => void handleSubmit(event)} className="space-y-3">
-        <AllergyFormFields form={form} onChange={setForm} />
-        <div className="flex gap-2">
-          <Button type="submit" size="sm" disabled={busy}>{busy ? 'Adding...' : 'Add'}</Button>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
 function AllergiesTable({
   loading = false,
   title,
@@ -143,35 +101,43 @@ function AllergiesTable({
       className: 'px-4 py-3',
       cell: (allergy) => (
         <>
-          <div className="font-medium text-card-foreground">{allergy.substance}</div>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {allergy.category && (
-              <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-                {allergy.category}
-              </span>
-            )}
-            {codeChip('RxNorm', allergy.rxnorm_code)}
-            {codeChip('SNOMED', allergy.snomed_code)}
+          <div className="flex items-start gap-2">
+            <span className="shrink-0 pt-1.5"><ReviewDot status={allergy.review_status} /></span>
+            <span className="font-medium text-card-foreground [overflow-wrap:anywhere]">{allergy.substance}</span>
           </div>
-          {allergy.notes && <p className="mt-2 text-xs text-muted-foreground">{allergy.notes}</p>}
+          <div className={`${RECORD_ONLY_BELOW_MEDIUM} mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground [overflow-wrap:anywhere] [&_span]:whitespace-normal`}>
+            <span>{allergy.reaction ?? 'Reaction not recorded'}</span>
+            {statusBadge(allergy.criticality, CRITICALITY_TONE)}
+            {statusBadge(allergy.severity, { severe: 'danger' })}
+            {statusBadge(allergy.clinical_status, STATUS_TONE)}
+          </div>
+          <div className={RECORD_ONLY_WIDE_BLOCK}>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {allergy.category && (
+                <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                  {allergy.category}
+                </span>
+              )}
+              {codeChip('RxNorm', allergy.rxnorm_code)}
+              {codeChip('SNOMED', allergy.snomed_code)}
+            </div>
+            {allergy.notes && <p className="mt-2 text-xs text-muted-foreground [overflow-wrap:anywhere]">{allergy.notes}</p>}
+          </div>
         </>
       ),
     },
     {
       id: 'reaction',
+      showFrom: 'medium',
       header: 'Reaction',
       headerClassName: 'px-4 py-3 font-medium',
-      className: 'px-4 py-3 text-muted-foreground',
+      className: 'px-4 py-3 text-muted-foreground [overflow-wrap:anywhere] [&_span]:whitespace-normal',
       cell: (allergy) => (
         <>
           <div>{allergy.reaction ?? 'Reaction not recorded'}</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {classBadge(allergy.criticality, CRITICALITY_CLASS)}
-            {allergy.severity && (
-              <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${allergy.severity === 'severe' ? 'bg-red-100 text-red-800 dark:bg-red-900/20 dark:text-red-300' : 'bg-muted text-muted-foreground'}`}>
-                {allergy.severity}
-              </span>
-            )}
+            {statusBadge(allergy.criticality, CRITICALITY_TONE)}
+            {statusBadge(allergy.severity, { severe: 'danger' })}
           </div>
         </>
       ),
@@ -179,13 +145,12 @@ function AllergiesTable({
     {
       id: 'status',
       header: 'Status',
-      fit: true,
+      showFrom: 'medium',
       headerClassName: 'px-4 py-3 font-medium',
       className: 'px-4 py-3',
       cell: (allergy) => (
-        <div className="flex items-center gap-2">
-          {classBadge(allergy.clinical_status, STATUS_CLASS)}
-          {reviewStatusBadge(allergy.review_status)}
+        <div className="flex flex-wrap items-center gap-2 [overflow-wrap:anywhere] [&_span]:whitespace-normal">
+          {statusBadge(allergy.clinical_status, STATUS_TONE)}
           <span className="text-xs text-muted-foreground">{labelize(allergy.verification_status)}</span>
         </div>
       ),
@@ -220,6 +185,7 @@ function AllergiesTable({
 export default function AllergiesPage({ patientId, onDrill, openRecord }: PhrListPageProps) {
   const openRowId = openRecordId(openRecord, 'allergy-detail')
   const [historicalOpen, setHistoricalOpen] = useState(false)
+  const [adding, setAdding] = useState(false)
   const endpoint = `/api/phr/patients/${patientId}/allergies`
   const knownCanManage = useKnownPatientCanManage(patientId)
   const crud = useClinicalCrud<PhrAllergy, PhrAllergyFormData>({
@@ -270,14 +236,23 @@ export default function AllergiesPage({ patientId, onDrill, openRecord }: PhrLis
     [crud.records],
   )
 
-  async function addAllergy(form: PhrAllergyFormData): Promise<boolean> {
-    const parsed = PhrAllergyFormSchema.safeParse(form)
-    if (!parsed.success) {
-      crud.setError(zodErrorMessage(parsed.error))
-      return false
-    }
+  function openAdd(): void {
+    crud.setError(null)
+    setAdding(true)
+  }
 
-    return (await crud.addRecord(parsed.data)) !== null
+  function closeAdd(): void {
+    crud.setError(null)
+    setAdding(false)
+  }
+
+  async function addAllergy(form: PhrAllergyFormData): Promise<boolean> {
+    const added = await crud.addRecord(form)
+    if (!added) return false
+    closeAdd()
+    // A new allergy opens, so its detail shows what was saved.
+    onDrill?.({ id: 'allergy-detail', instance: String(added.id) })
+    return true
   }
 
   return (
@@ -293,8 +268,8 @@ export default function AllergiesPage({ patientId, onDrill, openRecord }: PhrLis
         <ShowRejectedToggle showRejected={crud.showRejected} onChange={crud.setShowRejected} disabled={crud.busy} />
       </div>
 
-      {crud.error && (
-        <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+      {crud.error && !adding && (
+        <div role="alert" className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {crud.error}
         </div>
       )}
@@ -302,7 +277,10 @@ export default function AllergiesPage({ patientId, onDrill, openRecord }: PhrLis
       {crud.canManage && (
         <div className="mb-6 grid gap-3">
           <div className="flex flex-wrap items-start gap-2">
-            <AddForm busy={crud.isMutating('add')} onSubmit={addAllergy} />
+            <Button type="button" size="sm" variant="outline" onClick={openAdd}>
+              <Plus className="size-4" aria-hidden="true" />
+              Add allergy
+            </Button>
           </div>
           <div className="flex items-start gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
             <Info className="mt-0.5 size-4 shrink-0" />
@@ -361,6 +339,9 @@ export default function AllergiesPage({ patientId, onDrill, openRecord }: PhrLis
             </section>
           )}
         </div>
+      )}
+      {adding && (
+        <AllergyFormDialog allergy={null} busy={crud.isMutating('add')} error={crud.error} onSubmit={addAllergy} onClose={closeAdd} />
       )}
     </div>
   )

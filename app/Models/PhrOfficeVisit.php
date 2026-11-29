@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Support\PHR\PhrVisitParticipants;
 use App\Traits\SerializesDatesAsLocal;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 
@@ -42,6 +45,15 @@ use Illuminate\Support\Carbon;
  * @property string|null $visit_ended_source
  * @property string|null $visit_ended_precision
  * @property string|null $visit_ended_timezone
+ * @property string|null $encounter_class
+ * @property string|null $encounter_state
+ * @property string|null $location
+ * @property string|null $admit_source
+ * @property string|null $admit_source_text
+ * @property string|null $discharge_disposition
+ * @property string|null $discharge_disposition_text
+ * @property string|null $participants_digest
+ * @property-read Collection<int, PhrOfficeVisitParticipant> $participants
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
@@ -82,6 +94,35 @@ class PhrOfficeVisit extends Model
         'visit_ended_source',
         'visit_ended_precision',
         'visit_ended_timezone',
+        'encounter_class',
+        'encounter_state',
+        'location',
+        'admit_source',
+        'admit_source_text',
+        'discharge_disposition',
+        'discharge_disposition_text',
+    ];
+
+    /**
+     * The care team a fill() was given, written once the visit is saved. Null when the
+     * fill named no team, or named the one the visit already has.
+     *
+     * @var list<array<string, mixed>>|null
+     */
+    private ?array $pendingParticipants = null;
+
+    /**
+     * Coded encounter columns added after the EHI encounter context (#410). See
+     * PhrEncounterVocabulary for their values.
+     */
+    public const array ENCOUNTER_CORE = [
+        'encounter_class',
+        'encounter_state',
+        'location',
+        'admit_source',
+        'admit_source_text',
+        'discharge_disposition',
+        'discharge_disposition_text',
     ];
 
     /** What a source said about one date: the text it was read from, and its zone. */
@@ -99,6 +140,15 @@ class PhrOfficeVisit extends Model
      */
     public function fill(array $attributes): static
     {
+        // The care team (#412) is not a column: `participants` replaces the visit's whole
+        // list. Its digest is, so a changed team is a change to the visit, and an
+        // unchanged one is not.
+        $participants = null;
+        if (array_key_exists('participants', $attributes)) {
+            $participants = PhrVisitParticipants::normalize($attributes['participants']);
+            unset($attributes['participants']);
+        }
+
         parent::fill($attributes);
 
         foreach (self::DATE_PROVENANCE as $column => $provenance) {
@@ -111,7 +161,68 @@ class PhrOfficeVisit extends Model
             }
         }
 
+        if ($participants !== null) {
+            $this->setAttribute('participants_digest', PhrVisitParticipants::digest($participants));
+            $this->pendingParticipants = $this->isDirty('participants_digest') || ! $this->exists ? $participants : null;
+            // provider_name stays the denormalised primary attending, so search, the PDF
+            // summary and the narrative exports keep naming them. A writer that names a
+            // provider itself keeps it; a team with no attending leaves it as it is.
+            $provider = PhrVisitParticipants::providerName($participants);
+            $named = $attributes['provider_name'] ?? null;
+            if ($provider !== null && (! is_string($named) || trim($named) === '')) {
+                $this->setAttribute('provider_name', mb_substr($provider, 0, 255));
+            }
+        }
+
         return $this;
+    }
+
+    /**
+     * A save that replaces the care team writes the visit (its participants_digest) and
+     * the team's rows in one transaction, with the visit row locked before it is
+     * written. Two replacements of one team then run one after the other, so the rows
+     * stored are always the team the digest describes, whichever path wrote it: the
+     * browser, the agent API or an import. A save that leaves the team alone is
+     * unchanged.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public function save(array $options = []): bool
+    {
+        if ($this->pendingParticipants === null) {
+            return parent::save($options);
+        }
+
+        return $this->getConnection()->transaction(function () use ($options): bool {
+            if ($this->exists) {
+                static::query()->withoutGlobalScopes()->whereKey($this->getKey())->lockForUpdate()->value($this->getKeyName());
+            }
+
+            return parent::save($options);
+        });
+    }
+
+    protected static function booted(): void
+    {
+        static::saved(static function (self $visit): void {
+            $participants = $visit->pendingParticipants;
+            if ($participants === null) {
+                return;
+            }
+            $visit->pendingParticipants = null;
+            $visit->participants()->delete();
+            if ($participants !== []) {
+                $now = $visit->freshTimestampString();
+                PhrOfficeVisitParticipant::query()->insert(array_map(static fn (array $member): array => [
+                    ...$member,
+                    'patient_id' => $visit->patient_id,
+                    'office_visit_id' => $visit->id,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ], $participants));
+            }
+            $visit->unsetRelation('participants');
+        });
     }
 
     /**
@@ -165,6 +276,16 @@ class PhrOfficeVisit extends Model
         return $this->belongsTo(PhrDocument::class, 'source_document_id');
     }
 
+    /**
+     * The care team, in the source's order.
+     *
+     * @return HasMany<PhrOfficeVisitParticipant, $this>
+     */
+    public function participants(): HasMany
+    {
+        return $this->hasMany(PhrOfficeVisitParticipant::class, 'office_visit_id')->orderBy('id');
+    }
+
     /** @return BelongsToMany<PhrEob, $this> */
     public function eobs(): BelongsToMany
     {
@@ -179,5 +300,56 @@ class PhrOfficeVisit extends Model
         return $this->belongsToMany(PhrDicomStudy::class, 'phr_office_visit_dicom_studies', 'office_visit_id', 'dicom_study_id')
             ->withPivot('patient_id')
             ->withTimestamps();
+    }
+
+    /*
+     * The records made during this encounter (#411). A link is evidence: see
+     * PhrEncounterLinks, which writes and reads them.
+     */
+
+    /** @return BelongsToMany<PhrDocument, $this> */
+    public function linkedDocuments(): BelongsToMany
+    {
+        return $this->belongsToMany(PhrDocument::class, 'phr_office_visit_documents', 'office_visit_id', 'document_id')
+            ->withPivot('patient_id')
+            ->withTimestamps();
+    }
+
+    /** @return BelongsToMany<PhrLabResult, $this> */
+    public function linkedLabResults(): BelongsToMany
+    {
+        return $this->belongsToMany(PhrLabResult::class, 'phr_office_visit_lab_results', 'office_visit_id', 'lab_result_id')
+            ->withPivot('patient_id')
+            ->withTimestamps();
+    }
+
+    /** @return BelongsToMany<PhrPatientVital, $this> */
+    public function linkedVitals(): BelongsToMany
+    {
+        return $this->belongsToMany(PhrPatientVital::class, 'phr_office_visit_vitals', 'office_visit_id', 'vital_id')
+            ->withPivot('patient_id')
+            ->withTimestamps();
+    }
+
+    /** @return BelongsToMany<PhrMedication, $this> */
+    public function linkedMedications(): BelongsToMany
+    {
+        return $this->belongsToMany(PhrMedication::class, 'phr_office_visit_medications', 'office_visit_id', 'medication_id')
+            ->withPivot('patient_id')
+            ->withTimestamps();
+    }
+
+    /** @return BelongsToMany<PhrProcedure, $this> */
+    public function linkedProcedures(): BelongsToMany
+    {
+        return $this->belongsToMany(PhrProcedure::class, 'phr_office_visit_procedures', 'office_visit_id', 'procedure_id')
+            ->withPivot('patient_id')
+            ->withTimestamps();
+    }
+
+    /** @return HasMany<PhrMedicationTransition, $this> what happened to each home medication during the stay (#414) */
+    public function medicationTransitions(): HasMany
+    {
+        return $this->hasMany(PhrMedicationTransition::class, 'office_visit_id');
     }
 }

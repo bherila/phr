@@ -63,6 +63,32 @@ beforeEach(() => {
 })
 
 describe('DocumentsPage', () => {
+  it('shows a document waiting for review and records the decision on its review route', async () => {
+    mockGet.mockResolvedValue({
+      documents: [makeDocument({ source: 'agent_upload', review_status: 'pending_review', title: 'Daily Progress Note', version: 'a'.repeat(64) })],
+      can_manage: true,
+    })
+    mockPatch.mockResolvedValue({ document: makeDocument({ source: 'agent_upload', review_status: 'confirmed', title: 'Daily Progress Note' }) })
+
+    render(<DocumentsPage patientId={42} />)
+
+    expect((await screen.findAllByText('Pending review')).length).toBeGreaterThan(0)
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm Daily Progress Note' }))
+
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledWith('/api/phr/patients/42/documents/10/review', { review_status: 'confirmed', version: 'a'.repeat(64) }))
+    await waitFor(() => expect(screen.queryByText('Pending review')).not.toBeInTheDocument())
+  })
+
+  it('asks for rejected documents only when they are shown', async () => {
+    render(<DocumentsPage patientId={42} />)
+    await screen.findAllByText('January Labs')
+    expect(mockGet).toHaveBeenLastCalledWith('/api/phr/patients/42/documents')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show rejected' }))
+
+    await waitFor(() => expect(mockGet).toHaveBeenLastCalledWith('/api/phr/patients/42/documents?include_rejected=1'))
+  })
+
   it('preserves and labels documents uploaded by an authorized agent', async () => {
     mockGet.mockResolvedValue({
       documents: [makeDocument({ source: 'agent_upload' })],
@@ -131,7 +157,7 @@ describe('DocumentsPage', () => {
     await screen.findAllByText('January Labs')
     const typeFilter = screen.getAllByLabelText('Type')[0] as HTMLSelectElement
     const values = Array.from(typeFilter.options).map((option) => option.value)
-    expect(values).toEqual(['all', 'lab_report', 'office_visit_note', 'clinical_questionnaire', 'patient_symptom_log', 'discharge_summary', 'imaging_report', 'prescription', 'medical_necessity_letter', 'prior_authorization', 'insurance', 'consent', 'care_correspondence', 'other'])
+    expect(values).toEqual(['all', 'lab_report', 'office_visit_note', 'clinical_questionnaire', 'patient_symptom_log', 'discharge_summary', 'imaging_report', 'prescription', 'medical_necessity_letter', 'prior_authorization', 'insurance', 'consent', 'care_correspondence', 'progress_note', 'consult_note', 'history_and_physical', 'procedure_note', 'nursing_note', 'advance_directive', 'ems_report', 'clinical_image', 'patient_education', 'other'])
   })
 
   it('keeps an unknown stored type on a metadata save, and sends a type the user picks', async () => {

@@ -6,10 +6,14 @@ use App\Http\Requests\AgentApi\ResolveClinicalRecordsRequest;
 use App\Models\PhrDocument;
 use App\Models\PhrHealthLog;
 use App\Models\PhrRespiratoryEvent;
+use App\Support\AgentApi\AgentApiResponseSchemaCatalog;
 use App\Support\AgentApi\AgentClinicalResourceCatalog;
 use App\Support\AgentApi\AgentClinicalWriteSchemaCatalog;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\AgentApi\EobWriteRules;
+use App\Support\PHR\PhrMedicationCategory;
+use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\Validation\DocumentNoteRules;
 use Bherila\McpLaravelBridge\Mcp\ReflectedInputSchemaFactory;
 use Bherila\McpLaravelBridge\Mcp\ToolDefinition;
 
@@ -23,21 +27,61 @@ final class AgentMcpInputSchemaFactory
     {
         $schema = $this->reflected->for($definition->handler);
 
-        if (in_array($definition->name, ['records.search', 'timeline.list'], true)) {
+        if (in_array($definition->name, ['records.search', 'timeline.list', 'changes.list'], true)) {
             $schema['properties']['resource_type']['items']['enum'] = AgentRecordSearchCatalog::ids();
+        }
+        if (in_array($definition->name, ['records.search', 'timeline.list'], true)) {
+            $schema['properties']['medication_category']['items']['enum'] = PhrMedicationCategory::FILTERS;
+        }
+        if ($definition->name === 'clinical.list') {
+            $schema['properties']['category']['items']['enum'] = PhrMedicationCategory::FILTERS;
         }
         if ($definition->name === 'documents.list') {
             $schema['properties']['document_type']['enum'] = PhrDocument::DOCUMENT_TYPES;
             $schema['properties']['source']['enum'] = PhrDocument::SOURCES;
+            $schema['properties']['review_status']['enum'] = PhrReviewStatus::ALL;
         }
         if ($definition->name === 'documents.upload') {
             $schema['properties']['document_type']['enum'] = PhrDocument::DOCUMENT_TYPES;
+        }
+        if ($definition->name === 'documents.upload_access_create') {
+            $schema['properties']['document_type']['enum'] = PhrDocument::DOCUMENT_TYPES;
+        }
+        if ($definition->name === 'documents.update') {
+            $schema['properties']['data'] = [
+                'type' => 'object',
+                'additionalProperties' => false,
+                'minProperties' => 1,
+                'properties' => [
+                    'title' => ['type' => ['string', 'null'], 'maxLength' => 255],
+                    'document_type' => ['type' => 'string', 'enum' => PhrDocument::DOCUMENT_TYPES],
+                    'observed_at' => ['type' => ['string', 'null'], 'description' => 'Document date or datetime accepted by the PHR API.'],
+                    'summary' => ['type' => ['string', 'null'], 'maxLength' => 20000],
+                    'tags' => ['type' => ['array', 'null'], 'maxItems' => 30, 'uniqueItems' => true, 'items' => ['type' => 'string', 'maxLength' => 50]],
+                    ...DocumentNoteRules::jsonSchema(),
+                ],
+            ];
+        }
+        if ($definition->name === 'documents.create_text') {
+            $schema['properties']['document_type']['enum'] = PhrDocument::DOCUMENT_TYPES;
+            foreach (DocumentNoteRules::jsonSchema() as $field => $property) {
+                $schema['properties'][$field] = $property;
+            }
         }
         if (in_array($definition->name, ['eobs.upsert', 'eobs.update'], true)) {
             $schema['properties']['data'] = EobWriteRules::jsonSchema($definition->name === 'eobs.update');
         }
         if ($definition->name === 'health_logs.create') {
             $schema['properties']['kind']['enum'] = PhrHealthLog::KINDS;
+        }
+        // The fields each update may change, as the REST request declares them.
+        $updateRequests = [
+            'patients.update' => 'PatientUpdateRequest',
+            'health_logs.update' => 'HealthLogUpdateRequest',
+            'health_log_entries.update' => 'HealthLogEntryUpdateRequest',
+        ];
+        if (isset($updateRequests[$definition->name])) {
+            $schema['properties']['data'] = AgentApiResponseSchemaCatalog::schema($updateRequests[$definition->name])['properties']['data'];
         }
         if ($definition->name === 'respiratory_events.list') {
             $schema['properties']['event_type']['enum'] = PhrRespiratoryEvent::EVENT_TYPES;
@@ -68,7 +112,7 @@ final class AgentMcpInputSchemaFactory
         if (in_array($definition->name, ['clinical.list', 'clinical.get'], true)) {
             $schema['properties']['resource_type']['enum'] = AgentClinicalResourceCatalog::ids();
         }
-        if (in_array($definition->name, [AgentClinicalResourceCatalog::RESOLVE_OPERATION_ID, AgentClinicalResourceCatalog::RETRACT_OPERATION_ID], true)) {
+        if (in_array($definition->name, [AgentClinicalResourceCatalog::RESOLVE_OPERATION_ID, AgentClinicalResourceCatalog::RETRACT_OPERATION_ID, AgentClinicalResourceCatalog::DELETE_OPERATION_ID], true)) {
             $schema['properties']['resource_type']['enum'] = AgentClinicalResourceCatalog::writableIds();
         }
 

@@ -75,7 +75,42 @@ preview re-stamps or rewrites it, re-verifying its target. Projection resume sta
 in the excluded `checkpoint_json`, so the first preview after a restore re-projects,
 converging on the restored rows.
 
+## Encounter links
+
+`phr_office_visit_documents`, `phr_office_visit_lab_results`, `phr_office_visit_vitals`,
+`phr_office_visit_medications` and `phr_office_visit_procedures` (#411) link the records
+made during an encounter to its visit. They follow both parents in catalog order. Each
+is unique on its record column (a record belongs to at most one encounter), so a created
+link whose already-present record is linked under another identity is a conflict. They
+are the `encounter_links` generation: an archive written before them restores with no
+links.
+
+## Episodes of care
+
+`phr_episodes` (#415) holds episodes of care, clinical records with the same import
+identity, review status and lifecycle columns as the others. `phr_episode_encounters`
+groups visits under them; it follows both `phr_episodes` and `phr_office_visits` in
+catalog order and is unique on the pair. Together they are the `episodes` generation,
+after `document_relations`: an archive written before them restores with no episodes.
+
+## Medication transitions
+
+`phr_medication_transitions` (#414) records what happened to a home medication during a
+stay. It follows `phr_office_visits`, `phr_medications` and the encounter link tables in
+catalog order; its relationships are the visit (required) and the home medication and
+the order (each nullable, as the action requires), all records of the same patient. It is
+the `medication_transitions` generation, after `episodes`: an archive written
+before it restores the stay and its medications with no transitions. The table is new,
+so no relationship of an existing table is added (`TABLE_RELATIONSHIPS` is unchanged).
+
 ## Archives older than a table
+
+A document's addendum or amendment link (#409) is a row of `phr_document_relations`,
+the last table in catalog order, with `document_id` and `related_document_id` as record
+relationships to `phr_documents`. It is a link table rather than a column of
+`phr_documents` because restore inserts a table page by page: a document naming
+another document could point at one not yet restored. An unresolved source reference
+(`related_reference` with no `related_document_id`) is restored as it was.
 
 EOB corrections are patient-owned immutable history in `phr_eob_corrections` and
 `phr_eob_correction_lines`. Each correction retains its ordered before/after header
@@ -130,7 +165,10 @@ bridge block restore; deterministic virtual identities alone establish no attrib
 Schema version 1 stays 1 when a table is added. The reader requires the manifest's
 table set to equal the catalog, except that a table generation added after v1 shipped
 (`PhrNativeTableCompatibility::LATER_GENERATIONS`: today `ehi_tables`, the six EHI
-preservation tables, then `ehi_evidence`, the seven evidence and review tables) may be
+preservation tables, then `ehi_evidence`, the seven evidence and review tables, and later
+ones through `encounter_links`, the five encounter link tables, `visit_participants`, a
+visit's care team, `document_relations`, the document addendum links of #409,
+`episodes`, the episode and episode-encounter tables, and `medication_transitions`) may be
 wholly absent, in which case it reads as empty. Generations are ordered: an archive may
 lack a generation only if it also lacks every later one, so pre-EHI and M1-era archives
 restore. Part of a generation, a later generation without an earlier one, a missing
@@ -139,9 +177,15 @@ original v1 table, or an unknown table still fails closed as `invalid_archive`.
 Columns follow the same idea. A record may lack `deleted_at`/`retracted_at`, and the
 nullable columns listed per table in `PhrNativeLifecycleCompatibility::TABLE_COLUMNS`
 (today the six EHI immunization provenance columns on `phr_immunizations`, the review
-status and lines digest on `phr_eobs`, the reference-bound inclusiveness and EHI lab
-provenance columns on `phr_lab_results`, the EHI encounter context columns on
-`phr_office_visits`, and the source-ID bridge columns on `phr_ehi_record_links`). Nullable relationships added later are listed the same way in
+status and lines digest on `phr_eobs`, the review status on `phr_documents` (an older archive's EOBs and documents restore as `confirmed`, what they all were), the clinical note metadata columns on `phr_documents` (#409: LOINC code, source label, author, cosigner, written and signed times, docStatus, patient signature), the reference-bound inclusiveness and EHI lab
+provenance columns on `phr_lab_results`, the EHI encounter context and coded encounter
+columns (class, state, location, admit source, discharge disposition) and the care
+team digest on `phr_office_visits`, the medication setting and order columns (category, as-needed,
+brand name, rate, order times, review flags) on `phr_medications`, and the source-ID
+bridge columns on `phr_ehi_record_links`). An older medication's `category` is not read
+as null but as the migration that added it set the row: `community` for one a person
+entered, a prescription fill created or a C-CDA import still stands by, else unknown
+(`PhrMedicationCategory::backfilled()`). Nullable relationships added later are listed the same way in
 `PhrNativeLifecycleCompatibility::TABLE_RELATIONSHIPS` (today a lab result or visit as an evidence
 link and decision target). Absent ones are read as null only after the stored content
 hash has been verified against what was actually written; any other attribute or

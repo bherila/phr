@@ -9,6 +9,11 @@ import EncounterEobLinks from '@/phr/clinical/EncounterEobLinks'
 import { type PhrReviewDecision, ReviewActions } from '@/phr/clinical/review'
 import { recordReviewDecision } from '@/phr/clinical/reviewDecision'
 import { reviewStatusBadge } from '@/phr/clinical/ui'
+import { visitDateRange } from '@/phr/office-visits/AttachRecordsDialog'
+import { encounterFacts } from '@/phr/office-visits/encounterLabels'
+import OfficeVisitCareTeam from '@/phr/office-visits/OfficeVisitCareTeam'
+import OfficeVisitEpisodes from '@/phr/office-visits/OfficeVisitEpisodes'
+import OfficeVisitLinkedRecords from '@/phr/office-visits/OfficeVisitLinkedRecords'
 import { errorMessage, fetchPhrDetail } from '@/phr/shared'
 import { PhrRecordNotFound } from '@/phr/shell/PhrRecordNotFound'
 import type { PhrNavTarget } from '@/phr/shell/phrRoutes'
@@ -99,6 +104,22 @@ export default function OfficeVisitDetail({ patientId, recordId, onDrill }: Offi
     }
   }, [patientId, recordId, refreshNonce])
 
+  /** Read the visit again in place, after its links changed, without blanking the page. */
+  async function reloadVisit(): Promise<void> {
+    const result = await fetchPhrDetail(
+      `/api/phr/patients/${patientId}/office-visits/${recordId}`,
+      PhrOfficeVisitResponseSchema,
+    )
+    if (result.notFound) {
+      setNotFound(true)
+      return
+    }
+    if (result.data) {
+      setVisit(result.data.office_visit)
+      setCanManage(result.data.can_manage ?? false)
+    }
+  }
+
   async function reviewVisit(decision: PhrReviewDecision): Promise<void> {
     if (!visit) return
 
@@ -168,6 +189,12 @@ export default function OfficeVisitDetail({ patientId, recordId, onDrill }: Offi
                 <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Facility</dt>
                 <dd className="text-card-foreground">{detailValue(visit.facility_name)}</dd>
               </div>
+              {encounterFacts(visit).map((fact) => (
+                <div key={fact.label}>
+                  <dt className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{fact.label}</dt>
+                  <dd className="text-card-foreground">{fact.value}</dd>
+                </div>
+              ))}
             </dl>
             <div className="mt-4 grid gap-3 border-t border-border pt-4 text-sm">
               <div>
@@ -199,6 +226,7 @@ export default function OfficeVisitDetail({ patientId, recordId, onDrill }: Offi
                     {(visit.encounter_diagnoses ?? []).map((diagnosis, index) => (
                       <li key={`${diagnosis.line ?? index}`}>
                         {diagnosis.name ?? 'Unnamed diagnosis'}
+                        {diagnosis.code ? ` (${diagnosis.code})` : ''}
                         {diagnosis.primary === true && ' (primary)'}
                         {diagnosis.annotation ? ` · ${diagnosis.annotation}` : ''}
                       </li>
@@ -209,6 +237,7 @@ export default function OfficeVisitDetail({ patientId, recordId, onDrill }: Offi
               {renderCodeList('CPT codes', visit.cpt_codes)}
             </div>
           </section>
+          <OfficeVisitCareTeam participants={visit.participants} />
           <EncounterEobLinks
             key={`${patientId}-${recordId}`}
             patientId={patientId}
@@ -252,6 +281,21 @@ export default function OfficeVisitDetail({ patientId, recordId, onDrill }: Offi
               </ul>
             )}
           </section>
+          <OfficeVisitEpisodes patientId={patientId} visitId={recordId} onDrill={onDrill} />
+          <OfficeVisitLinkedRecords
+            records={visit.linked_records}
+            transitions={visit.medication_transitions}
+            editing={canManage
+              ? {
+                  patientId,
+                  visitId: recordId,
+                  defaultRange: visitDateRange(visit),
+                  // A rejected visit takes no new links, but its records can still be moved off it.
+                  canAttach: visit.review_status !== 'rejected',
+                  onChanged: reloadVisit,
+                }
+              : undefined}
+          />
           <section className="rounded-lg border border-border bg-card p-4">
             <div>
               <h2 className="flex items-center gap-2 font-semibold text-card-foreground">

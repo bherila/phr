@@ -3,7 +3,9 @@
 namespace App\Services\PHR\Export;
 
 use App\Models\PhrPatient;
+use App\Services\PHR\Documents\PhrDocumentTextReader;
 use App\Support\PHR\PhrLabReferenceRangeNotation;
+use App\Support\PHR\PhrMedicationCategory;
 use Illuminate\Support\Str;
 use Throwable;
 use XMLWriter;
@@ -13,18 +15,20 @@ class PhrCcdaExporter
     /**
      * C-CDA 5.0 section templates that describe the existing narrative tables.
      *
-     * Results carries structured Result Organizer entries beside its narrative table. The
-     * other seven entries-required clinical sections deliberately retain their human-readable
-     * tables without claiming that those rows are structured C-CDA entries. See
+     * Results carries structured Result Organizer entries, and Encounters Encounter Activity
+     * entries, beside their narrative tables. The other six entries-required clinical sections
+     * deliberately retain their human-readable tables without claiming that those rows are
+     * structured C-CDA entries. See
      * docs/ccda-conformance.md for the interoperability boundary and validation baseline.
      *
-     * @var array<string, array{root: string, extension: string, code: string}>
+     * @var array<string, array{root: string, extension: string, code: string, translation?: string}>
      */
     private const array SECTION_TEMPLATES = [
         'Results' => ['root' => '2.16.840.1.113883.10.20.22.2.3.1', 'extension' => '2015-08-01', 'code' => '30954-2'],
         'Vital Signs' => ['root' => '2.16.840.1.113883.10.20.22.2.4.1', 'extension' => '2015-08-01', 'code' => '8716-3'],
         'Problems' => ['root' => '2.16.840.1.113883.10.20.22.2.5.1', 'extension' => '2015-08-01', 'code' => '11450-4'],
         'Medications' => ['root' => '2.16.840.1.113883.10.20.22.2.1.1', 'extension' => '2014-06-09', 'code' => '10160-0'],
+        'Discharge Medications' => ['root' => '2.16.840.1.113883.10.20.22.2.11.1', 'extension' => '2015-08-01', 'code' => '10183-2', 'translation' => '75311-1'],
         'Procedures' => ['root' => '2.16.840.1.113883.10.20.22.2.7.1', 'extension' => '2014-06-09', 'code' => '47519-4'],
         'Immunizations' => ['root' => '2.16.840.1.113883.10.20.22.2.2.1', 'extension' => '2015-08-01', 'code' => '11369-6'],
         'Allergies' => ['root' => '2.16.840.1.113883.10.20.22.2.6.1', 'extension' => '2015-08-01', 'code' => '48765-2'],
@@ -106,12 +110,21 @@ class PhrCcdaExporter
             $condition->clinical_status,
             $condition->onset_date?->toDateString(),
         ])->all());
-        $this->section($xml, 'Medications', ['Medication', 'Dose', 'Frequency', 'Status'], $data['medications']->map(fn ($medication): array => [
+        // The CCD's Medications section is the home list (community, or a setting
+        // nobody recorded); the discharge list has its own section, written only when
+        // there is one; a hospital stay's or clinic's orders are not a summary's (#413).
+        $medicationRow = fn ($medication): array => [
             $medication->name,
             trim(implode(' ', array_filter([$medication->dose, $medication->dose_unit]))),
-            $medication->frequency,
+            $this->medicationSchedule($medication),
             $medication->status,
-        ])->all());
+        ];
+        $medications = $data['medications']->filter(static fn ($medication): bool => PhrMedicationCategory::isHomeList($medication->category ?? null));
+        $this->section($xml, 'Medications', ['Medication', 'Dose', 'Frequency', 'Status'], $medications->map($medicationRow)->values()->all());
+        $discharge = $data['medications']->filter(static fn ($medication): bool => ($medication->category ?? null) === PhrMedicationCategory::DISCHARGE);
+        if ($discharge->isNotEmpty()) {
+            $this->section($xml, 'Discharge Medications', ['Medication', 'Dose', 'Frequency', 'Status'], $discharge->map($medicationRow)->values()->all());
+        }
         $this->section($xml, 'Procedures', ['Procedure', 'Date', 'Status'], $data['procedures']->map(fn ($procedure): array => [
             $procedure->name,
             $procedure->performed_at?->toDateString() ?? $procedure->performed_on?->toDateString(),
@@ -135,13 +148,19 @@ class PhrCcdaExporter
             $allergy->reaction,
             $allergy->severity,
         ])->all());
-        $this->section($xml, 'Encounters', ['Date', 'Type', 'Provider', 'Reason', 'Assessment'], $data['office_visits']->map(fn ($visit): array => [
+        $visits = $data['office_visits']->values()->all();
+        $encounters = new PhrCcdaEncounterEntries($this->deploymentKey());
+        // The table keeps its five columns, so a document first imported from it is still
+        // adopted in place; a visit's coded facts follow it in a list its entries reference.
+        // Its Reason cell is the text of the visit's Indication, and the importer reads the
+        // Assessment cell by its header, since no C-CDA entry holds an encounter's assessment.
+        $this->section($xml, 'Encounters', ['Date', 'Type', 'Provider', 'Reason', 'Assessment'], array_map(fn ($visit): array => [
             $visit->visit_started_at?->toDateString() ?? $visit->visit_date?->toDateString(),
             $visit->visit_type,
             $visit->provider_name,
             $visit->chief_complaint,
             $visit->assessment,
-        ])->all());
+        ], $visits), array_map(PhrCcdaEncounterEntries::rowId(...), array_keys($visits)), fn () => $encounters->write($xml, $visits), fn () => $encounters->narrative($xml, $visits), array_map(static fn (int $index): array => [3 => PhrCcdaEncounterEntries::reasonId($index)], array_keys($visits)));
         $this->section($xml, 'Portal Messages', ['Date', 'Direction', 'Subject', 'Sender', 'Recipient', 'Summary', 'Clinical Relevance'], $data['portal_messages']->map(fn ($message): array => [
             $message->message_at?->toDateString(),
             $message->direction,
@@ -164,6 +183,8 @@ class PhrCcdaExporter
             $study->modalities,
             $study->study_instance_uid,
         ])->all());
+        // Clinical notes as Note Activities (phr#409), when the export carries any.
+        (new PhrCcdaNoteEntries(app(PhrDocumentTextReader::class), $this->deploymentKey()))->write($xml, $data['documents']);
         $this->section($xml, 'Documents', ['Document', 'Type', 'Summary'], $data['documents']->map(fn ($document): array => [
             $document->title ?? $document->original_filename,
             $document->document_type,
@@ -225,8 +246,10 @@ class PhrCcdaExporter
      * @param  array<int, array<int, mixed>>  $rows
      * @param  array<int, string>  $rowIds  the `ID` of each row, by position, for entries that reference it
      * @param  (callable(): void)|null  $entries  writes the section's structured entries after its narrative
+     * @param  (callable(): void)|null  $narrative  writes more narrative after the table
+     * @param  array<int, array<int, string>>  $cellIds  the `ID` of cells entries reference, by row position and column
      */
-    private function section(XMLWriter $xml, string $title, array $headers, array $rows, array $rowIds = [], ?callable $entries = null): void
+    private function section(XMLWriter $xml, string $title, array $headers, array $rows, array $rowIds = [], ?callable $entries = null, ?callable $narrative = null, array $cellIds = []): void
     {
         $xml->startElement('component');
         $xml->startElement('section');
@@ -239,6 +262,12 @@ class PhrCcdaExporter
             $xml->startElement('code');
             $xml->writeAttribute('code', $template['code']);
             $xml->writeAttribute('codeSystem', '2.16.840.1.113883.6.1');
+            if (isset($template['translation'])) {
+                $xml->startElement('translation');
+                $xml->writeAttribute('code', $template['translation']);
+                $xml->writeAttribute('codeSystem', '2.16.840.1.113883.6.1');
+                $xml->endElement();
+            }
             $xml->endElement();
         }
         $xml->writeElement('title', $title);
@@ -266,18 +295,37 @@ class PhrCcdaExporter
                 $xml->writeAttribute('ID', $rowIds[$position]);
             }
             foreach ($headers as $index => $_header) {
-                $xml->writeElement('td', $this->cell($row[$index] ?? null));
+                $xml->startElement('td');
+                if (isset($cellIds[$position][$index])) {
+                    $xml->writeAttribute('ID', $cellIds[$position][$index]);
+                }
+                $xml->text($this->cell($row[$index] ?? null));
+                $xml->endElement();
             }
             $xml->endElement();
         }
         $xml->endElement();
         $xml->endElement();
+        if ($narrative !== null) {
+            $narrative();
+        }
         $xml->endElement();
         if ($entries !== null) {
             $entries();
         }
         $xml->endElement();
         $xml->endElement();
+    }
+
+    /** How often, and as needed for what: "every 6 h, as needed for pain". */
+    private function medicationSchedule(object $medication): ?string
+    {
+        $asNeeded = ($medication->as_needed ?? null) === true
+            ? 'as needed'.(($medication->as_needed_reason ?? null) ? ' for '.$medication->as_needed_reason : '')
+            : null;
+        $schedule = implode(', ', array_filter([$medication->frequency ?? null, $asNeeded]));
+
+        return $schedule === '' ? null : $schedule;
     }
 
     private function time(XMLWriter $xml, string $element, string $value): void

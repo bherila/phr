@@ -41,7 +41,7 @@ final readonly class PhrPreloadPlan
 
     /** Other record types a page hosts, at /{page}/{kind}/{id} (HOSTED_DETAILS). */
     private const array HOSTED_DETAILS = [
-        'office-visits' => ['procedure' => 'procedure-detail', 'immunization' => 'immunization-detail'],
+        'office-visits' => ['procedure' => 'procedure-detail', 'immunization' => 'immunization-detail', 'episode' => 'episode-detail'],
         'vitals' => ['trend' => 'vitals-trend'],
     ];
 
@@ -153,7 +153,7 @@ final readonly class PhrPreloadPlan
         }
 
         return match ($module) {
-            'lab-panel-detail' => ["{$base}/labs/{$id}"],
+            'lab-panel-detail' => ["{$base}/labs/{$id}", "{$base}/lab-results/{$id}"],
             'vitals-reading-detail' => ["{$base}/vitals/{$id}"],
             'imaging-study-detail' => ["{$base}/dicom/studies/{$id}", "{$base}/dicom/studies/{$id}/viewer-json"],
             'office-visit-detail' => ["{$base}/office-visits/{$id}"],
@@ -162,6 +162,7 @@ final readonly class PhrPreloadPlan
             'condition-detail' => ["{$base}/conditions/{$id}"],
             'procedure-detail' => ["{$base}/procedures/{$id}"],
             'immunization-detail' => ["{$base}/immunizations/{$id}"],
+            'episode-detail' => ["{$base}/episodes/{$id}"],
             'allergy-detail' => ["{$base}/allergies/{$id}"],
             'document-viewer' => ["{$base}/documents/{$id}"],
             default => [],
