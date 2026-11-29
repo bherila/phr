@@ -9,6 +9,7 @@ use App\Models\PhrEob;
 use App\Models\PhrNativeRecordIdentity;
 use App\Models\PhrNativeRestoreAttempt;
 use App\Services\PHR\Eob\EobCorrectionHistory;
+use App\Services\PHR\Records\PhrDeletedRecordPurger;
 use App\Services\PHR\Storage\BlobStorageQuota;
 use App\Support\PHR\PhrDocumentSource;
 use App\Support\PHR\PhrDocumentType;
@@ -30,6 +31,7 @@ final class PhrNativeRestoreService
         private readonly PhrNativeRestorePlanner $planner,
         private readonly PhrNativeIdentityRepository $identities,
         private readonly PhrNativeRestoreRecordWriter $records,
+        private readonly PhrDeletedRecordPurger $purger,
     ) {}
 
     public function createPreview(UploadedFile $upload, int $actorUserId, bool $restoreAccessGrants): PhrNativeRestoreAttempt
@@ -357,6 +359,20 @@ final class PhrNativeRestoreService
             // The patient graph is already durable. Preserve its artifacts and
             // finalizing status so the queue can retry only the atomic watermark.
             throw new NativeRestoreException('internal_error');
+        }
+
+        // An archive older than the deleted-record window (#469) can hold records deleted
+        // longer ago than it: they were restored as the archive held them, deleted, and are
+        // removed for good now, as the scheduled purge would, rather than brought back.
+        // Restore refuses them meanwhile (they are due), and the daily purge retries any
+        // this pass leaves.
+        try {
+            $restoredPatientId = $attempt->refresh()->target_patient_root_id;
+            if ($restoredPatientId !== null && $attempt->status === PhrNativeRestoreAttempt::STATUS_COMPLETED) {
+                $this->purger->run(patientId: (int) $restoredPatientId);
+            }
+        } catch (Throwable) {
+            // Never relabels a committed restore; the scheduled purge finishes the job.
         }
 
         // Source retention cleanup is deliberately outside the graph transaction

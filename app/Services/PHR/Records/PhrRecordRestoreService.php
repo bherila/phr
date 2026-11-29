@@ -12,12 +12,14 @@ use App\Models\PhrPatient;
 use App\Services\PHR\Fills\MedicationFillMedicationLinker;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
+use App\Support\PHR\PhrDeletedRecordRetention;
 use App\Support\PHR\PhrReviewStatus;
 use App\Support\PHR\PhrRowLock;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
@@ -36,7 +38,9 @@ use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
  *
  * It is refused, with a reason and with nothing changed, when it would break a rule a
  * standing record now relies on: a health log name since reused, an import identity or a
- * file now held by another record, an entry whose log is itself deleted. A record already
+ * file now held by another record, an entry whose log is itself deleted. It is refused as
+ * well (`purged`) once the record was deleted longer ago than the deleted-record retention
+ * window (#469): it is then removed for good, or about to be. A record already
  * standing answers unchanged whatever version arrives, so a retried restore settles.
  */
 final readonly class PhrRecordRestoreService
@@ -66,10 +70,19 @@ final readonly class PhrRecordRestoreService
                 ->where('patient_id', $patient->id)
                 ->lockForUpdate()
                 ->find($recordId);
-            abort_if($record === null, 404);
+            if ($record === null) {
+                $this->refuseIfPurged($patient, $resourceType, $recordId);
+                abort(404);
+            }
 
             if ($record->getAttribute('deleted_at') === null) {
                 return new RecordRestoreResult(RecordRestoreResult::UNCHANGED, $resourceType, $record, $this->versions->for($record));
+            }
+            if (PhrDeletedRecordRetention::isDue($record->getRawOriginal('deleted_at'))) {
+                throw new RecordRestoreRefused(RecordRestoreRefused::PURGED, sprintf(
+                    'This record was deleted more than %d days ago and is being permanently removed; it can no longer be restored.',
+                    PhrDeletedRecordRetention::days(),
+                ));
             }
             if ($expectedVersion !== null && ! hash_equals($this->versions->tombstone($resourceType, $record), $expectedVersion)) {
                 throw new ConflictHttpException('The record changed; read its tombstone from changes.list and retry with its current version.');
@@ -100,6 +113,24 @@ final readonly class PhrRecordRestoreService
 
             return new RecordRestoreResult(RecordRestoreResult::RESTORED, $resourceType, $record, $this->versions->for($record), $restoredWith);
         }, 3);
+    }
+
+    /**
+     * A record the deleted-record purge removed for good (#469) is refused with when and why,
+     * rather than answered as if it never existed.
+     */
+    private function refuseIfPurged(PhrPatient $patient, string $resourceType, int $recordId): void
+    {
+        $purged = DB::table('phr_purged_records')->where('patient_id', $patient->id)
+            ->where('resource_type', $resourceType)->where('record_id', $recordId)->first(['deleted_at', 'purged_at']);
+        if ($purged === null) {
+            return;
+        }
+
+        throw new RecordRestoreRefused(RecordRestoreRefused::PURGED, sprintf(
+            'This record was permanently removed on %s, once it had been deleted longer than deleted records are kept; it cannot be restored.',
+            Carbon::parse((string) $purged->purged_at)->toDateString(),
+        ));
     }
 
     /**

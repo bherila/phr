@@ -34,6 +34,8 @@ export const DeletedRecordSchema = z.object({
   id: z.number(),
   label: z.string().nullable(),
   deleted_at: z.string(),
+  // When the record is removed for good (#469); null while deleted records are kept indefinitely.
+  purge_at: z.string().nullable(),
   deleted_by: z.object({ kind: z.enum(['app', 'person']), name: z.string().nullable(), client_id: z.string().nullable() }),
   version: z.string(),
   health_log_id: z.number().nullable(),
@@ -46,6 +48,7 @@ export const DeletedRecordsResponseSchema = z.object({
   records: z.array(DeletedRecordSchema),
   truncated: z.boolean(),
   limit: z.number(),
+  retention_days: z.number(),
 })
 export type DeletedRecordsResponse = z.infer<typeof DeletedRecordsResponseSchema>
 
@@ -159,6 +162,7 @@ export function recordUrl(patientId: number, type: string, recordId: number | nu
 
 const BLOCKED_REASONS: Record<string, string> = {
   parent_deleted: 'Its health log is deleted. Restore the log to bring it back.',
+  purged: 'It was deleted longer ago than deleted records are kept, and is being removed for good.',
 }
 
 export function blockedReason(reason: string | null): string | null {

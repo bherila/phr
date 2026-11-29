@@ -1,0 +1,355 @@
+<?php
+
+namespace App\Services\PHR\Records;
+
+use App\Models\PhrDocument;
+use App\Models\PhrNativeRestoreAttempt;
+use App\Models\PhrPatient;
+use App\Support\AgentApi\AgentRecordSearchCatalog;
+use App\Support\PHR\PhrDeletedRecordRetention;
+use App\Support\PHR\PhrRowLock;
+use App\Support\Storage\PhrStorageMap;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+use Throwable;
+
+/**
+ * Removes for good the records soft-deleted longer ago than the retention window (#469),
+ * with the rows that exist only for them and, for a document, its stored object.
+ *
+ * Every type changes.list follows is covered, children before the parents they cascade
+ * from (ORDER). Each record is purged in its own transaction: the patient row is locked
+ * first (PhrRowLock), then the record by key (it is deleted, which PhrRowLock refuses),
+ * and it is re-read there: one restored, or deleted again more recently, since it was
+ * listed is left alone. A patient with a native restore in progress or awaiting
+ * confirmation is skipped, so the restore's plan still matches.
+ *
+ * A record is held, not purged, while removing it would remove or change a standing
+ * record, or one deleted more recently than the window (HELD_BY): a medication a
+ * transition or a fill still names, a visit a transition names, a log with an entry that
+ * is not due. A due record cannot be restored, so nothing can become standing in between.
+ * A document's object is held too while any other row (PhrStorageMap) names the same key.
+ *
+ * The row goes only after its object is confirmed gone (or was already missing): a run
+ * that stops between the two leaves a deleted record whose object is missing, which the
+ * next run finishes. Pointers to the purged record from records that stand (an EOB's
+ * source document, a fill evidence row's related fill) are cleared by their foreign keys,
+ * as for any hard delete; nothing else about those records changes. The connected-app
+ * change log and the native identity of the record are kept: both name it by type and id.
+ */
+final class PhrDeletedRecordPurger
+{
+    /** Children before the parents whose purge would cascade to them. */
+    public const array ORDER = [
+        'health-log-entries',
+        'medication-transitions',
+        'medication-fills',
+        'eobs',
+        'documents',
+        'allergies',
+        'conditions',
+        'immunizations',
+        'lab-results',
+        'vitals',
+        'procedures',
+        'episodes',
+        'office-visits',
+        'medications',
+        'health-logs',
+    ];
+
+    /**
+     * Rows that exist only for the record: link rows, an EOB's lines and correction
+     * history, a fill's evidence, a log's entries. Deleted with it, before it.
+     *
+     * @var array<string, list<array{0: string, 1: string}>>
+     */
+    public const array DEPENDENTS = [
+        'phr_eobs' => [['phr_eob_corrections', 'eob_id'], ['phr_eob_lines', 'eob_id'], ['phr_office_visit_eobs', 'eob_id'], ['phr_procedure_eobs', 'eob_id']],
+        'phr_documents' => [['phr_document_relations', 'document_id'], ['phr_office_visit_documents', 'document_id'], ['phr_ehi_record_links', 'document_id']],
+        'phr_medication_fills' => [['phr_medication_fill_evidence', 'fill_id']],
+        'phr_health_logs' => [['phr_health_log_entries', 'health_log_id']],
+        'phr_episodes' => [['phr_episode_encounters', 'episode_id']],
+        'phr_office_visits' => [
+            ['phr_episode_encounters', 'office_visit_id'], ['phr_office_visit_documents', 'office_visit_id'], ['phr_office_visit_eobs', 'office_visit_id'],
+            ['phr_office_visit_lab_results', 'office_visit_id'], ['phr_office_visit_medications', 'office_visit_id'], ['phr_office_visit_procedures', 'office_visit_id'],
+            ['phr_office_visit_vitals', 'office_visit_id'], ['phr_office_visit_participants', 'office_visit_id'], ['phr_office_visit_dicom_studies', 'office_visit_id'],
+            ['phr_ehi_record_links', 'office_visit_id'],
+        ],
+        'phr_lab_results' => [['phr_office_visit_lab_results', 'lab_result_id'], ['phr_ehi_record_links', 'lab_result_id']],
+        'phr_patient_vitals' => [['phr_office_visit_vitals', 'vital_id']],
+        'phr_procedures' => [['phr_office_visit_procedures', 'procedure_id'], ['phr_procedure_eobs', 'procedure_id']],
+        'phr_medications' => [['phr_office_visit_medications', 'medication_id']],
+        'phr_immunizations' => [['phr_ehi_record_links', 'immunization_id']],
+    ];
+
+    /**
+     * Records of the types above that name the record and would be removed or changed with
+     * it: while one stands, or was deleted more recently than the window, the record is held.
+     *
+     * @var array<string, list<array{0: string, 1: string}>>
+     */
+    public const array HELD_BY = [
+        'phr_medications' => [['phr_medication_transitions', 'home_medication_id'], ['phr_medication_transitions', 'order_medication_id'], ['phr_medication_fills', 'medication_id']],
+        'phr_office_visits' => [['phr_medication_transitions', 'office_visit_id']],
+        'phr_health_logs' => [['phr_health_log_entries', 'health_log_id']],
+    ];
+
+    public const string HELD = 'held';
+
+    /** Restored, deleted again within the window, or its patient is being restored: left alone. */
+    public const string SKIPPED = 'skipped';
+
+    public const string FAILED = 'failed';
+
+    /** Records listed per query; each is still purged in its own transaction. */
+    private const int CHUNK = 100;
+
+    /**
+     * Purge (or, dry, count) what is due, at most $limit records in all.
+     *
+     * @return array<string, array{due: int, purgeable: int, purged: int, held: int, waiting: int, failed: int}> per type, in ORDER
+     */
+    public function run(bool $dryRun = false, ?int $limit = null, ?int $patientId = null): array
+    {
+        $cutoff = PhrDeletedRecordRetention::cutoff();
+        $counts = [];
+        foreach (self::ORDER as $type) {
+            $counts[$type] = ['due' => 0, 'purgeable' => 0, 'purged' => 0, 'held' => 0, 'waiting' => 0, 'failed' => 0];
+        }
+        if ($cutoff === null) {
+            return $counts;
+        }
+        $remaining = $limit ?? (int) config('phr.deleted_record_purge_max_per_run', 2000);
+
+        foreach (self::ORDER as $type) {
+            $table = self::table($type);
+            $due = fn (): Builder => $this->due($table, $cutoff, $patientId);
+            $counts[$type]['due'] = $due()->count();
+            $counts[$type]['held'] = isset(self::HELD_BY[$table])
+                ? $counts[$type]['due'] - $this->notHeld($due(), $table, $cutoff)->count()
+                : 0;
+            $counts[$type]['waiting'] = $due()->whereIn($table.'.patient_id', $this->restoringPatients())->count();
+            $counts[$type]['purgeable'] = $this->purgeable($table, $cutoff, $patientId)->count();
+            if ($dryRun) {
+                continue;
+            }
+
+            $afterId = 0;
+            while ($remaining > 0) {
+                $ids = $this->purgeable($table, $cutoff, $patientId)->where($table.'.id', '>', $afterId)
+                    ->orderBy($table.'.id')->limit(min(self::CHUNK, $remaining))->pluck($table.'.id')->map(static fn (mixed $id): int => (int) $id)->all();
+                if ($ids === []) {
+                    break;
+                }
+                foreach ($ids as $id) {
+                    $afterId = $id;
+                    $outcome = $this->purgeOne($type, $id, $cutoff);
+                    if (is_int($outcome)) {
+                        // Purged, with this many entries of a log.
+                        $remaining--;
+                        $counts[$type]['purged']++;
+                        $counts['health-log-entries']['purged'] += $outcome;
+                    } elseif ($outcome === self::FAILED) {
+                        $counts[$type]['failed']++;
+                    } elseif ($outcome === self::HELD) {
+                        // Held only once re-read: a document whose object another row names.
+                        $counts[$type]['held']++;
+                    }
+                }
+            }
+        }
+
+        return $counts;
+    }
+
+    /** @return class-string<Model> */
+    public static function model(string $type): string
+    {
+        return AgentRecordSearchCatalog::definition($type)['model'];
+    }
+
+    public static function table(string $type): string
+    {
+        $model = self::model($type);
+
+        return (new $model)->getTable();
+    }
+
+    /** Soft-deleted before the cutoff. */
+    private function due(string $table, Carbon $cutoff, ?int $patientId): Builder
+    {
+        $query = DB::table($table)->whereNotNull($table.'.deleted_at')->where($table.'.deleted_at', '<=', $cutoff);
+        if ($patientId !== null) {
+            $query->where($table.'.patient_id', $patientId);
+        }
+
+        return $query;
+    }
+
+    private function purgeable(string $table, Carbon $cutoff, ?int $patientId): Builder
+    {
+        return $this->notHeld($this->due($table, $cutoff, $patientId), $table, $cutoff)
+            ->whereNotIn($table.'.patient_id', $this->restoringPatients());
+    }
+
+    /** No record that stands, or is not yet due, names it through HELD_BY. */
+    private function notHeld(Builder $query, string $table, Carbon $cutoff): Builder
+    {
+        foreach (self::HELD_BY[$table] ?? [] as [$child, $column]) {
+            $query->whereNotExists(static fn (Builder $children) => $children->selectRaw('1')->from($child)
+                ->whereColumn($child.'.'.$column, $table.'.id')
+                ->where(static fn (Builder $live) => $live->whereNull($child.'.deleted_at')->orWhere($child.'.deleted_at', '>', $cutoff)));
+        }
+
+        return $query;
+    }
+
+    /** Patients a native restore is being previewed, confirmed or applied for. */
+    private function restoringPatients(): Builder
+    {
+        return DB::table('phr_native_restore_attempts')
+            ->select('target_patient_root_id')
+            ->whereNotNull('target_patient_root_id')
+            ->where(static function (Builder $active): void {
+                $active->whereIn('status', [
+                    PhrNativeRestoreAttempt::STATUS_PENDING,
+                    PhrNativeRestoreAttempt::STATUS_PROCESSING,
+                    PhrNativeRestoreAttempt::STATUS_FINALIZING,
+                ])->orWhere(static function (Builder $preview): void {
+                    $preview->whereIn('status', [PhrNativeRestoreAttempt::STATUS_PREVIEW_PROCESSING, PhrNativeRestoreAttempt::STATUS_PREVIEW_READY])
+                        ->where('expires_at', '>', now());
+                });
+            });
+    }
+
+    /**
+     * One record, in its own transaction.
+     *
+     * @return int|string the number of a log's entries purged with it, or why it was not purged
+     */
+    private function purgeOne(string $type, int $id, Carbon $cutoff): int|string
+    {
+        $table = self::table($type);
+        try {
+            return DB::transaction(function () use ($type, $table, $id, $cutoff): int|string {
+                $listed = DB::table($table)->where('id', $id)->first($type === 'health-log-entries' ? ['patient_id', 'health_log_id'] : ['patient_id']);
+                $patient = $listed === null ? null : PhrPatient::query()->find((int) $listed->patient_id);
+                if ($patient === null) {
+                    return self::SKIPPED;
+                }
+                // The patient first, as a native restore does, then the record (an entry's log before it).
+                PhrRowLock::refresh($patient);
+                if ($this->restoringPatients()->where('target_patient_root_id', $patient->id)->exists()) {
+                    return self::SKIPPED;
+                }
+                if ($type === 'health-log-entries') {
+                    DB::table('phr_health_logs')->where('id', (int) $listed->health_log_id)->where('patient_id', $patient->id)->lockForUpdate()->first(['id']);
+                }
+                // Deleted, so locked by key: PhrRowLock refuses deleted rows by design.
+                $row = DB::table($table)->where('id', $id)->where('patient_id', $patient->id)
+                    ->whereNotNull('deleted_at')->where('deleted_at', '<=', $cutoff)->lockForUpdate()->first();
+                if ($row === null) {
+                    return self::SKIPPED;
+                }
+                if (! $this->notHeld(DB::table($table)->where($table.'.id', $id), $table, $cutoff)->exists()) {
+                    return self::HELD;
+                }
+                if ($table === 'phr_documents' && ! $this->deleteDocumentObjects($row)) {
+                    return self::HELD;
+                }
+
+                $alsoPurged = $table === 'phr_health_logs'
+                    ? DB::table('phr_health_log_entries')->where('health_log_id', $id)->get(['id', 'deleted_at'])->all()
+                    : [];
+                $this->deleteDependents($table, $id);
+                if ($table === 'phr_documents') {
+                    // As a document's own hard delete does: an EOB read from it shows its source gone.
+                    DB::table('phr_eobs')->where('source_document_id', $id)->update(['updated_at' => now()]);
+                }
+                DB::table($table)->where('id', $id)->delete();
+
+                $ledger = [$this->ledgerRow((int) $patient->id, $type, $id, $row->deleted_at)];
+                foreach ($alsoPurged as $entry) {
+                    $ledger[] = $this->ledgerRow((int) $patient->id, 'health-log-entries', (int) $entry->id, $entry->deleted_at);
+                }
+                DB::table('phr_purged_records')->insert($ledger);
+
+                return count($alsoPurged);
+            }, 3);
+        } catch (Throwable) {
+            return self::FAILED;
+        }
+    }
+
+    /**
+     * The document's object, and a blob migration's legacy copy of it, deleted and confirmed
+     * gone; false (nothing deleted) when another row names one of the keys. Throws when an
+     * object cannot be confirmed gone, so the row stays for the next run.
+     */
+    private function deleteDocumentObjects(object $document): bool
+    {
+        $id = (int) $document->id;
+        $migrations = DB::table('phr_blob_migrations')->where('reference_table', 'phr_documents')->where('reference_id', $id)->orderBy('id')->lockForUpdate()->get();
+        $keys = [];
+        if (is_string($document->storage_path) && $document->storage_path !== '') {
+            $keys[] = $document->storage_path;
+        }
+        foreach ($migrations as $migration) {
+            if ($migration->legacy_deleted_at === null) {
+                $keys[] = (string) $migration->source_key;
+                $keys[] = (string) $migration->destination_key;
+            }
+        }
+        $keys = array_values(array_unique(array_filter($keys, static fn (string $key): bool => $key !== '')));
+
+        $references = PhrStorageMap::references();
+        $except = ['phr_documents' => [$id], 'phr_blob_migrations' => $migrations->pluck('id')->map(static fn (mixed $value): int => (int) $value)->all()];
+        foreach ($keys as $key) {
+            if ($references->referencedOutside($key, $except)) {
+                return false;
+            }
+        }
+        // Read paths pin the documents disk rather than trusting the row (PhrDocument::STORAGE_DISK).
+        $disk = Storage::disk(PhrDocument::STORAGE_DISK);
+        foreach ($keys as $key) {
+            $disk->delete($key);
+            if ($disk->exists($key)) {
+                throw new RuntimeException('A purged document object is still stored.');
+            }
+        }
+        DB::table('phr_blob_migrations')->whereIn('id', $except['phr_blob_migrations'])->delete();
+
+        return true;
+    }
+
+    private function deleteDependents(string $table, int $id): void
+    {
+        if ($table === 'phr_eobs') {
+            // A fill's link to one of the claim's lines, and the lines of its correction history.
+            DB::table('phr_medication_fill_evidence')
+                ->whereIn('eob_line_id', static fn (Builder $lines) => $lines->select('id')->from('phr_eob_lines')->where('eob_id', $id))
+                ->delete();
+            DB::table('phr_eob_correction_lines')
+                ->whereIn('correction_id', static fn (Builder $corrections) => $corrections->select('id')->from('phr_eob_corrections')->where('eob_id', $id))
+                ->delete();
+        }
+        if ($table === 'phr_documents') {
+            // Evidence that a fill was also read from this document, and nothing else.
+            DB::table('phr_medication_fill_evidence')->where('document_id', $id)->whereNull('eob_line_id')->delete();
+        }
+        foreach (self::DEPENDENTS[$table] ?? [] as [$child, $column]) {
+            DB::table($child)->where($column, $id)->delete();
+        }
+    }
+
+    /** @return array{patient_id: int, resource_type: string, record_id: int, deleted_at: mixed, purged_at: Carbon} */
+    private function ledgerRow(int $patientId, string $type, int $id, mixed $deletedAt): array
+    {
+        return ['patient_id' => $patientId, 'resource_type' => $type, 'record_id' => $id, 'deleted_at' => $deletedAt, 'purged_at' => now()];
+    }
+}

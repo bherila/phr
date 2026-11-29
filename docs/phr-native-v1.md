@@ -194,6 +194,10 @@ relationship difference fails closed.
 ## Deliberate boundaries
 
 - Soft-deleted documents are included with `deleted_at` and any source bytes preserved.
+  Soft-deleted rows restore deleted, as they were. Once the deleted-record purge (#469) runs
+  after a completed restore, any of them deleted longer ago than
+  `PHR_DELETED_RECORD_RETENTION_DAYS` is removed for good, so an older archive never brings
+  back a record the purge has removed; `phr_purged_records` is not archived.
 - Generated interoperability exports and native backup rows are excluded as reproducible
   operational output.
 - Derived DICOM volume caches are excluded because they can be rebuilt from original

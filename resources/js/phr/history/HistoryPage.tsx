@@ -234,6 +234,7 @@ function DeletedRecordsSection({ patientId, onRestored }: SectionProps): ReactEl
   return (
     <section aria-label="Deleted records" className="flex flex-col gap-3">
       {error ? <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+      {result ? <p className="text-xs text-muted-foreground">{retentionNote(result.retention_days)}</p> : null}
       {!loading && records.length === 0 && !error ? <p className="text-sm text-muted-foreground">Nothing has been deleted from this patient.</p> : null}
       <ul className="flex flex-col gap-2" aria-label="Deleted records list">
         {records.map((record) => {
@@ -253,6 +254,7 @@ function DeletedRecordsSection({ patientId, onRestored }: SectionProps): ReactEl
                   Deleted {formatInstant(record.deleted_at)} by {record.deleted_by.kind === 'app' ? appName(record.deleted_by.name) : 'a person in PHR'}
                   {record.entries_deleted_with ? ` · with ${record.entries_deleted_with} entr${record.entries_deleted_with === 1 ? 'y' : 'ies'}` : ''}
                 </p>
+                {record.purge_at && blocked === null ? <p className="text-xs text-muted-foreground">Removed for good {formatInstant(record.purge_at)} unless restored</p> : null}
                 {blocked ? <p className="text-xs text-muted-foreground">{blocked}</p> : null}
               </div>
               <Button
@@ -273,4 +275,11 @@ function DeletedRecordsSection({ patientId, onRestored }: SectionProps): ReactEl
       {result?.truncated ? <p className="text-xs text-muted-foreground">Showing the {result.limit} most recently deleted records.</p> : null}
     </section>
   )
+}
+
+/** How long a deleted record can still be restored (#469). */
+function retentionNote(days: number): string {
+  return days > 0
+    ? `Deleted records are kept for ${days} day${days === 1 ? '' : 's'}, then removed for good with their files.`
+    : 'Deleted records are kept until you restore them.'
 }

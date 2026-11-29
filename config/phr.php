@@ -63,6 +63,12 @@ return [
         EhiEncounterMapping::class,
     ],
     'documents_retention_days' => (int) env('PHR_DOCUMENTS_RETENTION_DAYS', 30),
+    // Soft-deleted health records (#469) are kept this many days after their delete, so
+    // the delete can be undone, then removed for good by phr:deleted-records:purge with
+    // their dependent rows and stored files. 0 keeps them indefinitely.
+    'deleted_record_retention_days' => max(0, (int) env('PHR_DELETED_RECORD_RETENTION_DAYS', 30)),
+    // At most this many records are removed per run; a longer backlog takes several runs.
+    'deleted_record_purge_max_per_run' => max(1, (int) env('PHR_DELETED_RECORD_PURGE_MAX_PER_RUN', 2000)),
     // A migrated reference keeps its verified legacy object until a separate,
     // explicit cleanup phase runs after this rollback window.
     'blob_migration_rollback_days' => max(1, (int) env('PHR_BLOB_MIGRATION_ROLLBACK_DAYS', 30)),
