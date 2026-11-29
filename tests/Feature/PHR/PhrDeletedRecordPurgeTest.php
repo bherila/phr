@@ -642,6 +642,33 @@ final class PhrDeletedRecordPurgeTest extends TestCase
     }
 
     /**
+     * A backup taken between two purges that both moved a fill holds the fill as the first
+     * purge left it: the restore matches it one step back through the purge's moves, not
+     * only at the start of the run (#481 review).
+     */
+    public function test_a_backup_taken_between_two_purges_restores_over_a_fill_both_moved(): void
+    {
+        $fill = $this->record('medication-fills', null);
+        $first = $this->record('documents', now()->subDays(32));
+        $second = $this->record('documents', now()->subDays(31));
+        $this->evidence($fill, ['document_id' => $first, 'source_kind' => 'receipt']);
+        $this->evidence($fill, ['document_id' => $second, 'source_kind' => 'label']);
+        $this->evidence($fill, ['source_kind' => 'statement']);
+        $this->travel(1)->hours();
+        app(PhrDeletedRecordPurger::class)->run(limit: 1);
+        $this->assertSame(1, DB::table('phr_purged_records')->where('resource_type', 'documents')->count());
+        $archive = $this->archiveCopy();
+        $this->travel(1)->hours();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertSame(2, DB::table('phr_purged_records')->where('resource_type', 'documents')->count());
+
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fills']);
+        $this->assertSame(['statement'], DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->pluck('source_kind')->all());
+    }
+
+    /**
      * A purge's change is discounted only as the purge left the row (#480): an EOB a person
      * changed after the backup still conflicts, whether the edit came before the purge or
      * after it, and so does one whose source a person removed before the document was purged.

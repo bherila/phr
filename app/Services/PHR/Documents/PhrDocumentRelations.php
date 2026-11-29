@@ -9,6 +9,7 @@ use App\Services\AgentApi\AgentRecordChangeRecorder;
 use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrRowLock;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 
@@ -63,7 +64,7 @@ final class PhrDocumentRelations
     /** @param  array{document_id: int, relation: string}|null  $relatesTo */
     private function write(PhrDocument $document, ?array $relatesTo): bool
     {
-        $current = PhrDocumentRelation::query()->where('document_id', $document->id)->first();
+        $current = self::currentRelation((int) $document->id);
         if ($relatesTo === null) {
             if ($current === null) {
                 return false;
@@ -108,7 +109,7 @@ final class PhrDocumentRelations
             $targetId = null;
         }
         $reference = mb_substr($reference, 0, 255);
-        $current = PhrDocumentRelation::query()->where('document_id', $document->id)->first();
+        $current = self::currentRelation((int) $document->id);
         if ($current !== null && $current->relation === $relation && $current->related_reference === $reference
             && ($current->related_document_id === $targetId || ($targetId === null && $current->related_document_id !== null))) {
             // Unchanged, or resolved earlier and not contradicted now.
@@ -132,7 +133,10 @@ final class PhrDocumentRelations
     public function resolvePending(int $patientId, string $importSource, callable $externalIdFor): int
     {
         return DB::transaction(function () use ($patientId, $importSource, $externalIdFor): int {
-            $patient = PhrPatient::query()->find($patientId);
+            // The patient's lock is this transaction's first read: on MariaDB/MySQL a plain read
+            // first would fix a REPEATABLE READ snapshot from before another request's link
+            // committed, and the walk below would still see the old graph.
+            $patient = PhrPatient::query()->whereKey($patientId)->lockForUpdate()->first();
             if (! $patient instanceof PhrPatient) {
                 return 0;
             }
@@ -146,7 +150,8 @@ final class PhrDocumentRelations
     private function resolvePendingLocked(int $patientId, string $importSource, callable $externalIdFor): int
     {
         $resolved = 0;
-        $pending = PhrDocumentRelation::query()->where('patient_id', $patientId)->whereNull('related_document_id')->whereNotNull('related_reference')->get();
+        $pending = PhrDocumentRelation::query()->where('patient_id', $patientId)->whereNull('related_document_id')->whereNotNull('related_reference')
+            ->orderBy('id')->lockForUpdate()->get();
         foreach ($pending as $relation) {
             $externalId = $externalIdFor((string) $relation->related_reference);
             if ($externalId === null) {
@@ -276,10 +281,28 @@ final class PhrDocumentRelations
                 return false;
             }
             $seen[$next] = true;
-            $related = PhrDocumentRelation::query()->where('document_id', $next)->value('related_document_id');
+            $related = self::currentRelation($next)?->related_document_id;
             $next = $related === null ? null : (int) $related;
         }
 
         return true;
+    }
+
+    /**
+     * A document's relation row as last committed, read with a lock. The patient's lock
+     * serializes every link write, but on MariaDB/MySQL a plain read inside a transaction
+     * returns that transaction's REPEATABLE READ snapshot, which a caller's earlier read
+     * may have fixed before the lock was taken. A locking read always sees the latest
+     * committed row, so the loop check and the write decide on the graph as it now is.
+     */
+    public static function currentRelation(int $documentId): ?PhrDocumentRelation
+    {
+        return self::currentRelationQuery($documentId)->first();
+    }
+
+    /** @return Builder<PhrDocumentRelation> */
+    public static function currentRelationQuery(int $documentId): Builder
+    {
+        return PhrDocumentRelation::query()->where('document_id', $documentId)->lockForUpdate();
     }
 }

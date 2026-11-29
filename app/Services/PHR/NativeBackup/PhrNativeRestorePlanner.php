@@ -222,8 +222,14 @@ final class PhrNativeRestorePlanner
                                     if (! $matches) {
                                         // The purge may have moved the row since (#480): compared as it
                                         // was before, it may still be the archived record.
-                                        $beforePurge = $this->beforePurgeTouches((int) $targetPatientId, $table, $recordId, $projected, $current);
-                                        $matches = $beforePurge !== null && $this->matches($beforePurge, $record, $toPurged);
+                                        // Each step back through the purge's moves is a time a backup may
+                                        // have been taken: a backup between two purges holds a middle one.
+                                        foreach ($this->beforePurgeTouches((int) $targetPatientId, $table, $recordId, $projected, $current) as $beforePurge) {
+                                            if ($this->matches($beforePurge, $record, $toPurged)) {
+                                                $matches = true;
+                                                break;
+                                            }
+                                        }
                                     }
                                     $action = $matches ? 'skip' : 'block';
                                     if ($action === 'block') {
@@ -340,8 +346,10 @@ final class PhrNativeRestorePlanner
     }
 
     /**
-     * The current row's projection with its updated_at as it was before the deleted-record
-     * purge moved it (phr_purge_touches, #480), or null when the purge did not move it last.
+     * The current row's projection with its updated_at as it was before each of the
+     * deleted-record purge's moves (phr_purge_touches, #480), newest first: one projection per
+     * step back through an unbroken run of the purge's moves, none when the purge did not move
+     * the row last. A backup taken between two purges holds the updated_at of a middle step.
      *
      * The purge records each standing row it moves (an EOB whose source document it purged,
      * a fill whose document evidence it purged) with the updated_at before and after, and
@@ -352,31 +360,29 @@ final class PhrNativeRestorePlanner
      * still conflicts, and so does a source a person removed (the purge then moved nothing).
      *
      * @param  array<string, mixed>  $projected
-     * @return array<string, mixed>|null
+     * @return list<array<string, mixed>>
      */
-    private function beforePurgeTouches(int $patientId, string $table, int $recordId, array $projected, \stdClass $current): ?array
+    private function beforePurgeTouches(int $patientId, string $table, int $recordId, array $projected, \stdClass $current): array
     {
         if ($patientId < 1 || ! property_exists($current, 'updated_at') || ! array_key_exists('updated_at', $projected['attributes'])) {
-            return null;
+            return [];
         }
         $touches = DB::table('phr_purge_touches')->where('patient_id', $patientId)->where('record_table', $table)->where('record_id', $recordId)
             ->orderByDesc('id')->get(['updated_at_before', 'updated_at_after']);
+        $codec = new PhrNativeRecordCodec;
+        $steps = [];
         $at = $current->updated_at;
-        $moved = false;
         foreach ($touches as $touch) {
             if ($at === null || ! Carbon::parse((string) $at)->equalTo(Carbon::parse((string) $touch->updated_at_after))) {
                 break;
             }
             $at = $touch->updated_at_before;
-            $moved = true;
+            $attributes = $projected['attributes'];
+            $attributes['updated_at'] = $codec->encodeValue($table, 'updated_at', $at);
+            $steps[] = $codec->record((string) $projected['nativeId'], $attributes, $projected['relationships']);
         }
-        if (! $moved) {
-            return null;
-        }
-        $attributes = $projected['attributes'];
-        $attributes['updated_at'] = (new PhrNativeRecordCodec)->encodeValue($table, 'updated_at', $at);
 
-        return (new PhrNativeRecordCodec)->record((string) $projected['nativeId'], $attributes, $projected['relationships']);
+        return $steps;
     }
 
     /**

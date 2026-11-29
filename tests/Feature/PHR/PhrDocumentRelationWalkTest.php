@@ -30,6 +30,23 @@ final class PhrDocumentRelationWalkTest extends TestCase
         ]);
     }
 
+    /**
+     * The walk and the writes read relation rows with a lock (#481 review). On MariaDB/MySQL a
+     * plain read in a transaction returns its REPEATABLE READ snapshot, which a read before the
+     * patient's lock may have fixed, so the loop check could miss another request's committed
+     * link. A locking read always sees the latest committed row. SQLite has no such snapshot
+     * and ignores FOR UPDATE, so this checks the reads are built as locking reads.
+     */
+    public function test_the_relation_graph_is_read_with_locking_reads(): void
+    {
+        $this->assertTrue(PhrDocumentRelations::currentRelationQuery(1)->getQuery()->lock);
+
+        $source = (string) file_get_contents(app_path('Services/PHR/Documents/PhrDocumentRelations.php'));
+        $this->assertStringNotContainsString("PhrDocumentRelation::query()->where('document_id', \$next)->value(", $source);
+        $this->assertStringNotContainsString("PhrDocumentRelation::query()->where('document_id', \$document->id)->first()", $source);
+        $this->assertStringContainsString('PhrPatient::query()->whereKey($patientId)->lockForUpdate()->first()', $source, 'resolvePending takes the patient lock as its first read.');
+    }
+
     public function test_a_loop_already_stored_ends_the_walk_and_refuses_the_link(): void
     {
         [$source, $second, $third] = [$this->document('Synthetic A'), $this->document('Synthetic B'), $this->document('Synthetic C')];
