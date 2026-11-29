@@ -38,7 +38,8 @@ case "${2:-}" in
             'genai:requeue-stale' \
             'phr:dicom:gc' \
             'phr:exports:purge' \
-            'phr:native-backups:purge'
+            'phr:native-backups:purge' \
+            'phr:deleted-records:purge' | grep -Fxv "${PHR_TEST_SCHEDULE_OMIT:-none}"
         ;;
     config:show)
         printf 'queue.default ................................ database\n'
@@ -107,6 +108,13 @@ fi
 reset_caches
 if PHR_TEST_ROUTE_LIST='[]' "$verifier" "$candidate_path" "$fake_php" "$stable_path" >/dev/null 2>&1; then
     echo 'Expected an empty route cache to fail.' >&2
+    exit 1
+fi
+reset_caches
+
+# A schedule without the deleted-record purge (#469) fails.
+if PHR_TEST_SCHEDULE_OMIT='phr:deleted-records:purge' "$verifier" "$candidate_path" "$fake_php" "$stable_path" >/dev/null 2>&1; then
+    echo 'Expected a schedule missing phr:deleted-records:purge to fail.' >&2
     exit 1
 fi
 reset_caches

@@ -211,6 +211,41 @@ class BlobReferences
     }
 
     /**
+     * Whether any mapped row other than the excepted ones references this exact key, or a
+     * prefix of it: before a row's own object is deleted for good, so bytes another row
+     * still names are never removed with it (#469). Soft-deleted rows count, as everywhere.
+     *
+     * @param  array<string, list<int>>  $exceptIds  table => ids of the rows letting go of the key
+     */
+    public function referencedOutside(string $storageKey, array $exceptIds): bool
+    {
+        foreach ($this->references as $reference) {
+            if (! $this->exists($reference)) {
+                continue;
+            }
+            $query = DB::table($reference->table)->whereNotNull($reference->column)->where($reference->column, '!=', '');
+            $this->applyConditions($query, $reference);
+            if (($exceptIds[$reference->table] ?? []) !== []) {
+                $query->whereNotIn('id', $exceptIds[$reference->table]);
+            }
+            if (! $reference->isPrefix) {
+                if ($query->where($reference->column, $storageKey)->exists()) {
+                    return true;
+                }
+
+                continue;
+            }
+            foreach ($query->pluck($reference->column) as $prefix) {
+                if (str_starts_with($storageKey, rtrim((string) $prefix, '/').'/')) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Tolerate a column that has not been migrated yet rather than aborting the sweep.
      *
      * Erring toward "referenced" is the safe direction: a missing table contributes no

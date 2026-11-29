@@ -191,6 +191,17 @@ on both storage kinds. The hourly and daily collectors (`phr:dicom:gc`,
 `phr:document-uploads:gc`, `phr:exports:purge`, `phr:native-backups:purge`,
 `phr:native-restores:purge`, `phr:ehi-uploads:purge`) run from the schedule as before.
 
+`phr:deleted-records:purge` (daily) removes for good the health records deleted longer ago
+than `PHR_DELETED_RECORD_RETENTION_DAYS` (30 by default; 0 keeps them indefinitely), and a
+deleted document's object with its row, through `Storage` on whichever store is in use. A
+blob migration's legacy copy of that document goes too. The object is deleted and confirmed
+gone before the row, inside the record's transaction, so a run that stops in between leaves
+a deleted row whose object is missing, and the next run finishes it; `phr:storage:verify`
+reports such a row as `missing` until then. An object another row still names (any column
+in `PhrStorageMap`) is never deleted: its document is held and counted. `--dry-run` counts
+what is due per type and changes nothing. See `docs/agent-api-security.md` for what goes
+with each record.
+
 ## Uploads
 
 | Upload | Unset or `local` | `s3` |

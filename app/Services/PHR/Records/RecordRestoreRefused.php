@@ -22,6 +22,12 @@ final class RecordRestoreRefused extends ConflictHttpException
     /** The entry's health log is deleted: restore the log, which brings back the entries deleted with it. */
     public const string PARENT_DELETED = 'parent_deleted';
 
+    /**
+     * Deleted longer ago than PHR_DELETED_RECORD_RETENTION_DAYS (#469): removed for good, or
+     * due and about to be. Neither comes back.
+     */
+    public const string PURGED = 'purged';
+
     public function __construct(public readonly string $reason, string $message)
     {
         parent::__construct($message);

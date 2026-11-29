@@ -71,6 +71,10 @@ final class UptimeJobCatalog
                 'label' => 'Connected app change log retention',
                 'stale_after_seconds' => 26 * 60 * 60,
             ],
+            'phr:deleted-records:purge' => [
+                'label' => 'Deleted health record purge',
+                'stale_after_seconds' => 26 * 60 * 60,
+            ],
         ];
     }
 
@@ -89,6 +93,7 @@ final class UptimeJobCatalog
             'phr:agent-api:prune-audits' => 'phr:agent-api:prune-audits',
             'phr:agent-api:prune-oauth-credentials' => 'phr:agent-api:prune-oauth-credentials',
             'phr:agent-api:prune-record-changes' => 'phr:agent-api:prune-record-changes',
+            'phr:deleted-records:purge' => 'phr:deleted-records:purge',
         ];
     }
 

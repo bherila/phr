@@ -10,6 +10,7 @@ use App\Services\PHR\Records\PhrRecordRestoreService;
 use App\Services\PHR\Records\RecordRestoreRefused;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
+use App\Support\PHR\PhrDeletedRecordRetention;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletingScope;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -87,22 +88,34 @@ final class RecordHistoryController extends Controller
             /** @var Model $record */
             $record = $row['record'];
             $deleter = $deleters->get($tombstones[$index]);
+            $deletedAt = $record->getRawOriginal('deleted_at');
             $records[] = [
                 'resource_type' => $row['type'],
                 'id' => (int) $record->getKey(),
                 'label' => $this->label($row['type'], $record),
-                'deleted_at' => Carbon::parse((string) $record->getRawOriginal('deleted_at'))->toIso8601String(),
+                'deleted_at' => Carbon::parse((string) $deletedAt)->toIso8601String(),
+                // When phr:deleted-records:purge removes it for good (#469); null while the purge is off.
+                'purge_at' => PhrDeletedRecordRetention::purgeAt($deletedAt)?->toIso8601String(),
                 'deleted_by' => $deleter instanceof PhrAgentRecordChange
                     ? ['kind' => 'app', 'name' => $deleter->client_name, 'client_id' => $deleter->oauth_client_id]
                     : ['kind' => 'person', 'name' => null, 'client_id' => null],
                 'version' => $tombstones[$index],
                 'health_log_id' => $row['type'] === 'health-log-entries' ? (int) $record->getAttribute('health_log_id') : null,
                 'entries_deleted_with' => $row['type'] === 'health-logs' ? ($entriesWithLog[(int) $record->getKey()] ?? 0) : null,
-                'blocked_reason' => $row['type'] === 'health-log-entries' && $record->getAttribute('log_deleted') ? RecordRestoreRefused::PARENT_DELETED : null,
+                'blocked_reason' => match (true) {
+                    $row['type'] === 'health-log-entries' && (bool) $record->getAttribute('log_deleted') => RecordRestoreRefused::PARENT_DELETED,
+                    PhrDeletedRecordRetention::isDue($deletedAt) => RecordRestoreRefused::PURGED,
+                    default => null,
+                },
             ];
         }
 
-        return response()->json(['records' => $records, 'truncated' => $truncated, 'limit' => self::DELETED_LIMIT]);
+        return response()->json([
+            'records' => $records,
+            'truncated' => $truncated,
+            'limit' => self::DELETED_LIMIT,
+            'retention_days' => PhrDeletedRecordRetention::days(),
+        ]);
     }
 
     /** A person's restore from the page: the record as it is deleted now, or the version they saw. */

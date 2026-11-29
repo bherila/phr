@@ -105,7 +105,8 @@ for expected_command in \
     'genai:requeue-stale' \
     'phr:dicom:gc' \
     'phr:exports:purge' \
-    'phr:native-backups:purge'
+    'phr:native-backups:purge' \
+    'phr:deleted-records:purge'
 do
     if ! grep -Fq "$expected_command" <<<"$schedule_output"; then
         echo "Laravel schedule is missing ${expected_command}." >&2

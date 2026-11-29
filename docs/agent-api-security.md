@@ -366,6 +366,43 @@ changing nothing: `name_reserved`, `external_id_taken`, `duplicate_file`, or
 `unchanged`. People who can edit the patient restore from its History page, which also
 lists the change rows; the browser restore is not itself recorded as an app's change.
 
+#### Purging deleted records (#469)
+
+A deleted record is restorable only for `PHR_DELETED_RECORD_RETENTION_DAYS` (30 by default)
+after its delete. `phr:deleted-records:purge` (daily, through the uptime wrapper) then
+removes it for good: the row, and the rows that exist only for it (an EOB's lines,
+correction history and visit and procedure links; a document's addendum link, encounter and
+EHI evidence links, its stored object and any blob migration copy; a fill's evidence; a
+log's entries; a visit's encounter, care team, DICOM and episode links; the other records'
+encounter and EHI links), plus a standing fill's evidence row that linked it to a purged
+claim line or document. Every type `changes.list` follows is covered, children first. 0
+turns it off.
+
+- Each record goes in its own transaction, after its patient row and then the record are
+  locked and re-read: one restored since it was listed is left alone, and a patient whose
+  native restore is being previewed, queued or applied is skipped until it finishes.
+- A record is held while removing it would remove or change a record that stands or was
+  deleted within the window: a medication a transition or a fill names, a visit a
+  transition names, a log with such an entry. Pointers from standing records (an EOB's
+  source document, an addendum's original, a fill evidence row's related fill) are cleared
+  by their foreign keys, as for any hard delete, and an EOB whose source document goes moves
+  its `updated_at` so a syncing client sees it.
+- At most `PHR_DELETED_RECORD_PURGE_MAX_PER_RUN` (2000) records go per run. Each run logs
+  counts per type (due, purged, held, waiting for a restore, failed) and nothing else.
+- A purged record leaves a row in `phr_purged_records` (patient, type, id, when it was
+  deleted and purged). `records.restore` and the History page refuse it with 409 and reason
+  `purged`, and so they do a record that is due but not yet reached. The Deleted records
+  page shows when each record will be removed (`purge_at`).
+- The connected-app change log keeps its rows, which name the record by type and id, and
+  the record's native identity is kept, as for any record-level delete.
+- `changes.list` reports a tombstone only while the record is stored: a client that syncs
+  less often than the window misses the delete of a record purged in between and should
+  re-read in full.
+- A native backup holds the rows it held. Restoring one written before a purge brings a
+  record deleted longer ago than the window back as the archive held it, deleted, and the
+  restore purges that patient's due records as soon as it completes: such a record is never
+  restorable, so it is never resurrected.
+
 `changes.list`, `records.search` and `timeline.list` follow EOBs, medication transitions,
 health logs and health log entries as well as the clinical types; `resource_type` takes
 at most as many types as there are.

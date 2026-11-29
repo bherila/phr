@@ -1,0 +1,554 @@
+<?php
+
+namespace Tests\Feature\PHR;
+
+use App\Models\PhrDocument;
+use App\Models\PhrNativeRestoreAttempt;
+use App\Models\PhrPatient;
+use App\Models\PhrPatientUserAccess;
+use App\Models\User;
+use App\Services\PHR\NativeBackup\PhrNativeBackupService;
+use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
+use App\Services\PHR\Records\PhrDeletedRecordPurger;
+use App\Services\Uptime\UptimeJobCatalog;
+use App\Support\AgentApi\AgentRecordSearchCatalog;
+use App\Support\PHR\PhrReviewStatus;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\Response;
+use Tests\Support\UsesObjectStoreDisks;
+use Tests\TestCase;
+
+/**
+ * phr:deleted-records:purge (#469): records soft-deleted longer ago than
+ * PHR_DELETED_RECORD_RETENTION_DAYS (30) are removed for good, with the rows that exist
+ * only for them and a document's stored object; everything else is left as it was. Every
+ * value is synthetic.
+ */
+final class PhrDeletedRecordPurgeTest extends TestCase
+{
+    use RefreshDatabase;
+    use UsesObjectStoreDisks;
+
+    private User $owner;
+
+    private PhrPatient $patient;
+
+    private int $sequence = 0;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake(PhrDocument::STORAGE_DISK);
+        Storage::fake('phr_dicom');
+        Storage::fake('phr_exports');
+        Queue::fake();
+        $this->travelTo(Carbon::parse('2026-06-15 12:00:00'));
+        config(['phr.deleted_record_retention_days' => 30]);
+        $this->owner = $this->createUser();
+        $this->patient = $this->patientFor($this->owner);
+    }
+
+    public function test_every_type_changes_list_follows_is_purged_in_an_order_with_children_first(): void
+    {
+        $order = PhrDeletedRecordPurger::ORDER;
+        $types = AgentRecordSearchCatalog::ids();
+        sort($order);
+        sort($types);
+        $this->assertSame($types, $order);
+        $position = array_flip(PhrDeletedRecordPurger::ORDER);
+        $this->assertLessThan($position['health-logs'], $position['health-log-entries']);
+        $this->assertLessThan($position['medications'], $position['medication-transitions']);
+        $this->assertLessThan($position['medications'], $position['medication-fills']);
+        $this->assertLessThan($position['office-visits'], $position['medication-transitions']);
+    }
+
+    /**
+     * Every foreign key that cascades from a purged table is a row deleted with the record
+     * (DEPENDENTS) or a record that holds it (HELD_BY): nothing goes by a cascade nobody chose.
+     */
+    public function test_every_cascading_foreign_key_into_a_purged_table_is_accounted_for(): void
+    {
+        $purged = array_map(PhrDeletedRecordPurger::table(...), PhrDeletedRecordPurger::ORDER);
+        $missing = [];
+        foreach (collect(Schema::getTables())->pluck('name')->unique() as $child) {
+            foreach (Schema::getForeignKeys($child) as $key) {
+                $parent = (string) $key['foreign_table'];
+                if (! in_array($parent, $purged, true) || strtolower((string) $key['on_delete']) !== 'cascade') {
+                    continue;
+                }
+                $pair = [$child, (string) $key['columns'][0]];
+                if (! in_array($pair, PhrDeletedRecordPurger::DEPENDENTS[$parent] ?? [], true) && ! in_array($pair, PhrDeletedRecordPurger::HELD_BY[$parent] ?? [], true)) {
+                    $missing[] = "{$child}.{$pair[1]} -> {$parent}";
+                }
+            }
+        }
+        $this->assertSame([], $missing);
+    }
+
+    public function test_records_deleted_31_days_ago_are_purged_and_29_day_old_and_standing_records_are_untouched(): void
+    {
+        $records = [];
+        foreach (PhrDeletedRecordPurger::ORDER as $type) {
+            foreach (['old' => 31, 'recent' => 29, 'standing' => null] as $age => $days) {
+                $records[$type][$age] = $this->record($type, $days === null ? null : now()->subDays($days));
+            }
+        }
+        $change = DB::table('phr_agent_record_changes')->insertGetId([
+            'patient_id' => $this->patient->id, 'resource_type' => 'conditions', 'record_id' => $records['conditions']['old'], 'action' => 'deleted',
+            'oauth_client_id' => 'synthetic-client', 'created_at' => now()->subDays(31),
+        ]);
+        $before = $this->rowsOf($records, ['recent', 'standing']);
+        $log = Log::spy();
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        foreach ($records as $type => $ids) {
+            $this->assertFalse(DB::table(PhrDeletedRecordPurger::table($type))->where('id', $ids['old'])->exists(), "{$type} deleted 31 days ago is purged");
+            $this->assertTrue(DB::table('phr_purged_records')->where(['patient_id' => $this->patient->id, 'resource_type' => $type, 'record_id' => $ids['old']])->exists());
+        }
+        $this->assertEquals($before, $this->rowsOf($records, ['recent', 'standing']), 'Recent deletions and standing records are untouched.');
+        $this->assertTrue(DB::table('phr_agent_record_changes')->where('id', $change)->exists(), 'The change log keeps its rows.');
+        $logged = null;
+        $log->shouldHaveReceived('info')->withArgs(static function (string $message, array $context) use (&$logged): bool {
+            $logged = $context;
+
+            return $message === 'phr.deleted_records.purge';
+        });
+        $this->assertSame(1, $logged['conditions.purged'] ?? null);
+        $this->assertSame(16, $logged['purged'] ?? null);
+        foreach ($logged as $key => $value) {
+            $this->assertTrue(is_int($value) || is_bool($value), "{$key} is a count, never a value a record holds");
+        }
+
+        // A second run finds nothing to do.
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        // One of each type, and the log the old entry was deleted with.
+        $this->assertSame(count(PhrDeletedRecordPurger::ORDER) + 1, DB::table('phr_purged_records')->count());
+    }
+
+    public function test_dependent_rows_and_a_documents_object_go_with_the_record_and_standing_records_keep_theirs(): void
+    {
+        $old = now()->subDays(31);
+        $standingFill = $this->record('medication-fills', null);
+        $standingLab = $this->record('lab-results', null);
+        $standingEpisode = $this->record('episodes', null);
+
+        // A deleted claim with lines, a correction, links, and a person's link from a standing fill.
+        $eob = $this->record('eobs', $old);
+        $line = DB::table('phr_eob_lines')->insertGetId(['eob_id' => $eob, 'patient_id' => $this->patient->id, 'line_number' => 1, 'procedure_code' => '99213']);
+        $correction = DB::table('phr_eob_corrections')->insertGetId([
+            'patient_id' => $this->patient->id, 'eob_id' => $eob, 'ordinal' => 1, 'corrected_at' => '2026-05-01T00:00:00Z', 'previous_version' => 'v',
+            'actor_provenance' => '{}', 'client_provenance' => '{}', 'before_data' => '{}', 'after_data' => '{}',
+        ]);
+        DB::table('phr_eob_correction_lines')->insert(['patient_id' => $this->patient->id, 'correction_id' => $correction, 'side' => 'before', 'position' => 1, 'payload' => '{}']);
+        $this->evidence($standingFill, ['eob_line_id' => $line, 'source_kind' => 'eob']);
+
+        // A deleted document with its file, an addendum link, and a standing EOB read from it.
+        $document = $this->record('documents', $old);
+        $path = (string) DB::table('phr_documents')->where('id', $document)->value('storage_path');
+        $addendum = $this->record('documents', null);
+        DB::table('phr_document_relations')->insert(['patient_id' => $this->patient->id, 'document_id' => $document, 'related_document_id' => $addendum, 'relation' => 'addendum', 'created_at' => now(), 'updated_at' => now()]);
+        $this->evidence($standingFill, ['document_id' => $document, 'source_kind' => 'receipt']);
+        $standingEob = $this->record('eobs', null);
+        DB::table('phr_eobs')->where('id', $standingEob)->update(['source_document_id' => $document, 'updated_at' => now()->subDay()]);
+
+        // A deleted visit linked to a standing lab, a standing episode, the claim and the document.
+        $visit = $this->record('office-visits', $old);
+        $link = ['patient_id' => $this->patient->id, 'office_visit_id' => $visit, 'created_at' => now(), 'updated_at' => now()];
+        DB::table('phr_office_visit_lab_results')->insert([...$link, 'lab_result_id' => $standingLab]);
+        DB::table('phr_office_visit_eobs')->insert([...$link, 'eob_id' => $eob]);
+        DB::table('phr_office_visit_documents')->insert([...$link, 'document_id' => $document]);
+        DB::table('phr_episode_encounters')->insert([...$link, 'episode_id' => $standingEpisode]);
+
+        // A deleted log with its entries, and a deleted fill with its evidence.
+        $log = $this->record('health-logs', $old);
+        $entries = [$this->entry($log, $old), $this->entry($log, $old)];
+        $fill = $this->record('medication-fills', $old);
+        $this->evidence($fill, ['source_kind' => 'label']);
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertSame(0, DB::table('phr_eob_lines')->where('eob_id', $eob)->count());
+        $this->assertSame(0, DB::table('phr_eob_corrections')->where('eob_id', $eob)->count());
+        $this->assertSame(0, DB::table('phr_eob_correction_lines')->count());
+        $this->assertSame(0, DB::table('phr_medication_fill_evidence')->count(), 'Evidence of the claim, the document and the purged fill goes; the standing fill stays.');
+        $this->assertTrue(DB::table('phr_medication_fills')->where('id', $standingFill)->whereNull('deleted_at')->exists());
+        Storage::disk(PhrDocument::STORAGE_DISK)->assertMissing($path);
+        $this->assertSame(0, DB::table('phr_document_relations')->count());
+        $this->assertTrue(DB::table('phr_documents')->where('id', $addendum)->whereNull('deleted_at')->exists());
+        $standing = DB::table('phr_eobs')->where('id', $standingEob)->first();
+        $this->assertNull($standing->source_document_id, 'The standing EOB loses its pointer to the purged source');
+        $this->assertSame(now()->toDateTimeString(), Carbon::parse($standing->updated_at)->toDateTimeString(), 'and moves, so a syncing client sees it.');
+        foreach (['phr_office_visit_lab_results', 'phr_office_visit_eobs', 'phr_office_visit_documents', 'phr_episode_encounters'] as $table) {
+            $this->assertSame(0, DB::table($table)->count(), $table);
+        }
+        $this->assertTrue(DB::table('phr_lab_results')->where('id', $standingLab)->whereNull('deleted_at')->exists());
+        $this->assertTrue(DB::table('phr_episodes')->where('id', $standingEpisode)->whereNull('deleted_at')->exists());
+        $this->assertSame(0, DB::table('phr_health_log_entries')->whereIn('id', $entries)->count());
+        foreach ($entries as $entry) {
+            $this->assertTrue(DB::table('phr_purged_records')->where(['resource_type' => 'health-log-entries', 'record_id' => $entry])->exists());
+        }
+        if (DB::getDriverName() === 'sqlite') {
+            // MariaDB and PostgreSQL refuse a dangling key at write time; SQLite is asked.
+            $this->assertSame([], DB::select('PRAGMA foreign_key_check'));
+        }
+    }
+
+    public function test_a_record_a_standing_or_recently_deleted_record_still_names_is_held(): void
+    {
+        $old = now()->subDays(31);
+        $medication = $this->record('medications', $old);
+        $visit = $this->record('office-visits', $old);
+        $transition = $this->transition($visit, $medication, null);
+        $fillMedication = $this->record('medications', $old);
+        $fill = $this->record('medication-fills', now()->subDays(5));
+        DB::table('phr_medication_fills')->where('id', $fill)->update(['medication_id' => $fillMedication]);
+        $log = $this->record('health-logs', $old);
+        $entry = $this->entry($log, null);
+
+        $this->artisan('phr:deleted-records:purge', ['--dry-run' => true])->expectsOutputToContain('Dry run')->assertSuccessful();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        foreach (['phr_medications' => [$medication, $fillMedication], 'phr_office_visits' => [$visit], 'phr_health_logs' => [$log]] as $table => $ids) {
+            $this->assertSame(count($ids), DB::table($table)->whereIn('id', $ids)->count(), "{$table} is held");
+        }
+        $this->assertTrue(DB::table('phr_medication_transitions')->where('id', $transition)->whereNull('deleted_at')->exists());
+        $this->assertTrue(DB::table('phr_health_log_entries')->where('id', $entry)->whereNull('deleted_at')->exists());
+
+        // Once what named them is due too, one run takes the children, then the parents.
+        DB::table('phr_medication_transitions')->where('id', $transition)->update(['deleted_at' => $old]);
+        DB::table('phr_medication_fills')->where('id', $fill)->update(['deleted_at' => $old]);
+        DB::table('phr_health_log_entries')->where('id', $entry)->update(['deleted_at' => $old]);
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        foreach (['phr_medications' => [$medication, $fillMedication], 'phr_office_visits' => [$visit], 'phr_health_logs' => [$log], 'phr_medication_transitions' => [$transition], 'phr_medication_fills' => [$fill], 'phr_health_log_entries' => [$entry]] as $table => $ids) {
+            $this->assertSame(0, DB::table($table)->whereIn('id', $ids)->count(), "{$table} is purged");
+        }
+    }
+
+    public function test_a_dry_run_changes_nothing_and_prints_counts_per_type(): void
+    {
+        $condition = $this->record('conditions', now()->subDays(31));
+        $document = $this->record('documents', now()->subDays(40));
+        $path = (string) DB::table('phr_documents')->where('id', $document)->value('storage_path');
+        $this->record('allergies', now()->subDays(29));
+
+        $this->artisan('phr:deleted-records:purge', ['--dry-run' => true])
+            ->expectsTable(
+                ['Type', 'Due', 'Would purge', 'Held', 'Restore in progress', 'Failed'],
+                array_map(static fn (string $type): array => [$type, in_array($type, ['conditions', 'documents'], true) ? 1 : 0, in_array($type, ['conditions', 'documents'], true) ? 1 : 0, 0, 0, 0], PhrDeletedRecordPurger::ORDER),
+            )
+            ->expectsOutputToContain('Dry run: nothing was removed.')
+            ->assertSuccessful();
+
+        $this->assertTrue(DB::table('phr_conditions')->where('id', $condition)->exists());
+        $this->assertTrue(DB::table('phr_documents')->where('id', $document)->exists());
+        Storage::disk(PhrDocument::STORAGE_DISK)->assertExists($path);
+        $this->assertSame(0, DB::table('phr_purged_records')->count());
+    }
+
+    public function test_a_window_of_zero_keeps_deleted_records_indefinitely(): void
+    {
+        config(['phr.deleted_record_retention_days' => 0]);
+        $condition = $this->record('conditions', now()->subYears(3));
+
+        $this->artisan('phr:deleted-records:purge')->expectsOutputToContain('purge is off')->assertSuccessful();
+
+        $this->assertTrue(DB::table('phr_conditions')->where('id', $condition)->exists());
+        $this->actingAs($this->owner)->getJson("/api/phr/patients/{$this->patient->id}/deleted-records")
+            ->assertOk()->assertJsonPath('retention_days', 0)->assertJsonPath('records.0.purge_at', null)->assertJsonPath('records.0.blocked_reason', null);
+        $this->restore('conditions', $condition)->assertOk()->assertJsonPath('outcome', 'restored');
+    }
+
+    public function test_a_run_that_stops_between_the_object_delete_and_the_row_delete_is_finished_by_the_next(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $path = (string) DB::table('phr_documents')->where('id', $document)->value('storage_path');
+        $crashed = false;
+        DB::listen(static function (QueryExecuted $query) use (&$crashed): void {
+            if (! $crashed && str_starts_with(self::unquoted($query->sql), 'delete from phr_documents')) {
+                $crashed = true;
+                throw new RuntimeException('Synthetic crash after the object delete.');
+            }
+        });
+
+        $this->artisan('phr:deleted-records:purge')->assertFailed();
+        $this->assertTrue($crashed);
+        Storage::disk(PhrDocument::STORAGE_DISK)->assertMissing($path);
+        $this->assertTrue(DB::table('phr_documents')->where('id', $document)->exists(), 'The row outlives its object');
+        $this->assertSame(0, DB::table('phr_purged_records')->count());
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists(), 'and the next run, finding the object already gone, removes it.');
+        $this->assertSame(1, DB::table('phr_purged_records')->where('record_id', $document)->count());
+    }
+
+    public function test_a_document_object_on_an_object_store_and_its_legacy_migration_copy_are_deleted(): void
+    {
+        $this->useObjectStoreDisks();
+        $document = $this->record('documents', now()->subDays(31));
+        $path = (string) DB::table('phr_documents')->where('id', $document)->value('storage_path');
+        $legacy = 'phr/documents/'.Str::uuid()->toString().'/synthetic.pdf';
+        Storage::disk(PhrDocument::STORAGE_DISK)->put($legacy, '%PDF-1.4 synthetic legacy copy');
+        DB::table('phr_blob_migrations')->insert([
+            'patient_id' => $this->patient->id, 'artifact_class' => 'documents', 'storage_disk' => PhrDocument::STORAGE_DISK,
+            'reference_table' => 'phr_documents', 'reference_id' => $document, 'reference_column' => 'storage_path',
+            'source_key' => $legacy, 'destination_key' => $path, 'source_size_bytes' => 10, 'source_sha256' => str_repeat('a', 64),
+            'migrated_at' => now(), 'retain_until' => now()->addDays(30), 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->assertTrue(Storage::disk(PhrDocument::STORAGE_DISK)->exists($path));
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertFalse(Storage::disk(PhrDocument::STORAGE_DISK)->exists($path));
+        $this->assertFalse(Storage::disk(PhrDocument::STORAGE_DISK)->exists($legacy));
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists());
+        $this->assertSame(0, DB::table('phr_blob_migrations')->count());
+        $this->artisan('phr:storage:verify')->assertSuccessful();
+    }
+
+    public function test_an_object_another_row_names_is_kept_and_its_document_held(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $path = (string) DB::table('phr_documents')->where('id', $document)->value('storage_path');
+        $sharing = $this->record('documents', null);
+        DB::table('phr_documents')->where('id', $sharing)->update(['storage_path' => $path]);
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        Storage::disk(PhrDocument::STORAGE_DISK)->assertExists($path);
+        $this->assertTrue(DB::table('phr_documents')->where('id', $document)->exists());
+    }
+
+    public function test_a_patient_with_a_native_restore_in_progress_is_skipped(): void
+    {
+        $other = $this->patientFor($this->owner);
+        $waiting = $this->record('conditions', now()->subDays(31));
+        $elsewhere = $this->record('conditions', now()->subDays(31), $other);
+        $attempt = PhrNativeRestoreAttempt::query()->create([
+            'actor_user_id' => $this->owner->id, 'source_storage_disk' => 'phr_exports', 'source_file_size_bytes' => 1, 'uploaded_bytes' => 1,
+            'target_patient_root_id' => $this->patient->id, 'status' => PhrNativeRestoreAttempt::STATUS_PENDING, 'expires_at' => now()->addDay(),
+        ]);
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertTrue(DB::table('phr_conditions')->where('id', $waiting)->exists());
+        $this->assertFalse(DB::table('phr_conditions')->where('id', $elsewhere)->exists());
+
+        $attempt->update(['status' => PhrNativeRestoreAttempt::STATUS_COMPLETED]);
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertFalse(DB::table('phr_conditions')->where('id', $waiting)->exists());
+    }
+
+    /** Listed as due, then restored by a person before its turn: the purge re-reads it and leaves it. */
+    public function test_a_record_restored_after_it_was_listed_is_left_alone(): void
+    {
+        $allergy = $this->record('allergies', now()->subDays(31));
+        $restored = false;
+        DB::listen(static function (QueryExecuted $query) use (&$restored, $allergy): void {
+            if (! $restored && str_starts_with(self::unquoted($query->sql), 'select phr_allergies.id from phr_allergies')) {
+                $restored = true;
+                DB::table('phr_allergies')->where('id', $allergy)->update(['deleted_at' => null]);
+            }
+        });
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertTrue($restored);
+        $this->assertTrue(DB::table('phr_allergies')->where('id', $allergy)->whereNull('deleted_at')->exists());
+        $this->assertSame(0, DB::table('phr_purged_records')->count());
+    }
+
+    public function test_a_purged_or_due_record_is_refused_restore_with_a_reason_and_the_page_says_when_each_is_removed(): void
+    {
+        $purged = $this->record('conditions', now()->subDays(31));
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $due = $this->record('allergies', now()->subDays(31));
+        $recent = $this->record('immunizations', now()->subDays(10));
+
+        $this->restore('conditions', $purged)->assertStatus(409)->assertJsonPath('reason', 'purged')
+            ->assertJsonPath('message', 'This record was permanently removed on 2026-06-15, once it had been deleted longer than deleted records are kept; it cannot be restored.');
+        $this->restore('allergies', $due)->assertStatus(409)->assertJsonPath('reason', 'purged');
+        $this->assertNotNull(DB::table('phr_allergies')->where('id', $due)->value('deleted_at'), 'Nothing changed.');
+        $this->restore('conditions', 999999)->assertNotFound();
+
+        $listed = $this->actingAs($this->owner)->getJson("/api/phr/patients/{$this->patient->id}/deleted-records")->assertOk()
+            ->assertJsonPath('retention_days', 30)->collect('records')->keyBy('resource_type');
+        $this->assertSame(now()->subDays(10)->addDays(30)->toIso8601String(), $listed['immunizations']['purge_at']);
+        $this->assertNull($listed['immunizations']['blocked_reason']);
+        $this->assertSame('purged', $listed['allergies']['blocked_reason']);
+
+        $this->restore('immunizations', $recent)->assertOk()->assertJsonPath('outcome', 'restored');
+    }
+
+    public function test_the_purge_is_scheduled_daily_through_the_uptime_wrapper(): void
+    {
+        $events = collect(app(Schedule::class)->events())->filter(static fn ($event): bool => str_contains((string) $event->command, 'phr:deleted-records:purge'));
+        $this->assertCount(1, $events);
+        $this->assertSame('0 0 * * *', $events->first()->expression);
+        $this->assertSame('phr:deleted-records:purge', UptimeJobCatalog::scheduledCommand('phr:deleted-records:purge'));
+        $this->artisan('schedule:list')->expectsOutputToContain('phr:deleted-records:purge')->assertSuccessful();
+    }
+
+    /**
+     * A native backup written while a record was deleted, restored after the window: the
+     * record comes back as the archive held it, deleted, and is removed for good straight
+     * after, so it is never resurrected.
+     */
+    public function test_restoring_an_older_backup_does_not_resurrect_a_record_past_the_window(): void
+    {
+        $standing = $this->record('conditions', null);
+        $deleted = $this->record('conditions', now()->subDays(20));
+        $archive = $this->archiveCopy();
+        $this->travel(15)->days();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+        $this->assertFalse(DB::table('phr_conditions')->where('id', $deleted)->exists());
+
+        $service = app(PhrNativeRestoreService::class);
+        $attempt = $service->preview($service->createPreview(new UploadedFile($archive, 'synthetic-native.zip', 'application/zip', null, true), (int) $this->owner->id, false));
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
+        $this->assertSame(['create' => 1, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_conditions']);
+        $attempt->update(['status' => PhrNativeRestoreAttempt::STATUS_PENDING]);
+        $service->apply($attempt->refresh());
+
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_COMPLETED, $attempt->refresh()->status);
+        $this->assertSame([$standing], DB::table('phr_conditions')->where('patient_id', $this->patient->id)->pluck('id')->map(static fn ($id): int => (int) $id)->all());
+        @unlink($archive);
+    }
+
+    /** A statement as every driver writes it, whatever its identifier quotes. */
+    private static function unquoted(string $sql): string
+    {
+        return str_replace(['"', '`'], '', $sql);
+    }
+
+    /**
+     * A minimal record of the type, soft-deleted at $deletedAt (or standing), written
+     * without model events.
+     */
+    private function record(string $type, ?Carbon $deletedAt, ?PhrPatient $patient = null): int
+    {
+        $patient ??= $this->patient;
+        $n = ++$this->sequence;
+        $base = ['patient_id' => $patient->id, 'user_id' => $this->owner->id, 'created_at' => now()->subDays(60), 'updated_at' => $deletedAt ?? now()->subDays(60), 'deleted_at' => $deletedAt];
+        $review = ['review_status' => PhrReviewStatus::CONFIRMED];
+        $row = match ($type) {
+            'allergies' => [...$base, ...$review, 'substance' => "Synthetic substance {$n}"],
+            'conditions' => [...$base, ...$review, 'name' => "Synthetic condition {$n}"],
+            'immunizations' => [...$base, ...$review, 'vaccine_name' => "Synthetic vaccine {$n}"],
+            'lab-results' => [...$base, ...$review, 'analyte' => "Synthetic analyte {$n}"],
+            'vitals' => [...$base, ...$review, 'vital_name' => 'Heart Rate'],
+            'procedures' => [...$base, ...$review, 'name' => "Synthetic procedure {$n}"],
+            'episodes' => [...$base, ...$review, 'title' => "Synthetic episode {$n}"],
+            'office-visits' => [...$base, ...$review, 'visit_date' => '2026-01-15'],
+            'medications' => [...$base, ...$review, 'name' => "Synthetic medication {$n}", 'status' => 'active'],
+            'medication-fills' => [...$base, ...$review, 'filled_on' => '2026-01-15', 'quantity' => '30'],
+            'eobs' => [...$base, ...$review, 'import_source' => 'synthetic', 'external_id' => "eob-{$n}", 'claim_type' => 'medical'],
+            'health-logs' => [...$base, 'name' => "Synthetic log {$n}", 'kind' => 'custom', 'name_reserved' => $deletedAt === null ? true : null],
+            'documents' => [...$base, ...$this->storedFile($patient, $n)],
+            default => null,
+        };
+        if ($type === 'health-log-entries') {
+            return $this->entry($this->record('health-logs', $deletedAt, $patient), $deletedAt);
+        }
+        if ($type === 'medication-transitions') {
+            return $this->transition($this->record('office-visits', null, $patient), $this->record('medications', null, $patient), $deletedAt);
+        }
+
+        return (int) DB::table(PhrDeletedRecordPurger::table($type))->insertGetId($row);
+    }
+
+    /** @return array<string, mixed> */
+    private function storedFile(PhrPatient $patient, int $n): array
+    {
+        $bytes = "%PDF-1.4 synthetic purge document {$n}";
+        $path = "patients/{$patient->id}/documents/".Str::uuid()->toString().'/document.bin';
+        Storage::disk(PhrDocument::STORAGE_DISK)->put($path, $bytes);
+
+        return [
+            'title' => "Synthetic document {$n}", 'document_type' => 'other', 'storage_disk' => PhrDocument::STORAGE_DISK, 'storage_path' => $path,
+            'mime_type' => 'application/pdf', 'byte_size' => strlen($bytes), 'file_hash' => hash('sha256', $bytes), 'source' => 'manual_upload',
+            'review_status' => PhrReviewStatus::CONFIRMED,
+        ];
+    }
+
+    private function entry(int $logId, ?Carbon $deletedAt): int
+    {
+        return (int) DB::table('phr_health_log_entries')->insertGetId([
+            'health_log_id' => $logId, 'patient_id' => DB::table('phr_health_logs')->where('id', $logId)->value('patient_id'), 'user_id' => $this->owner->id,
+            'occurred_at' => '2026-05-01 09:30:00', 'title' => 'Synthetic entry', 'created_at' => now()->subDays(60), 'updated_at' => now()->subDays(60), 'deleted_at' => $deletedAt,
+        ]);
+    }
+
+    private function transition(int $visitId, int $medicationId, ?Carbon $deletedAt): int
+    {
+        return (int) DB::table('phr_medication_transitions')->insertGetId([
+            'patient_id' => DB::table('phr_office_visits')->where('id', $visitId)->value('patient_id'), 'user_id' => $this->owner->id,
+            'office_visit_id' => $visitId, 'home_medication_id' => $medicationId, 'phase' => 'admission', 'action' => 'held',
+            'review_status' => PhrReviewStatus::CONFIRMED, 'created_at' => now()->subDays(60), 'updated_at' => now()->subDays(60), 'deleted_at' => $deletedAt,
+        ]);
+    }
+
+    /** @param  array<string, mixed>  $attributes */
+    private function evidence(int $fillId, array $attributes): void
+    {
+        DB::table('phr_medication_fill_evidence')->insert([
+            'patient_id' => $this->patient->id, 'fill_id' => $fillId, 'evidence_key' => Str::random(40), 'created_at' => now(), 'updated_at' => now(), ...$attributes,
+        ]);
+    }
+
+    /**
+     * @param  array<string, array<string, int>>  $records
+     * @param  list<string>  $ages
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function rowsOf(array $records, array $ages): array
+    {
+        $rows = [];
+        foreach ($records as $type => $ids) {
+            foreach ($ages as $age) {
+                $rows[$type][] = (array) DB::table(PhrDeletedRecordPurger::table($type))->where('id', $ids[$age])->first();
+            }
+        }
+
+        return $rows;
+    }
+
+    /** @return TestResponse<Response> */
+    private function restore(string $type, int $id): TestResponse
+    {
+        return $this->actingAs($this->owner)->postJson("/api/phr/patients/{$this->patient->id}/deleted-records/{$type}/{$id}/restore", []);
+    }
+
+    private function patientFor(User $owner): PhrPatient
+    {
+        $patient = PhrPatient::query()->create(['owner_user_id' => $owner->id, 'display_name' => 'Synthetic Purge Patient', 'relationship' => 'self', 'birth_date' => '2000-01-01', 'sex_at_birth' => 'unknown']);
+        PhrPatientUserAccess::query()->create([
+            'patient_id' => $patient->id, 'user_id' => $owner->id, 'access_level' => PhrPatientUserAccess::LEVEL_OWNER,
+            'granted_by_user_id' => $owner->id, 'granted_at' => now(),
+        ]);
+
+        return $patient;
+    }
+
+    private function archiveCopy(): string
+    {
+        $backups = app(PhrNativeBackupService::class);
+        $backup = $backups->generate($backups->createQueuedBackup($this->patient, (int) $this->owner->id));
+        $copy = tempnam(sys_get_temp_dir(), 'phr-purge-test-');
+        $this->assertIsString($copy);
+        $this->assertTrue(copy(Storage::disk('phr_exports')->path((string) $backup->storage_path), $copy));
+
+        return $copy;
+    }
+}

@@ -56,6 +56,7 @@ function deleted(overrides: Partial<DeletedRecord> = {}): DeletedRecord {
     id: 5,
     label: 'Synthetic condition',
     deleted_at: '2026-03-04T05:06:07Z',
+    purge_at: '2026-04-03T05:06:07Z',
     deleted_by: { kind: 'app', name: 'Synthetic Assistant', client_id: 'client-1' },
     version: VERSION,
     health_log_id: null,
@@ -65,8 +66,8 @@ function deleted(overrides: Partial<DeletedRecord> = {}): DeletedRecord {
   }
 }
 
-function deletedList(records: DeletedRecord[]): DeletedRecordsResponse {
-  return { records, truncated: false, limit: 200 }
+function deletedList(records: DeletedRecord[], retentionDays = 30): DeletedRecordsResponse {
+  return { records, truncated: false, limit: 200, retention_days: retentionDays }
 }
 
 beforeEach(() => {
@@ -142,6 +143,33 @@ it('lists deleted records with who deleted them, and restores one', async () => 
   expect(await screen.findByRole('status')).toHaveTextContent('Synthetic condition restored. It is waiting for review.')
   expect(mockPost).toHaveBeenCalledWith(`/api/phr/patients/${PATIENT}/deleted-records/conditions/5/restore`, { expected_version: VERSION })
   await waitFor(() => expect(within(screen.getByRole('list', { name: 'Deleted records list' })).getAllByRole('listitem')).toHaveLength(2))
+})
+
+it('says when each deleted record is removed for good, and that one past it cannot be restored', async () => {
+  mockGet.mockImplementation((url: string) => Promise.resolve(url === DELETED_URL
+    ? deletedList([deleted(), deleted({ resource_type: 'allergies', id: 7, label: 'Synthetic allergy', purge_at: '2026-02-01T00:00:00Z', blocked_reason: 'purged' })])
+    : changes([])))
+  render(<HistoryPage patientId={PATIENT} />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Deleted records' }))
+
+  expect(await screen.findByText('Deleted records are kept for 30 days, then removed for good with their files.')).toBeInTheDocument()
+  const rows = await within(await screen.findByRole('list', { name: 'Deleted records list' })).findAllByRole('listitem')
+  expect(rows[0]).toHaveTextContent('Removed for good')
+  expect(rows[0]).toHaveTextContent('unless restored')
+  expect(within(rows[0]!).getByRole('button', { name: 'Restore Synthetic condition' })).toBeEnabled()
+  expect(rows[1]).toHaveTextContent('is being removed for good')
+  expect(rows[1]).not.toHaveTextContent('unless restored')
+  expect(within(rows[1]!).getByRole('button', { name: 'Restore Synthetic allergy' })).toBeDisabled()
+})
+
+it('says deleted records are kept while the purge is off', async () => {
+  mockGet.mockImplementation((url: string) => Promise.resolve(url === DELETED_URL ? deletedList([deleted({ purge_at: null })], 0) : changes([])))
+  render(<HistoryPage patientId={PATIENT} />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Deleted records' }))
+
+  expect(await screen.findByText('Deleted records are kept until you restore them.')).toBeInTheDocument()
+  const rows = await within(await screen.findByRole('list', { name: 'Deleted records list' })).findAllByRole('listitem')
+  expect(rows[0]).not.toHaveTextContent('Removed for good')
 })
 
 it('shows why a restore was refused', async () => {
