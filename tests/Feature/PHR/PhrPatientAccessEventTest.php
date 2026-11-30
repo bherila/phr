@@ -2,7 +2,6 @@
 
 namespace Tests\Feature\PHR;
 
-use App\Http\Middleware\RecordPhrPatientAccess;
 use App\Models\PhrAllergy;
 use App\Models\PhrDocument;
 use App\Models\PhrExport;
@@ -179,6 +178,40 @@ final class PhrPatientAccessEventTest extends TestCase
         $this->assertSame([[$this->viewer->id, 'viewed', 'respiratory-events', null]], $this->events());
     }
 
+    public function test_a_page_opened_directly_records_the_reads_it_preloads(): void
+    {
+        $allergy = PhrAllergy::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'substance' => 'Synthetic pollen']);
+
+        // The page inlines the detail (and its list) for the browser, which never asks for them.
+        $html = (string) $this->actingAs($this->viewer)->get("/phr/patient/{$this->patient->id}/allergies/{$allergy->id}")->assertOk()->getContent();
+        $this->assertStringContainsString("/api/phr/patients/{$this->patient->id}/allergies/{$allergy->id}", $html);
+        $events = $this->events();
+        $this->assertContains([$this->viewer->id, 'viewed', 'allergies', $allergy->id], $events);
+        $this->assertContains([$this->viewer->id, 'viewed', 'allergies', null], $events);
+        $this->assertNotContains([$this->viewer->id, 'viewed', 'review', null], $events, 'The sidebar count is not a read of records.');
+
+        // Fetching the same detail through the API within the window is the same access.
+        $this->getJson("/api/phr/patients/{$this->patient->id}/allergies/{$allergy->id}")->assertOk();
+        $this->assertSame($events, $this->events());
+
+        // An owner nobody shares with still records nothing on a first load.
+        $owner = $this->createUser();
+        $patient = $this->patient($owner);
+        $this->actingAs($owner)->get("/phr/patient/{$patient->id}/allergies")->assertOk();
+        $this->assertSame(0, PhrPatientAccessEvent::query()->where('patient_id', $patient->id)->count());
+    }
+
+    public function test_a_session_request_with_a_bearer_header_is_still_recorded(): void
+    {
+        $this->actingAs($this->viewer);
+        $this->getJson("/api/phr/patients/{$this->patient->id}/respiratory-events/summary", ['Authorization' => 'Bearer not-a-real-token'])->assertOk();
+        $this->getJson("/api/phr/patients/{$this->patient->id}/allergies", ['Authorization' => 'Bearer not-a-real-token'])->assertOk();
+        $this->assertSame([
+            [$this->viewer->id, 'viewed', 'respiratory-events', null],
+            [$this->viewer->id, 'viewed', 'allergies', null],
+        ], $this->events());
+    }
+
     public function test_a_failed_write_never_fails_the_request(): void
     {
         Schema::drop('phr_patient_access_events');
@@ -290,7 +323,7 @@ final class PhrPatientAccessEventTest extends TestCase
 
     public function test_every_recorded_route_exists_and_takes_the_patient(): void
     {
-        foreach (RecordPhrPatientAccess::ROUTES as $name => [$kind, $type, $parameter]) {
+        foreach (PhrPatientAccessRecorder::READ_ROUTES as $name => [$kind, $type, $parameter]) {
             $route = Route::getRoutes()->getByName($name);
             $this->assertNotNull($route, "{$name} is not a route.");
             $this->assertContains('GET', $route->methods(), "{$name} is not a read.");

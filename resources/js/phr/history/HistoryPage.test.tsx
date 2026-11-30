@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom'
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 import type { AccessEvent, AccessEventsResponse, AppChange, AppChangesResponse, DeletedRecord, DeletedRecordsResponse } from './historyApi'
 import { recordUrl } from './historyApi'
@@ -280,4 +280,79 @@ it('says when nobody opened the records, and shows a refusal for a viewer', asyn
   render(<HistoryPage patientId={PATIENT} />)
   fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('You do not have write access to this patient.')
+})
+
+function deferred<T>(): { promise: Promise<T>, resolve: (value: T) => void } {
+  let resolve: (value: T) => void = () => undefined
+  const promise = new Promise<T>((settle) => {
+    resolve = settle
+  })
+  return { promise, resolve }
+}
+
+type Pending = Map<string, ReturnType<typeof deferred<AccessEventsResponse>>>
+
+function holdAccessRequests(): Pending {
+  const pending: Pending = new Map()
+  mockGet.mockImplementation((url: string) => {
+    if (!url.startsWith(ACCESS_URL)) return Promise.resolve(changes([]))
+    const request = deferred<AccessEventsResponse>()
+    pending.set(url, request)
+    return request.promise
+  })
+  return pending
+}
+
+/** Answers a held request and lets every update it causes render. */
+async function answer(pending: Pending, url: string, response: AccessEventsResponse): Promise<void> {
+  await act(async () => {
+    pending.get(url)!.resolve(response)
+    await new Promise((settle) => setTimeout(settle, 0))
+  })
+}
+
+it('shows only the latest filter\'s events when an earlier answer lands last', async () => {
+  const pending = holdAccessRequests()
+  render(<HistoryPage patientId={PATIENT} />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+  await waitFor(() => expect(pending.has(ACCESS_URL)).toBe(true))
+  pending.get(ACCESS_URL)!.resolve(accessList([accessEvent()]))
+  expect(await screen.findByRole('link', { name: 'Allergy #3' })).toBeInTheDocument()
+
+  fireEvent.change(screen.getByLabelText('Filter by person'), { target: { value: '12' } })
+  const earlier = `${ACCESS_URL}?user_id=12`
+  await waitFor(() => expect(pending.has(earlier)).toBe(true))
+  fireEvent.change(screen.getByLabelText('Filter by kind'), { target: { value: 'downloaded' } })
+  const latest = `${ACCESS_URL}?user_id=12&kind=downloaded`
+  await waitFor(() => expect(pending.has(latest)).toBe(true))
+
+  // The latest filter answers first; the earlier one lands after it and is ignored.
+  pending.get(latest)!.resolve(accessList([accessEvent({ id: 7, user_id: 12, user_name: 'Synthetic Manager', kind: 'downloaded', resource_type: 'documents', resource_id: 9 })]))
+  expect(await screen.findByText('Document #9')).toBeInTheDocument()
+  await answer(pending, earlier, accessList([accessEvent({ id: 8, user_id: 12, user_name: 'Synthetic Manager', resource_type: 'conditions', resource_id: 4 })]))
+  expect(screen.queryByText('Condition #4')).not.toBeInTheDocument()
+  expect(screen.getByText('Document #9')).toBeInTheDocument()
+  expect(screen.getAllByRole('list', { name: /^Access on / })).toHaveLength(1)
+})
+
+it('drops an older page asked for before the filter changed', async () => {
+  const pending = holdAccessRequests()
+  render(<HistoryPage patientId={PATIENT} />)
+  fireEvent.click(await screen.findByRole('tab', { name: 'Access' }))
+  await waitFor(() => expect(pending.has(ACCESS_URL)).toBe(true))
+  pending.get(ACCESS_URL)!.resolve(accessList([accessEvent()], { next_before_id: 1 }))
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Show older access' }))
+  const older = `${ACCESS_URL}?before_id=1`
+  await waitFor(() => expect(pending.has(older)).toBe(true))
+  fireEvent.change(screen.getByLabelText('Filter by kind'), { target: { value: 'exported' } })
+  const latest = `${ACCESS_URL}?kind=exported`
+  await waitFor(() => expect(pending.has(latest)).toBe(true))
+
+  pending.get(latest)!.resolve(accessList([accessEvent({ id: 9, kind: 'exported', resource_type: 'exports', resource_id: 5 })]))
+  expect(await screen.findByText('Export #5')).toBeInTheDocument()
+  await answer(pending, older, accessList([accessEvent({ id: 10, resource_type: 'vitals', resource_id: 2, occurred_at: '2026-02-01T12:00:00Z' })]))
+  expect(screen.queryByText('Vital #2')).not.toBeInTheDocument()
+  expect(screen.queryByText('Allergy #3')).not.toBeInTheDocument()
+  expect(screen.getByText('Export #5')).toBeInTheDocument()
 })

@@ -11,6 +11,12 @@ use Symfony\Component\HttpFoundation\Response;
 
 class AuthenticateWebOrMcpRequest
 {
+    /**
+     * Set on a request this middleware authenticated with an MCP or device token, not the
+     * session. A session request keeps the session's user whatever header it carries.
+     */
+    public const string AUTHENTICATED_BY_TOKEN = 'phr.authenticated_by_token';
+
     public function handle(Request $request, Closure $next): Response
     {
         if (Auth::check()) {
@@ -31,6 +37,7 @@ class AuthenticateWebOrMcpRequest
             if ($user !== null && $user->canLogin() && $user->mcpTokenIsActive()) {
                 $user->recordMcpTokenUse();
                 Auth::setUser($user);
+                $request->attributes->set(self::AUTHENTICATED_BY_TOKEN, true);
 
                 return $next($request);
             }
@@ -47,6 +54,7 @@ class AuthenticateWebOrMcpRequest
             if ($deviceKey !== null && $deviceKey->isActive() && $deviceKey->user?->canLogin()) {
                 $deviceKey->recordUse();
                 Auth::setUser($deviceKey->user);
+                $request->attributes->set(self::AUTHENTICATED_BY_TOKEN, true);
 
                 return $next($request);
             }

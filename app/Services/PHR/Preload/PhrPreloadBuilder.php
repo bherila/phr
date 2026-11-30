@@ -24,6 +24,7 @@ use App\Http\Controllers\PHR\PhrPatientDeletionController;
 use App\Http\Controllers\PHR\PhrReviewController;
 use App\Http\Controllers\PHR\ProcedureController;
 use App\Http\Controllers\PHR\VitalController;
+use App\Services\PHR\Access\PhrPatientAccessRecorder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Auth\Middleware\Authenticate;
@@ -54,7 +55,9 @@ use Throwable;
  * The sub-request skips the route middleware, so a route is dispatched only when every
  * middleware it declares is one the page request has already passed for the same person (the
  * session `web` group and `auth`), or throttling, which a request that is never sent does not
- * spend. Route-model bindings are substituted as SubstituteBindings would.
+ * spend. Route-model bindings are substituted as SubstituteBindings would. A read that the
+ * access history records (PhrPatientAccessRecorder::READ_ROUTES) is recorded here, since the
+ * RecordPhrPatientAccess middleware does not run on the sub-request.
  */
 final class PhrPreloadBuilder
 {
@@ -116,6 +119,7 @@ final class PhrPreloadBuilder
     public function __construct(
         private readonly Container $container,
         private readonly Router $router,
+        private readonly PhrPatientAccessRecorder $accessRecorder,
     ) {}
 
     /** The encoded map for the page's <script id="phr-preload">, or null when nothing fits. */
@@ -200,6 +204,9 @@ final class PhrPreloadBuilder
         if (! $response instanceof JsonResponse || $response->getStatusCode() !== 200) {
             return null;
         }
+        // The browser reads this from the page instead of asking, so RecordPhrPatientAccess never
+        // sees it: record it here, as that middleware would have (#495).
+        $this->accessRecorder->recordRead($request, $response);
         $content = $response->getContent();
 
         return is_string($content) ? $content : null;
