@@ -10,6 +10,7 @@ use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\Logging\SafeLog;
 use App\Support\PHR\PhrDeletedRecordRetention;
 use App\Support\Storage\PhrStorageMap;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -458,9 +459,12 @@ final class PhrDeletedRecordPurger
             if ($ids === []) {
                 continue;
             }
-            $this->touch($sourceTable, $ids, $patientId, 'documents', $documentId);
-            foreach (array_chunk($ids, 500) as $chunk) {
-                DB::table($sourceTable)->whereIn('id', $chunk)->update(['source_document_id' => null]);
+            // Listed without locks: a record repointed to another document since then keeps its
+            // new source. The link is checked again on the locked rows, and only those are cleared.
+            $stillNamesIt = static fn (Builder $record) => $record->where('source_document_id', $documentId);
+            $touched = $this->touch($sourceTable, $ids, $patientId, 'documents', $documentId, still: $stillNamesIt);
+            foreach (array_chunk($touched, 500) as $chunk) {
+                DB::table($sourceTable)->whereIn('id', $chunk)->where('source_document_id', $documentId)->update(['source_document_id' => null]);
             }
         }
         $linked = DB::table('phr_document_relations')->where('patient_id', $patientId)->where('related_document_id', $documentId)
@@ -475,15 +479,24 @@ final class PhrDeletedRecordPurger
      * of an older backup can discount exactly this, and only while the row still has the
      * updated_at written here: any later write moves it again.
      *
+     * $still, when given, is checked again on the locked rows: a row that no longer meets it
+     * since it was listed is left alone.
+     *
      * @param  list<int>  $ids
+     * @param  (Closure(Builder): mixed)|null  $still
+     * @return list<int> the rows moved
      */
-    private function touch(string $table, array $ids, int $patientId, string $purgedType, int $purgedId, bool $standingOnly = false): void
+    private function touch(string $table, array $ids, int $patientId, string $purgedType, int $purgedId, bool $standingOnly = false, ?Closure $still = null): array
     {
         $now = now();
+        $moved = [];
         foreach (array_chunk($ids, 500) as $chunk) {
-            $rows = self::touchedRowsQuery($table, $chunk, $patientId, $standingOnly)->get(['id', 'updated_at']);
+            $rows = self::touchedRowsQuery($table, $chunk, $patientId, $standingOnly, $still)->get(['id', 'updated_at']);
             if ($rows->isEmpty()) {
                 continue;
+            }
+            foreach ($rows as $row) {
+                $moved[] = (int) $row->id;
             }
             DB::table($table)->whereIn('id', $rows->pluck('id')->all())->update(['updated_at' => $now]);
             DB::table('phr_purge_touches')->insert($rows->map(static fn (object $row): array => [
@@ -492,6 +505,8 @@ final class PhrDeletedRecordPurger
                 'updated_at_before' => $row->updated_at, 'updated_at_after' => $now,
             ])->all());
         }
+
+        return $moved;
     }
 
     /**
@@ -501,11 +516,13 @@ final class PhrDeletedRecordPurger
      * meanwhile stays in the chain a native restore unwinds.
      *
      * @param  list<int>  $ids
+     * @param  (Closure(Builder): mixed)|null  $still  checked again on the locked rows
      */
-    public static function touchedRowsQuery(string $table, array $ids, int $patientId, bool $standingOnly = false): Builder
+    public static function touchedRowsQuery(string $table, array $ids, int $patientId, bool $standingOnly = false, ?Closure $still = null): Builder
     {
         return DB::table($table)->where('patient_id', $patientId)->whereIn('id', $ids)
             ->when($standingOnly, static fn (Builder $standing) => $standing->whereNull('deleted_at'))
+            ->when($still !== null, static fn (Builder $query) => $still($query))
             ->orderBy('id')->lockForUpdate();
     }
 

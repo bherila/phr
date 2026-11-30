@@ -187,6 +187,36 @@ final class PhrDeletedRecordPurgeTest extends TestCase
     }
 
     /**
+     * A record repointed to another document after the purge listed it, as an agent's update
+     * can without the patient lock, keeps its new source (#502 review): the purge checks the
+     * link again on the locked row and leaves a row that no longer names the purged document.
+     */
+    public function test_a_record_repointed_to_another_document_while_the_purge_runs_keeps_its_new_source(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $other = $this->record('documents', null);
+        $condition = $this->record('conditions', null);
+        $kept = $this->record('conditions', null);
+        DB::table('phr_conditions')->whereIn('id', [$condition, $kept])->update(['source_document_id' => $document]);
+        $repointed = false;
+        DB::listen(static function (QueryExecuted $query) use (&$repointed, $condition, $other): void {
+            if (! $repointed && str_starts_with(self::unquoted($query->sql), 'select id from phr_conditions where patient_id = ? and source_document_id = ?')) {
+                $repointed = true;
+                DB::table('phr_conditions')->where('id', $condition)->update(['source_document_id' => $other]);
+            }
+        });
+        $this->travel(1)->hours();
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertTrue($repointed);
+        $this->assertSame($other, (int) DB::table('phr_conditions')->where('id', $condition)->value('source_document_id'));
+        $this->assertFalse(DB::table('phr_purge_touches')->where(['record_table' => 'phr_conditions', 'record_id' => $condition])->exists());
+        $this->assertNull(DB::table('phr_conditions')->where('id', $kept)->value('source_document_id'));
+        $this->assertTrue(DB::table('phr_purge_touches')->where(['record_table' => 'phr_conditions', 'record_id' => $kept])->exists());
+    }
+
+    /**
      * A record whose purge fails is logged (#490), the first LOGGED_FAILURES_PER_RUN of a run
      * one by one, with its type, id, patient and exception class, and a database error's
      * SQLSTATE and driver code: never the exception's message, its SQL or its bindings. The
