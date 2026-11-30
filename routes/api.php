@@ -50,6 +50,7 @@ use App\Http\Controllers\PHR\MedicationTransitionController as PHRMedicationTran
 use App\Http\Controllers\PHR\NdcController as PHRNdcController;
 use App\Http\Controllers\PHR\OfficeVisitController as PHROfficeVisitController;
 use App\Http\Controllers\PHR\OfficeVisitLinkController as PHROfficeVisitLinkController;
+use App\Http\Controllers\PHR\OfficeVisitSummaryController as PHROfficeVisitSummaryController;
 use App\Http\Controllers\PHR\PatientAccessController as PHRPatientAccessController;
 use App\Http\Controllers\PHR\PatientController as PHRPatientController;
 use App\Http\Controllers\PHR\PhrAiImportController;
@@ -255,6 +256,9 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
             ->whereNumber(['patient', 'visit', 'record'])->whereIn('type', ['document', 'lab-result', 'vital', 'medication', 'procedure'])
             ->middleware('throttle:agent-api');
         Route::operation('office_visits.get_stay', [AgentEncounterController::class, 'stay'])
+            ->whereNumber(['patient', 'visit'])->middleware('throttle:agent-api');
+        // The visit's or stay's summary for a primary care doctor (#493).
+        Route::operation('office_visits.summary', [AgentEncounterController::class, 'summary'])
             ->whereNumber(['patient', 'visit'])->middleware('throttle:agent-api');
         // Suggest the records dated inside a stay, and link those the person confirms (#450).
         Route::operation('office_visits.suggest_links', [AgentEncounterController::class, 'suggest'])
@@ -536,6 +540,9 @@ Route::middleware(['web', 'auth'])
         Route::get('/patients/{patient}/office-visits/{visit}/linkable-records', [PHROfficeVisitLinkController::class, 'linkable'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.linkable-records.index');
         Route::get('/patients/{patient}/office-visits/{visit}/link-suggestions', [PHROfficeVisitLinkController::class, 'suggestions'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.link-suggestions.index');
         Route::post('/patients/{patient}/office-visits/{visit}/links', [PHROfficeVisitLinkController::class, 'link'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.links.store');
+        // The visit's or stay's summary for a primary care doctor, and its PDF (#493).
+        Route::get('/patients/{patient}/office-visits/{visit}/summary', [PHROfficeVisitSummaryController::class, 'show'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.summary.show');
+        Route::get('/patients/{patient}/office-visits/{visit}/summary/pdf', [PHROfficeVisitSummaryController::class, 'pdf'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.summary.pdf');
         Route::delete('/patients/{patient}/office-visits/{visit}/links/{type}/{record}', [PHROfficeVisitLinkController::class, 'unlink'])->whereNumber(['patient', 'visit', 'record'])->whereIn('type', PhrEncounterLinks::types())->name('patients.office-visits.links.destroy');
         Route::patch('/patients/{patient}/office-visits/{visit}', [PHROfficeVisitController::class, 'update'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.update');
         Route::delete('/patients/{patient}/office-visits/{visit}', [PHROfficeVisitController::class, 'destroy'])->whereNumber(['patient', 'visit'])->name('patients.office-visits.destroy');

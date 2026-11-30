@@ -1024,6 +1024,32 @@ final class AgentRestDocumentation
                     '429' => 'RateLimited',
                 ],
             ],
+            'office_visits.summary' => [
+                'route_name' => 'agent-api.v1.office-visits.summary',
+                'method' => 'GET',
+                'path' => '/patients/{patient}/office-visits/{visit}/summary',
+                'summary' => 'Read a stay\'s summary for a primary care doctor',
+                'description' => 'Read-only. The summary of an office visit or hospital stay that the visit page shows and its PDF prints: the patient\'s name and date of birth; the stay\'s dates, facility, encounter class, admission and discharge, and diagnoses; its care team; every encounter the episodes of care it belongs to group with it, earliest first; what happened to each home medication during the stay (each medication transition, admission before discharge) and each new order; the lab results, vitals and procedures linked to it or dated inside its window that no other visit holds (attached says which); and, with documents:read, its linked clinical notes and other documents (left out otherwise, as in office_visits.get_stay). Rejected, retracted and deleted records are left out. A record still pending review is included with review_status pending_review: say so whenever you repeat it, and pending_review_count counts them. Each section holds at most 200 items, by date, with the total found.',
+                'scopes' => ['clinical:read'],
+                'parameters' => [
+                    'PatientId',
+                    [
+                        'name' => 'visit',
+                        'in' => 'path',
+                        'required' => true,
+                        'description' => 'The ID of the office visit (encounter).',
+                        'schema' => ['type' => 'integer', 'minimum' => 1],
+                    ],
+                ],
+                'success' => [200 => 'The stay\'s summary'],
+                'response' => 'OfficeVisitSummaryResponse',
+                'responses' => [
+                    '401' => 'Unauthenticated',
+                    '403' => 'InsufficientScope',
+                    '404' => 'NotFound',
+                    '429' => 'RateLimited',
+                ],
+            ],
             'office_visits.suggest_links' => [
                 'route_name' => 'agent-api.v1.office-visits.suggest-links',
                 'method' => 'GET',

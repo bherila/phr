@@ -109,6 +109,12 @@ Never link a suggestion without the person's confirmation. A link changes no
 record's version or review status. `office_visits.link_record` links a single
 record you found another way.
 
+To summarize a stay for the person or their doctor, read `office_visits.summary`:
+the stay, its care team, the encounters grouped with it, medication changes, labs,
+vitals, procedures and (with `documents:read`) its notes and documents. Say which
+records are still pending review whenever you repeat them; the person can also
+download the same summary as a PDF from the visit's page in PHR.
+
 ## Getting a file into PHR
 
 For photos and PDFs prefer a signed upload: `documents.upload_access_create`

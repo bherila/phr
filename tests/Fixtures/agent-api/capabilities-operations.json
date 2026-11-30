@@ -231,6 +231,10 @@
         "available": true,
         "scope": "clinical:read"
     },
+    "office_visits.summary": {
+        "available": true,
+        "scope": "clinical:read"
+    },
     "office_visits.link_record": {
         "available": true,
         "scope": "clinical:write",

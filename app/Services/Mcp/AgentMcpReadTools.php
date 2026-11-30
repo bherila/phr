@@ -300,6 +300,14 @@ final class AgentMcpReadTools
         return $this->api->officeVisitStay($patient_id, $visit_id, $group, $limit, $cursor)->toArray();
     }
 
+    /** @return array<string, mixed> */
+    public function officeVisitsSummary(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $visit_id,
+    ): array {
+        return $this->api->officeVisitSummary($patient_id, $visit_id)->toArray();
+    }
+
     /**
      * @param  list<string>|null  $types
      * @return array<string, mixed>

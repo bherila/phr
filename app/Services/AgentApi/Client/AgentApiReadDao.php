@@ -221,6 +221,11 @@ final class AgentApiReadDao
         ], ['resource_type', 'patient_id', 'data']);
     }
 
+    public function officeVisitSummary(int $patientId, int $visitId): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/office-visits/{$visitId}/summary", [], ['resource_type', 'patient_id', 'data']);
+    }
+
     /** @param  list<string>|null  $types */
     public function officeVisitLinkSuggestions(
         int $patientId,
