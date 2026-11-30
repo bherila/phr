@@ -200,9 +200,15 @@
                 @if ($change['medication'] !== null && $change['medication']['regimen'] !== null)
                     <span class="muted">{{ $change['medication']['regimen'] }}</span>
                 @endif
+                @if ($change['medication'] !== null && $status($change['medication']['review_status']) !== '')
+                    <span class="pending">{{ $status($change['medication']['review_status']) }}</span>
+                @endif
                 @foreach ($change['steps'] as $step)
                     <div>
                         {{ ucfirst($step['phase']) }}: {{ $actionLabel($step['action']) }}@if ($step['order_medication'] !== null) — {{ $join([$step['order_medication']['name'], $step['order_medication']['regimen']]) }}@endif
+                        @if ($step['order_medication'] !== null && $status($step['order_medication']['review_status']) !== '')
+                            <span class="pending">{{ $status($step['order_medication']['review_status']) }}</span>
+                        @endif
                         @if ($step['note'] !== null)
                             <span class="muted">({{ $step['note'] }})</span>
                         @endif

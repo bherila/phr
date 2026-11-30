@@ -108,7 +108,7 @@ final class PhrStaySummary
             ]),
             'vitals' => $this->datedRecords($patientId, (int) $visit->id, $window, 'vital', PhrPatientVital::class, fn (PhrPatientVital $vital): array => [
                 'name' => $this->text($vital->vital_name) ?? 'Vital sign',
-                'value' => $this->text($vital->vital_value) ?? $this->text($vital->value_numeric),
+                'value' => $this->vitalValue($vital),
                 'unit' => $this->text($vital->unit),
             ]),
             'procedures' => $this->datedRecords($patientId, (int) $visit->id, $window, 'procedure', PhrProcedure::class, fn (PhrProcedure $procedure): array => [
@@ -308,7 +308,12 @@ final class PhrStaySummary
             ->where('office_visit_id', $visitId)
             ->whereNull('retracted_at')
             ->where('review_status', '!=', PhrReviewStatus::REJECTED)
-            ->with(['homeMedication', 'orderMedication'])
+            // A medication withdrawn since its transition was recorded is no longer a treatment the
+            // summary may show: only standing medications are loaded.
+            ->with([
+                'homeMedication' => static fn ($medication) => $medication->whereNull('retracted_at')->where('review_status', '!=', PhrReviewStatus::REJECTED),
+                'orderMedication' => static fn ($medication) => $medication->whereNull('retracted_at')->where('review_status', '!=', PhrReviewStatus::REJECTED),
+            ])
             ->orderBy('id')
             ->get()
             ->sortBy(static fn (PhrMedicationTransition $transition): array => [(int) array_search($transition->phase, PhrMedicationTransition::PHASES, true), $transition->id]);
@@ -316,6 +321,12 @@ final class PhrStaySummary
         $groups = [];
         foreach ($transitions as $transition) {
             $home = $transition->home_medication_id !== null;
+            // A step about a withdrawn home medication, or a new order that was withdrawn, says
+            // nothing about a standing treatment: it is left out with its medication.
+            if (($home && $transition->homeMedication === null)
+                || (! $home && $transition->order_medication_id !== null && $transition->orderMedication === null)) {
+                continue;
+            }
             $key = $home ? 'home-'.$transition->home_medication_id : 'new-'.($transition->order_medication_id ?? 't'.$transition->id);
             $groups[$key] ??= [
                 'kind' => $home ? 'home' : 'new',
@@ -503,6 +514,32 @@ final class PhrStaySummary
         }
 
         return null;
+    }
+
+    /**
+     * As the Vitals page shows it: a two-part reading (blood pressure) as systolic/diastolic,
+     * else the recorded text, else the number.
+     */
+    private function vitalValue(PhrPatientVital $vital): ?string
+    {
+        $primary = $this->number($vital->value_numeric);
+        $secondary = $this->number($vital->value_numeric_secondary);
+        if ($primary !== null && $secondary !== null) {
+            return $primary.'/'.$secondary;
+        }
+
+        return $this->text($vital->vital_value) ?? $primary;
+    }
+
+    /** A stored decimal without its trailing zeros: 120.0000000000 → 120, 37.50 → 37.5. */
+    private function number(mixed $value): ?string
+    {
+        $text = $this->text($value);
+        if ($text === null || ! is_numeric($text)) {
+            return $text;
+        }
+
+        return str_contains($text, '.') ? rtrim(rtrim($text, '0'), '.') : $text;
     }
 
     private function text(mixed $value): ?string

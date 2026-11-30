@@ -184,6 +184,59 @@ final class PhrStaySummaryTest extends TestCase
         $this->assertDatabaseCount('phr_exports', 0);
     }
 
+    /**
+     * Codex review of #499: a two-part blood pressure reads as systolic/diastolic, a medication
+     * withdrawn since its transition was recorded is left out with its steps, and the PDF marks
+     * a pending medication itself, not only its transition.
+     */
+    public function test_blood_pressure_keeps_both_readings_withdrawn_medications_are_left_out_and_pending_medications_are_marked(): void
+    {
+        $stay = $this->visit([
+            'visit_date' => '2026-04-01', 'visit_ended_at' => '2026-04-03 10:00:00', 'visit_type' => 'Synthetic admission',
+            'encounter_class' => 'IMP', 'review_status' => PhrReviewStatus::CONFIRMED,
+        ]);
+        $pressure = PhrPatientVital::query()->forceCreate([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'vital_name' => 'Blood pressure',
+            'value_numeric' => '120', 'value_numeric_secondary' => '80', 'unit' => 'mmHg',
+            'observed_at' => '2026-04-01 09:00:00', 'review_status' => PhrReviewStatus::CONFIRMED,
+        ]);
+        $this->linkTo($stay, 'vital', $pressure);
+        $temperature = PhrPatientVital::query()->forceCreate([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'vital_name' => 'Temperature',
+            'value_numeric' => '37.50', 'unit' => 'Cel', 'observed_at' => '2026-04-01 09:05:00', 'review_status' => PhrReviewStatus::CONFIRMED,
+        ]);
+        $this->linkTo($stay, 'vital', $temperature);
+
+        $retracted = $this->medication('Synthetic retracted home medication', 'community');
+        $rejected = $this->medication('Synthetic rejected order', 'inpatient');
+        $home = $this->medication('Synthetic standing home medication', 'community');
+        $withdrawnSwap = $this->medication('Synthetic withdrawn substitute', 'inpatient');
+        $pendingOrder = $this->medication('Synthetic pending order', 'inpatient', ['review_status' => PhrReviewStatus::PENDING]);
+        $this->transition($stay, ['home_medication_id' => $retracted->id, 'phase' => 'admission', 'action' => 'held']);
+        $this->transition($stay, ['order_medication_id' => $rejected->id, 'phase' => 'admission', 'action' => 'new']);
+        $this->transition($stay, ['home_medication_id' => $home->id, 'order_medication_id' => $withdrawnSwap->id, 'phase' => 'admission', 'action' => 'changed']);
+        $this->transition($stay, ['order_medication_id' => $pendingOrder->id, 'phase' => 'admission', 'action' => 'new']);
+        // Withdrawn after their transitions were recorded.
+        PhrMedication::query()->whereKey([$retracted->id, $withdrawnSwap->id])->update(['retracted_at' => '2026-04-02 12:00:00']);
+        PhrMedication::query()->whereKey($rejected->id)->update(['review_status' => PhrReviewStatus::REJECTED]);
+        $this->actingAs($this->owner);
+
+        $summary = $this->getJson($this->url($stay))->assertOk()->json('summary');
+
+        $values = collect($summary['vitals']['items'])->pluck('value', 'name')->all();
+        $this->assertSame(['Blood pressure' => '120/80', 'Temperature' => '37.5'], $values);
+        $names = collect($summary['medication_changes']['items'])->pluck('medication.name')->all();
+        $this->assertSame(['Synthetic standing home medication', 'Synthetic pending order'], $names);
+        $this->assertNull($summary['medication_changes']['items'][0]['steps'][0]['order_medication'], 'A withdrawn substitute is not shown.');
+
+        $text = $this->pdfText($this->get($this->url($stay).'/pdf')->assertOk());
+        $this->assertStringContainsString('120/80', $text);
+        $this->assertStringNotContainsString('Synthetic retracted home medication', $text);
+        $this->assertStringNotContainsString('Synthetic rejected order', $text);
+        $this->assertStringNotContainsString('Synthetic withdrawn substitute', $text);
+        $this->assertMatchesRegularExpression('/Synthetic pending order.*\R?.*Pending review/u', $text);
+    }
+
     public function test_only_people_who_can_read_the_patient_reach_the_summary(): void
     {
         $fixture = $this->fullStay();
