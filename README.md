@@ -22,6 +22,10 @@ used through the browser, a versioned OAuth API, or an MCP client.
   available extracted text.
 - Exports clinical summaries as C-CDA, FHIR, and PDF, and creates a native archive
   that preserves PHR-specific records and original files.
+- Summarizes a visit or hospital stay for a primary care doctor (its care team,
+  encounters, medication changes, labs, vitals, procedures and attached notes, with
+  records still pending review marked) on the visit's page, as a PDF, and to agents
+  as `office_visits.summary`.
 - Accepts respiratory event data from Sinus Sentinel and other authorized clients.
 - Supports patient sharing with explicit access levels and patient-scoped
   authorization.

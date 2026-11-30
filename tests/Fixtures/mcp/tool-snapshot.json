@@ -272,6 +272,7 @@
                 "office_visits.link_record",
                 "office_visits.link_records",
                 "office_visits.suggest_links",
+                "office_visits.summary",
                 "office_visits.unlink_record",
                 "office_visits.update",
                 "office_visits.upsert",
@@ -403,6 +404,7 @@
                 "office_visits.link_record",
                 "office_visits.link_records",
                 "office_visits.suggest_links",
+                "office_visits.summary",
                 "office_visits.unlink_record",
                 "office_visits.update",
                 "office_visits.upsert",
@@ -1557,6 +1559,19 @@
             "name": "office_visits.suggest_links",
             "outputSchema": "sha256:8648c4a78bae91a153dec4b3ec9f31870f4c6e64e40222b580a711942645c60d",
             "title": "Suggest records dated inside an encounter"
+        },
+        "office_visits.summary": {
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "description": "Read-only: the summary the visit page shows and its PDF prints for one office visit or hospital stay. The patient's name and birth date; the stay (dates, facility, encounter class, admission, discharge, diagnoses); its care team; the encounters its episodes of care group with it; each home medication's transitions (admission, then discharge) and each new order; labs, vitals and procedures linked to it or dated inside it that no other visit holds (attached says which); and, with documents:read, its linked clinical notes and documents. Rejected and withdrawn records are left out. A record pending review keeps review_status pending_review: say so whenever you repeat it; pending_review_count counts them. Each section holds at most 200 items with its total.",
+            "inputSchema": "sha256:c8a55d8340f5f1cae11c0c057d5c3987ee3784da0be152ef9d44e892f0c4f7ef",
+            "name": "office_visits.summary",
+            "outputSchema": "sha256:b2fc3f0cacd6ff40c361c1fd110a47afc14b4ccdd828ed7d75b92db1210636c0",
+            "title": "Read a stay's summary for a primary care doctor"
         },
         "office_visits.unlink_record": {
             "annotations": {

@@ -129,11 +129,14 @@ final class PhrLinkSuggestions
     }
 
     /**
+     * The standing records of one type dated inside the window that this visit does not hold:
+     * with SUGGESTED those no other standing visit holds either, with ON_OTHER_VISITS those
+     * another one does. The stay summary (#493) reads the suggested ones beside the linked.
+     *
      * @param  SuggestionWindow  $window
-     * @param  array{at: string, id: int}|null  $after
-     * @return SuggestionList
+     * @return Builder<Model>
      */
-    private function list(int $patientId, int $visitId, string $type, string $list, array $window, int $limit, ?array $after): array
+    public static function windowQuery(int $patientId, int $visitId, string $type, string $list, array $window): Builder
     {
         $qualify = PhrLinkableRecords::qualifier($type);
         $natural = PhrLinkableRecords::naturalDateSql($type);
@@ -147,7 +150,6 @@ final class PhrLinkSuggestions
             ->whereNull('visits.retracted_at');
 
         $query = PhrLinkableRecords::candidates($patientId, $visitId, $type)
-            ->selectRaw("{$natural} as link_sort_at")
             // Days as strings: a date sorts before any time on it, and the day after ends the window.
             ->whereRaw("{$natural} >= ?", [$window['from']])
             ->whereRaw("{$natural} < ?", [CarbonImmutable::parse($window['to'])->addDay()->toDateString()]);
@@ -157,6 +159,20 @@ final class PhrLinkSuggestions
         $list === self::SUGGESTED
             ? $query->whereNotIn($qualify('id'), $heldElsewhere)
             : $query->whereIn($qualify('id'), $heldElsewhere);
+
+        return $query;
+    }
+
+    /**
+     * @param  SuggestionWindow  $window
+     * @param  array{at: string, id: int}|null  $after
+     * @return SuggestionList
+     */
+    private function list(int $patientId, int $visitId, string $type, string $list, array $window, int $limit, ?array $after): array
+    {
+        $qualify = PhrLinkableRecords::qualifier($type);
+        $natural = PhrLinkableRecords::naturalDateSql($type);
+        $query = self::windowQuery($patientId, $visitId, $type, $list, $window)->selectRaw("{$natural} as link_sort_at");
 
         $total = (clone $query)->toBase()->getCountForPagination();
         if ($after !== null) {

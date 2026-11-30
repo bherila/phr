@@ -77,6 +77,18 @@ describe('OfficeVisitDetail', () => {
     expect(onDrill).toHaveBeenCalledWith({ id: 'imaging-study-detail', instance: '73' })
   })
 
+  it('opens the visit\'s summary for a doctor from its page', async () => {
+    const onDrill = jest.fn()
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ office_visit: VISIT, can_manage: false }))
+
+    render(<OfficeVisitDetail patientId={42} recordId="18" onDrill={onDrill} />)
+
+    const summary = await screen.findByRole('link', { name: 'Summary' })
+    expect(summary).toHaveAttribute('href', '/phr/patient/42/office-visits/summary/18')
+    fireEvent.click(summary)
+    expect(onDrill).toHaveBeenCalledWith({ id: 'stay-summary', instance: '18' })
+  })
+
   it('lists diagnoses recorded on an imported encounter, marked as not conditions', async () => {
     const encounter = { ...VISIT, encounter_diagnoses: [{ line: '1', name: 'Synthetic diagnosis', primary: true, annotation: 'Synthetic note' }, { line: '2', name: 'Synthetic other', primary: false }] }
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ office_visit: encounter, can_manage: false }))

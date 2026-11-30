@@ -1,4 +1,4 @@
-import { Film, ReceiptText } from 'lucide-react'
+import { FileText, Film, ReceiptText } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { useEffect, useState } from 'react'
 
@@ -16,7 +16,7 @@ import OfficeVisitEpisodes from '@/phr/office-visits/OfficeVisitEpisodes'
 import OfficeVisitLinkedRecords from '@/phr/office-visits/OfficeVisitLinkedRecords'
 import { errorMessage, fetchPhrDetail } from '@/phr/shared'
 import { PhrRecordNotFound } from '@/phr/shell/PhrRecordNotFound'
-import type { PhrNavTarget } from '@/phr/shell/phrRoutes'
+import { type PhrNavTarget, phrViewUrl } from '@/phr/shell/phrRoutes'
 import { type PhrOfficeVisit, type PhrOfficeVisitRelatedService, PhrOfficeVisitResponseSchema } from '@/phr/types'
 
 interface OfficeVisitDetailProps {
@@ -162,6 +162,19 @@ export default function OfficeVisitDetail({ patientId, recordId, onDrill }: Offi
                   onReview={(decision) => void reviewVisit(decision)}
                 />
               )}
+              <Button asChild variant="outline" size="sm" className="ml-auto">
+                <a
+                  href={phrViewUrl({ kind: 'patient', patientId, page: 'office-visits', detail: { module: 'stay-summary', id: String(visit.id) } })}
+                  onClick={(event) => {
+                    if (!onDrill || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
+                    event.preventDefault()
+                    onDrill({ id: 'stay-summary', instance: String(visit.id) })
+                  }}
+                >
+                  <FileText className="size-4" />
+                  Summary
+                </a>
+              </Button>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">Visit #{visit.id}</p>
             <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">

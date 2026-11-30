@@ -11,6 +11,7 @@ use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Services\PHR\Encounters\PhrEncounterLinkBatch;
 use App\Services\PHR\Encounters\PhrEncounterLinks;
 use App\Services\PHR\Encounters\PhrLinkSuggestions;
+use App\Services\PHR\Encounters\PhrStaySummary;
 use App\Support\AgentApi\AgentApiCursor;
 use App\Support\AgentApi\AgentApiScopes;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
@@ -28,7 +29,8 @@ use Illuminate\Validation\ValidationException;
  * The records made during an encounter (#411): link and unlink one, and read the visit
  * with its linked records grouped by type, each group bounded and paged on its own, and
  * the medications its transitions name with those transitions (#414). Suggest the records
- * dated inside a stay and link the ones the person confirms, several at once (#450).
+ * dated inside a stay and link the ones the person confirms, several at once (#450). Read the
+ * stay's summary for a primary care doctor (#493).
  */
 final class AgentEncounterController extends Controller
 {
@@ -212,6 +214,22 @@ final class AgentEncounterController extends Controller
                 ]),
                 'groups' => (object) $groups,
             ],
+        ]);
+    }
+
+    /**
+     * The visit's or stay's summary for a primary care doctor (#493), as the visit page and its
+     * PDF show it. Documents and notes need documents:read, as in get_stay: without it they are
+     * left out.
+     */
+    public function summary(Request $request, int $patient, int $visit, PhrStaySummary $summaries): JsonResponse
+    {
+        $resolved = $this->accessService->accessiblePatientWithCurrentGrant($patient, (int) $request->user('api')?->id);
+
+        return response()->json([
+            'resource_type' => 'office_visit_summary',
+            'patient_id' => (int) $resolved->id,
+            'data' => $summaries->build($resolved, $visit, (bool) $request->user('api')?->tokenCan(AgentApiScopes::DOCUMENTS_READ)),
         ]);
     }
 
