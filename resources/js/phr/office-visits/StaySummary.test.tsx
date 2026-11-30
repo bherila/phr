@@ -10,7 +10,7 @@ const empty = { items: [], total: 0 }
 const SUMMARY = {
   title: 'Hospital stay summary',
   generated_at: '2026-03-20 12:00:00',
-  patient: { id: 42, name: 'Pat Q. Example', birth_date: '1950-06-15' },
+  patient: { id: 42, name: 'Pat Q. Example', birth_date: '2000-01-01' }, // sensitive-scan-ignore: synthetic fixture for "Pat Q. Example", not a real record
   stay: {
     id: 19,
     review_status: 'confirmed',
@@ -88,7 +88,7 @@ describe('StaySummaryPage', () => {
     expect(await screen.findByRole('heading', { name: 'Hospital stay summary' })).toBeInTheDocument()
     expect(fetchSpy).toHaveBeenCalledWith('/api/phr/patients/42/office-visits/19/summary', expect.anything())
     expect(screen.getByText('Pat Q. Example')).toBeInTheDocument()
-    expect(screen.getByText(/Date of birth/)).toHaveTextContent('1950')
+    expect(screen.getByText(/Date of birth/)).toHaveTextContent('2000')
     expect(screen.getByRole('note')).toHaveTextContent('2 records in this summary have not been reviewed yet')
     expect(screen.getByRole('link', { name: /Download PDF/ })).toHaveAttribute('href', '/api/phr/patients/42/office-visits/19/summary/pdf')
     expect(screen.getByText('Example General Hospital')).toBeInTheDocument()

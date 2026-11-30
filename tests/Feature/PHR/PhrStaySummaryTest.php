@@ -66,7 +66,7 @@ final class PhrStaySummaryTest extends TestCase
             ->json('summary');
 
         $this->assertSame('Hospital stay summary', $summary['title']);
-        $this->assertSame(['id' => $this->patient->id, 'name' => 'Pat Q. Example', 'birth_date' => '1950-06-15'], $summary['patient']);
+        $this->assertSame(['id' => $this->patient->id, 'name' => 'Pat Q. Example', 'birth_date' => '2000-01-01'], $summary['patient']);
         $this->assertSame(['from' => '2026-03-02', 'to' => '2026-03-06', 'open' => false], $summary['window']);
         $stay = $summary['stay'];
         $this->assertSame('2026-03-02 08:00:00', $stay['started_at']);
@@ -172,7 +172,7 @@ final class PhrStaySummaryTest extends TestCase
         $text = $this->pdfText($response);
         $this->assertStringContainsString('Hospital stay summary', $text);
         $this->assertStringContainsString('Pat Q. Example', $text);
-        $this->assertStringContainsString('Date of birth 1950-06-15', $text);
+        $this->assertStringContainsString('Date of birth 2000-01-01', $text); // sensitive-scan-ignore: synthetic fixture for "Pat Q. Example", not a real record
         $this->assertStringContainsString('4 records in this summary have not been reviewed yet', $text);
         $this->assertStringContainsString('Example General Hospital', $text);
         $this->assertStringContainsString('Alex Attending, MD', $text);
@@ -441,7 +441,7 @@ final class PhrStaySummaryTest extends TestCase
             'display_name' => $name,
             'real_names' => $name === 'Pat Example' ? ['Pat Q. Example'] : null,
             'relationship' => 'self',
-            'birth_date' => '1950-06-15',
+            'birth_date' => '2000-01-01',
         ]);
         PhrPatientUserAccess::query()->create([
             'patient_id' => $patient->id, 'user_id' => $owner->id, 'access_level' => PhrPatientUserAccess::LEVEL_OWNER,
