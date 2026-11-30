@@ -106,7 +106,8 @@ for expected_command in \
     'phr:dicom:gc' \
     'phr:exports:purge' \
     'phr:native-backups:purge' \
-    'phr:deleted-records:purge'
+    'phr:deleted-records:purge' \
+    'phr:access-events:prune'
 do
     if ! grep -Fq "$expected_command" <<<"$schedule_output"; then
         echo "Laravel schedule is missing ${expected_command}." >&2

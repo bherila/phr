@@ -39,7 +39,8 @@ case "${2:-}" in
             'phr:dicom:gc' \
             'phr:exports:purge' \
             'phr:native-backups:purge' \
-            'phr:deleted-records:purge' | grep -Fxv "${PHR_TEST_SCHEDULE_OMIT:-none}"
+            'phr:deleted-records:purge' \
+            'phr:access-events:prune' | grep -Fxv "${PHR_TEST_SCHEDULE_OMIT:-none}"
         ;;
     config:show)
         printf 'queue.default ................................ database\n'

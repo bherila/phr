@@ -5,6 +5,7 @@ use App\Http\Middleware\AuthenticateBrowserSession;
 use App\Http\Middleware\EnsureOAuthAuthorizationUserCanLogin;
 use App\Http\Middleware\ExpectAnyOAuthResource;
 use App\Http\Middleware\GenAiRestHttpSecurityMiddleware;
+use App\Http\Middleware\RecordPhrPatientAccess;
 use App\Http\Middleware\RestrictDynamicClientRegistrationScopes;
 use App\Http\Middleware\ThrottleAgentApiAuthentication;
 use Bherila\McpLaravelBridge\Http\McpHttpSecurityMiddleware;
@@ -42,6 +43,9 @@ return Application::configure(basePath: dirname(__DIR__))
         // provider identity cutover turns enforcement on; bearer requests
         // carry no session user and are checked by the token repositories.
         $middleware->web(append: [AuthenticateBrowserSession::class, RequireActiveProviderSession::class]);
+        // Who viewed a shared patient's records in the browser (#492): a no-op on every route
+        // but the patient-scoped reads it names, and never on the connected-app API.
+        $middleware->web(append: [RecordPhrPatientAccess::class]);
 
         // Agent API audits must wrap throttling so rejected 429 attempts retain the
         // same metadata-only evidence as successful authenticated requests.

@@ -353,6 +353,20 @@ move.
 `AGENT_API_RECORD_CHANGE_RETENTION_DAYS` (730 by default). A native backup carries the rows
 without their record ids, which are not portable.
 
+People's access is recorded separately (#492), for the History page's Access view, which
+the owner and managers see. `phr_patient_access_events` holds one row per person, patient,
+kind (`viewed`, `downloaded`, `exported`, `backed_up`) and resource type and id, within
+`PHR_ACCESS_EVENT_DEDUP_MINUTES` (10): no request content, address or user agent. The
+`RecordPhrPatientAccess` middleware on the `web` group records the browser's patient-scoped
+reads, by route name, after a 2xx answer; the document, export and native backup controllers
+record a file opened or downloaded, an export and a backup. `/api/v1` is not in the `web`
+group and a request with a bearer token is skipped, so connected apps and paired devices,
+audited above, are not counted twice. The owner's own access is recorded only while someone
+else has access to the patient. A failed write is logged without its message and never fails
+the request. `phr:access-events:prune` (daily) deletes rows older than
+`PHR_ACCESS_EVENT_RETENTION_DAYS` (365 by default); deleting the patient removes them, and a
+native backup leaves them out.
+
 A deleted tombstone in `changes.list` (and a delete's answer) now carries a `version`: a
 keyed hash of the type, id, deletion time and deletion identity. Every soft delete sets a
 new `deletion_id` (a UUID) beside `deleted_at`, which resolves only to the second, so the

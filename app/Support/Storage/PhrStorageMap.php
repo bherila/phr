@@ -132,6 +132,7 @@ class PhrStorageMap
             ->ignoring('phr_ehi_package_members', 'path', because: 'normalized path within an EHI package, not a disk key')
             ->ignoring('phr_ehi_package_members', 'original_path', because: 'supplied path within an EHI package, not a disk key')
             ->ignoring('phr_ehi_proposals', 'subject_key', because: 'digest identifying what an EHI proposal is about, not a storage key')
+            ->ignoring('phr_patient_access_events', 'dedup_key', because: 'digest of one access within its de-duplication window, not a storage key')
 
             // Package-owned attachment blobs use the package-configured disk and
             // lifecycle, not a PHR storage-map disk. PHR external imports use

@@ -10,7 +10,9 @@ use App\Http\Requests\PHR\UpdatePhrDocumentRequest;
 use App\Models\PhrDocument;
 use App\Models\PhrLabResult;
 use App\Models\PhrOfficeVisit;
+use App\Models\PhrPatientAccessEvent;
 use App\Models\PhrPatientVital;
+use App\Services\PHR\Access\PhrPatientAccessRecorder;
 use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Services\PHR\Documents\PhrDocumentNotePayload;
 use App\Services\PHR\Documents\PhrDocumentRelations;
@@ -39,6 +41,7 @@ class PhrDocumentController extends Controller
         private PhrPatientAccessService $accessService,
         private PhrDocumentUploadService $documentUploads,
         private PhrDocumentProcessingService $documentProcessing,
+        private PhrPatientAccessRecorder $accessRecorder,
     ) {}
 
     public function index(Request $request, int $patient): JsonResponse
@@ -129,8 +132,10 @@ class PhrDocumentController extends Controller
     public function file(Request $request, int $patient, int $document): StreamedResponse
     {
         $resolvedDocument = $this->resolveAccessibleDocument($request, $patient, $document);
+        $response = $this->streamDocument($resolvedDocument, inline: true);
+        $this->accessRecorder->record((int) $request->user()?->id, (int) $resolvedDocument->patient_id, PhrPatientAccessEvent::DOWNLOADED, 'documents', (int) $resolvedDocument->id);
 
-        return $this->streamDocument($resolvedDocument, inline: true);
+        return $response;
     }
 
     public function update(UpdatePhrDocumentRequest $request, int $patient, int $document): JsonResponse
@@ -217,9 +222,11 @@ class PhrDocumentController extends Controller
     public function download(Request $request, PhrDocument $document): StreamedResponse
     {
         $userId = (int) $request->user()?->id;
-        $this->accessService->accessiblePatient((int) $document->patient_id, $userId);
+        $resolvedPatient = $this->accessService->accessiblePatient((int) $document->patient_id, $userId);
+        $response = $this->streamDocument($document, inline: false);
+        $this->accessRecorder->record($userId, $resolvedPatient, PhrPatientAccessEvent::DOWNLOADED, 'documents', (int) $document->id);
 
-        return $this->streamDocument($document, inline: false);
+        return $response;
     }
 
     private function resolveAccessibleDocument(Request $request, int $patient, int $document): PhrDocument
