@@ -17,6 +17,7 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Tests\Support\Database\QuotedSql;
 use Tests\TestCase;
 use ZipArchive;
 
@@ -130,7 +131,7 @@ class PhrNativeResourceLimitsTest extends TestCase
         config(['phr.native_restore_max_record_bytes' => 3000]);
         $hydrated = false;
         DB::listen(static function (QueryExecuted $event) use (&$hydrated): void {
-            if (str_starts_with($event->sql, 'select * from "phr_documents"')) {
+            if (str_starts_with(QuotedSql::of($event->sql), 'select * from "phr_documents"')) {
                 $hydrated = true;
             }
         });
@@ -317,14 +318,14 @@ class PhrNativeResourceLimitsTest extends TestCase
         $pageReads = [];
         $inverseReads = [];
         DB::listen(static function (QueryExecuted $event) use (&$unbounded, &$pageReads, &$inverseReads): void {
-            if (str_starts_with($event->sql, 'select') && str_contains($event->sql, 'from "phr_native_record_identities"')
-                && ! str_contains($event->sql, '"native_id" = ?') && ! str_contains($event->sql, '"record_id" = ?')) {
-                if (str_contains($event->sql, '"native_id" in (') && str_contains($event->sql, '"patient_id" = ?') && str_contains($event->sql, '"record_table" = ?')) {
+            if (str_starts_with(QuotedSql::of($event->sql), 'select') && str_contains(QuotedSql::of($event->sql), 'from "phr_native_record_identities"')
+                && ! str_contains(QuotedSql::of($event->sql), '"native_id" = ?') && ! str_contains(QuotedSql::of($event->sql), '"record_id" = ?')) {
+                if (str_contains(QuotedSql::of($event->sql), '"native_id" in (') && str_contains(QuotedSql::of($event->sql), '"patient_id" = ?') && str_contains(QuotedSql::of($event->sql), '"record_table" = ?')) {
                     $pageReads[] = $event->bindings;
-                } elseif (str_contains($event->sql, '"record_id" in (') && str_contains($event->sql, '"patient_id" = ?') && str_contains($event->sql, '"record_table" = ?')) {
+                } elseif (str_contains(QuotedSql::of($event->sql), '"record_id" in (') && str_contains(QuotedSql::of($event->sql), '"patient_id" = ?') && str_contains(QuotedSql::of($event->sql), '"record_table" = ?')) {
                     $inverseReads[] = $event->bindings;
                 } else {
-                    $unbounded[] = $event->sql;
+                    $unbounded[] = QuotedSql::of($event->sql);
                 }
             }
         });

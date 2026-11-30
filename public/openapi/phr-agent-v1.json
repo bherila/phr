@@ -5670,6 +5670,62 @@
                 }
             }
         },
+        "/patients/{patient}/office-visits/{visit}/summary": {
+            "get": {
+                "operationId": "office_visits.summary",
+                "summary": "Read a stay's summary for a primary care doctor",
+                "description": "Read-only. The summary of an office visit or hospital stay that the visit page shows and its PDF prints: the patient's name and date of birth; the stay's dates, facility, encounter class, admission and discharge, and diagnoses; its care team; every encounter the episodes of care it belongs to group with it, earliest first; what happened to each home medication during the stay (each medication transition, admission before discharge) and each new order; the lab results, vitals and procedures linked to it or dated inside its window that no other visit holds (attached says which); and, with documents:read, its linked clinical notes and other documents (left out otherwise, as in office_visits.get_stay). Rejected, retracted and deleted records are left out. A record still pending review is included with review_status pending_review: say so whenever you repeat it, and pending_review_count counts them. Each section holds at most 200 items, by date, with the total found.",
+                "security": [
+                    {
+                        "oauth2": [
+                            "clinical:read"
+                        ]
+                    },
+                    {
+                        "apiToken": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PatientId"
+                    },
+                    {
+                        "name": "visit",
+                        "in": "path",
+                        "required": true,
+                        "description": "The ID of the office visit (encounter).",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The stay's summary",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/InsufficientScope"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/patients/{patient}/office-visits/{visit}/links/{type}/{record}": {
             "delete": {
                 "operationId": "office_visits.unlink_record",
@@ -6370,6 +6426,65 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/RecordSearchResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/InsufficientScope"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/InvalidRequest"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
+        "/patients/{patient}/reminders": {
+            "get": {
+                "operationId": "reminders.list",
+                "summary": "List what is coming up for a patient, computed from the record",
+                "description": "Read-only. Items are computed from the patient's own records on every read and never stored. There is one kind today, refill: for each active medication, its most recent fill decides, and when that fill states a days' supply the supply runs out on fill date + days' supply (due_on). The item shows from the installation's lead time before due_on (remind_on) until a set number of days after it, and not at all once a later fill exists or the medication ends by due_on. PHR does not invent clinical schedules, so there is no item for immunizations or follow-ups: the record carries no next-dose or follow-up date to follow. A person can snooze or dismiss an item in PHR; such items are left out unless include_hidden is true, and state says which. The key names an item stably (for a refill, the fill it follows from), so a new fill yields a new item. Soonest due first.",
+                "security": [
+                    {
+                        "oauth2": [
+                            "clinical:read"
+                        ]
+                    },
+                    {
+                        "apiToken": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PatientId"
+                    },
+                    {
+                        "name": "include_hidden",
+                        "in": "query",
+                        "required": false,
+                        "description": "Also list items a person snoozed or dismissed.",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The patient's upcoming items",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReminderListResponse"
                                 }
                             }
                         }
@@ -15890,6 +16005,1047 @@
                 },
                 "additionalProperties": false
             },
+            "OfficeVisitSummary": {
+                "type": "object",
+                "required": [
+                    "title",
+                    "generated_at",
+                    "patient",
+                    "stay",
+                    "window",
+                    "care_team",
+                    "episodes",
+                    "encounters",
+                    "medication_changes",
+                    "lab_results",
+                    "vitals",
+                    "procedures",
+                    "pending_review_count"
+                ],
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "enum": [
+                            "Hospital stay summary",
+                            "Visit summary"
+                        ]
+                    },
+                    "generated_at": {
+                        "type": "string",
+                        "description": "When the summary was read, in the application's time zone."
+                    },
+                    "patient": {
+                        "type": "object",
+                        "required": [
+                            "id",
+                            "name",
+                            "birth_date"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            },
+                            "name": {
+                                "type": "string",
+                                "description": "The patient's first listed real name, else their display name."
+                            },
+                            "birth_date": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ],
+                                "format": "date"
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "stay": {
+                        "$ref": "#/components/schemas/OfficeVisitSummaryStay"
+                    },
+                    "window": {
+                        "description": "The calendar days the stay covers, inclusive, which dated records are read from; null for a visit with no date.",
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "type": "object",
+                                "required": [
+                                    "from",
+                                    "to",
+                                    "open"
+                                ],
+                                "properties": {
+                                    "from": {
+                                        "type": "string",
+                                        "format": "date"
+                                    },
+                                    "to": {
+                                        "type": "string",
+                                        "format": "date"
+                                    },
+                                    "open": {
+                                        "type": "boolean",
+                                        "description": "The stay is under way with no end, so the window runs to today."
+                                    }
+                                },
+                                "additionalProperties": false
+                            }
+                        ]
+                    },
+                    "care_team": {
+                        "type": "object",
+                        "description": "The visit's care team, in the source's order.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryMember"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "episodes": {
+                        "type": "object",
+                        "description": "The standing episodes of care the visit is grouped under.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryEpisode"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "encounters": {
+                        "type": "object",
+                        "description": "Every standing encounter those episodes group, this visit among them, earliest first. Empty when the visit is in no episode.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryEncounter"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "medication_changes": {
+                        "type": "object",
+                        "description": "Each home medication with what happened to it during the stay, then each new order.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryMedicationChange"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "lab_results": {
+                        "type": "object",
+                        "description": "Lab results linked to the visit or dated inside its window that no visit holds, by date.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryLabResult"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "vitals": {
+                        "type": "object",
+                        "description": "Vitals linked to the visit or dated inside its window that no visit holds, by date.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryVital"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "procedures": {
+                        "type": "object",
+                        "description": "Procedures linked to the visit or dated inside its window that no visit holds, by date.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryProcedure"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "clinical_notes": {
+                        "type": "object",
+                        "description": "Clinical notes linked to the visit, by date. Only with documents:read.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryDocument"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "documents": {
+                        "type": "object",
+                        "description": "Other documents linked to the visit, by date. Only with documents:read.",
+                        "required": [
+                            "items",
+                            "total"
+                        ],
+                        "properties": {
+                            "items": {
+                                "type": "array",
+                                "maxItems": 200,
+                                "items": {
+                                    "$ref": "#/components/schemas/OfficeVisitSummaryDocument"
+                                }
+                            },
+                            "total": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "How many the summary found; items holds at most 200 of them."
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "pending_review_count": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "How many distinct records in the summary, the stay included, are pending review."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryDocument": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "title",
+                    "document_type",
+                    "document_type_label",
+                    "date",
+                    "author_name",
+                    "review_status"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "document_type": {
+                        "type": "string"
+                    },
+                    "document_type_label": {
+                        "type": "string"
+                    },
+                    "date": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The authoring time, else the document date. As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "author_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed"
+                        ],
+                        "description": "pending_review: not reviewed yet; label it as such whenever you repeat it."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryEncounter": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "visit_type",
+                    "encounter_class",
+                    "encounter_class_label",
+                    "facility_name",
+                    "started_at",
+                    "ended_at",
+                    "review_status",
+                    "is_this_visit",
+                    "episode_ids"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "visit_type": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "encounter_class": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "encounter_class_label": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "facility_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "started_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "ended_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed",
+                            "rejected"
+                        ]
+                    },
+                    "is_this_visit": {
+                        "type": "boolean"
+                    },
+                    "episode_ids": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        }
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryEpisode": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "title",
+                    "kind",
+                    "status",
+                    "started_at",
+                    "ended_at",
+                    "review_status"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "kind": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "status": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "started_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "ended_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed"
+                        ],
+                        "description": "pending_review: not reviewed yet; label it as such whenever you repeat it."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryLabResult": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "panel",
+                    "value",
+                    "unit",
+                    "abnormal_flag",
+                    "reference_range",
+                    "date",
+                    "review_status",
+                    "attached"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "panel": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "value": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "unit": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "abnormal_flag": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "reference_range": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "date": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed"
+                        ],
+                        "description": "pending_review: not reviewed yet; label it as such whenever you repeat it."
+                    },
+                    "attached": {
+                        "type": "boolean",
+                        "description": "true: linked to the visit; false: dated inside its window, on no visit."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryMedication": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "regimen",
+                    "category",
+                    "category_label",
+                    "review_status"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "regimen": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "Dose, route and schedule, each where recorded."
+                    },
+                    "category": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "category_label": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed",
+                            "rejected"
+                        ]
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryMedicationChange": {
+                "type": "object",
+                "required": [
+                    "kind",
+                    "medication",
+                    "steps"
+                ],
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "home",
+                            "new"
+                        ],
+                        "description": "home: a home medication and its transitions; new: an order a new transition names."
+                    },
+                    "medication": {
+                        "oneOf": [
+                            {
+                                "type": "null"
+                            },
+                            {
+                                "$ref": "#/components/schemas/OfficeVisitSummaryMedication"
+                            }
+                        ]
+                    },
+                    "steps": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "id",
+                                "phase",
+                                "action",
+                                "order_medication",
+                                "note",
+                                "review_status"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "integer",
+                                    "description": "The medication transition's ID."
+                                },
+                                "phase": {
+                                    "type": "string",
+                                    "enum": [
+                                        "admission",
+                                        "discharge"
+                                    ]
+                                },
+                                "action": {
+                                    "type": "string",
+                                    "enum": [
+                                        "continued",
+                                        "held",
+                                        "changed",
+                                        "stopped",
+                                        "new"
+                                    ]
+                                },
+                                "order_medication": {
+                                    "description": "The order a continued or changed home medication was carried on as.",
+                                    "oneOf": [
+                                        {
+                                            "type": "null"
+                                        },
+                                        {
+                                            "$ref": "#/components/schemas/OfficeVisitSummaryMedication"
+                                        }
+                                    ]
+                                },
+                                "note": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "review_status": {
+                                    "type": "string",
+                                    "enum": [
+                                        "pending_review",
+                                        "confirmed"
+                                    ],
+                                    "description": "pending_review: not reviewed yet; label it as such whenever you repeat it."
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryMember": {
+                "type": "object",
+                "required": [
+                    "name",
+                    "role",
+                    "role_code",
+                    "specialty",
+                    "is_primary",
+                    "period_start",
+                    "period_end"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "description": "The member's name with their credentials."
+                    },
+                    "role": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The source's words for the role, else the role code's label."
+                    },
+                    "role_code": {
+                        "type": "string",
+                        "description": "HL7 v3 ParticipationType code."
+                    },
+                    "specialty": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "is_primary": {
+                        "type": "boolean"
+                    },
+                    "period_start": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "period_end": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryProcedure": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "status",
+                    "performer_name",
+                    "date",
+                    "review_status",
+                    "attached"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "performer_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "date": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed"
+                        ],
+                        "description": "pending_review: not reviewed yet; label it as such whenever you repeat it."
+                    },
+                    "attached": {
+                        "type": "boolean",
+                        "description": "true: linked to the visit; false: dated inside its window, on no visit."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryResponse": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "patient_id",
+                    "data"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "const": "office_visit_summary"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "data": {
+                        "$ref": "#/components/schemas/OfficeVisitSummary"
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryStay": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "review_status",
+                    "visit_type",
+                    "visit_date",
+                    "started_at",
+                    "ended_at",
+                    "encounter_class",
+                    "encounter_class_label",
+                    "encounter_state",
+                    "encounter_state_label",
+                    "facility_name",
+                    "location",
+                    "provider_name",
+                    "admitted_from",
+                    "discharged_to",
+                    "chief_complaint",
+                    "assessment",
+                    "plan",
+                    "diagnoses"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed",
+                            "rejected"
+                        ]
+                    },
+                    "visit_type": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "visit_date": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date"
+                    },
+                    "started_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "ended_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "encounter_class": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "HL7 v3 ActCode encounter class."
+                    },
+                    "encounter_class_label": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "encounter_state": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "FHIR Encounter.status."
+                    },
+                    "encounter_state_label": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "facility_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "location": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "provider_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "admitted_from": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The source's words for the admit source, else the code's display."
+                    },
+                    "discharged_to": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The source's words for the discharge disposition, else the code's display."
+                    },
+                    "chief_complaint": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "assessment": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "plan": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "diagnoses": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "code",
+                                "name",
+                                "primary"
+                            ],
+                            "properties": {
+                                "code": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "name": {
+                                    "type": [
+                                        "string",
+                                        "null"
+                                    ]
+                                },
+                                "primary": {
+                                    "type": "boolean"
+                                }
+                            },
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "additionalProperties": false
+            },
+            "OfficeVisitSummaryVital": {
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "value",
+                    "unit",
+                    "date",
+                    "review_status",
+                    "attached"
+                ],
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "value": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "unit": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "date": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "As stored: YYYY-MM-DD for a day, YYYY-MM-DD HH:MM:SS for a moment."
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed"
+                        ],
+                        "description": "pending_review: not reviewed yet; label it as such whenever you repeat it."
+                    },
+                    "attached": {
+                        "type": "boolean",
+                        "description": "true: linked to the visit; false: dated inside its window, on no visit."
+                    }
+                },
+                "additionalProperties": false
+            },
             "OfficeVisitUpsertData": {
                 "type": "object",
                 "properties": {
@@ -17220,6 +18376,151 @@
                             "integer",
                             "null"
                         ]
+                    }
+                },
+                "additionalProperties": false
+            },
+            "Reminder": {
+                "type": "object",
+                "description": "One upcoming item, computed from the record. Today every item is a refill.",
+                "required": [
+                    "key",
+                    "kind",
+                    "title",
+                    "due_on",
+                    "remind_on",
+                    "due_in_days",
+                    "status",
+                    "state",
+                    "snoozed_until",
+                    "medication",
+                    "fill"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "Names the item stably: its kind and the id of the record it follows from (for a refill, the fill). A new fill yields a new key."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "refill"
+                        ]
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "due_on": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "For a refill, the day the fill's supply runs out: fill date + days' supply."
+                    },
+                    "remind_on": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "The day the item starts to show: due_on less the installation's lead time."
+                    },
+                    "due_in_days": {
+                        "type": "integer",
+                        "description": "Days from as_of to due_on; negative once past it."
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "upcoming",
+                            "due",
+                            "overdue"
+                        ]
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "open",
+                            "snoozed",
+                            "dismissed"
+                        ],
+                        "description": "What a person did with it in PHR. A snooze whose date has arrived is open again."
+                    },
+                    "snoozed_until": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date"
+                    },
+                    "medication": {
+                        "type": "object",
+                        "required": [
+                            "id",
+                            "name"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            },
+                            "name": {
+                                "type": "string"
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "fill": {
+                        "type": "object",
+                        "required": [
+                            "id",
+                            "filled_on",
+                            "days_supply",
+                            "pharmacy_name"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            },
+                            "filled_on": {
+                                "type": "string",
+                                "format": "date"
+                            },
+                            "days_supply": {
+                                "type": "integer",
+                                "minimum": 1
+                            },
+                            "pharmacy_name": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
+            "ReminderListResponse": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "patient_id",
+                    "as_of",
+                    "data"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "const": "reminder"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "as_of": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "The day the items were computed for."
+                    },
+                    "data": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Reminder"
+                        }
                     }
                 },
                 "additionalProperties": false

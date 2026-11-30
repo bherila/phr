@@ -246,11 +246,11 @@ final class AgentMcpReadAdapterTest extends TestCase
             'lab_results.upsert', 'vitals.upsert', 'office_visits.update', 'procedures.update',
             'clinical.resolve', 'clinical.retract', 'clinical.delete', 'documents.delete', 'patients.update',
             'health_logs.update', 'health_logs.delete', 'health_log_entries.update', 'health_log_entries.delete', 'respiratory_events.delete', 'eobs.delete',
-            'office_visits.suggest_links', 'office_visits.link_records', 'records.restore'] as $name) {
+            'office_visits.suggest_links', 'office_visits.link_records', 'office_visits.summary', 'records.restore', 'reminders.list'] as $name) {
             $this->assertContains($name, $toolNames);
         }
         $this->assertCount(
-            85 + (count(AgentClinicalResourceCatalog::writableIds()) * 2),
+            87 + (count(AgentClinicalResourceCatalog::writableIds()) * 2),
             $toolNames,
         );
         $writeTools = [

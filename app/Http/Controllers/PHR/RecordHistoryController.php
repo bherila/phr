@@ -5,6 +5,9 @@ namespace App\Http\Controllers\PHR;
 use App\Http\Controllers\Controller;
 use App\Models\PhrAgentRecordChange;
 use App\Models\PhrPatient;
+use App\Models\PhrPatientAccessEvent;
+use App\Models\User;
+use App\Services\PHR\Access\PhrPatientAccessRecorder;
 use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Services\PHR\Records\PhrRecordRestoreService;
 use App\Services\PHR\Records\RecordRestoreRefused;
@@ -23,9 +26,10 @@ use Illuminate\Validation\Rule;
 use Laravel\Passport\Passport;
 
 /**
- * A patient's History page (#468): what connected apps changed, record by record, and the
- * records deleted from the patient, with a restore for each. Both are for people who can
- * edit the patient, who are also the ones who may restore; a viewer is refused.
+ * A patient's History page (#468): what connected apps changed, record by record, the
+ * records deleted from the patient, with a restore for each, and who opened its records
+ * (#492). All are for people who can edit the patient, who are also the ones who may
+ * restore; a viewer is refused.
  */
 final class RecordHistoryController extends Controller
 {
@@ -34,6 +38,9 @@ final class RecordHistoryController extends Controller
 
     /** Most change rows one page lists. */
     public const int CHANGES_LIMIT = 50;
+
+    /** Most access events one page lists. */
+    public const int ACCESS_LIMIT = 50;
 
     public function __construct(
         private PhrPatientAccessService $accessService,
@@ -196,6 +203,77 @@ final class RecordHistoryController extends Controller
             'actions' => PhrAgentRecordChange::ACTIONS,
             'next_before_id' => $hasMore ? $page->last()?->id : null,
         ]);
+    }
+
+    /**
+     * Who opened the patient's records in PHR (#492), newest first, filtered by person, kind
+     * and a time range (`from` inclusive, `to` exclusive; the page sends the viewer's local
+     * day boundaries). For the owner and managers, like the rest of History.
+     */
+    public function access(Request $request, int $patient): JsonResponse
+    {
+        $validated = $request->validate([
+            'user_id' => ['sometimes', 'integer', 'min:1'],
+            'kind' => ['sometimes', 'string', Rule::in(PhrPatientAccessEvent::KINDS)],
+            'from' => ['sometimes', 'date'],
+            'to' => ['sometimes', 'date'],
+            'before_id' => ['sometimes', 'integer', 'min:1'],
+        ]);
+        $resolved = $this->editablePatient($request, $patient);
+        $timezone = (string) config('app.timezone');
+
+        $query = PhrPatientAccessEvent::query()->where('patient_id', $resolved->id);
+        if (isset($validated['user_id'])) {
+            $query->where('user_id', (int) $validated['user_id']);
+        }
+        if (isset($validated['kind'])) {
+            $query->where('kind', (string) $validated['kind']);
+        }
+        if (isset($validated['from'])) {
+            $query->where('occurred_at', '>=', Carbon::parse((string) $validated['from'])->setTimezone($timezone));
+        }
+        if (isset($validated['to'])) {
+            $query->where('occurred_at', '<', Carbon::parse((string) $validated['to'])->setTimezone($timezone));
+        }
+        if (isset($validated['before_id'])) {
+            $query->where('id', '<', (int) $validated['before_id']);
+        }
+        $page = $query->orderByDesc('id')->limit(self::ACCESS_LIMIT + 1)->get();
+        $hasMore = $page->count() > self::ACCESS_LIMIT;
+        $page = $page->take(self::ACCESS_LIMIT)->values();
+
+        $userIds = PhrPatientAccessEvent::query()->where('patient_id', $resolved->id)->whereNotNull('user_id')->distinct()->pluck('user_id')->all();
+        $names = User::query()->whereIn('id', $userIds)->get(['id', 'name', 'email'])
+            ->mapWithKeys(static fn (User $user): array => [(int) $user->id => self::personName($user)]);
+
+        return response()->json([
+            'events' => $page->map(static fn (PhrPatientAccessEvent $event): array => [
+                'id' => $event->id,
+                'user_id' => $event->user_id,
+                'user_name' => $event->user_id === null ? null : $names->get($event->user_id),
+                'kind' => $event->kind,
+                'resource_type' => $event->resource_type,
+                'resource_id' => $event->resource_id,
+                'occurred_at' => $event->occurred_at->toIso8601String(),
+            ])->values(),
+            'people' => $names->map(static fn (?string $name, int $id): array => ['user_id' => $id, 'name' => $name])
+                ->sortBy(static fn (array $person): string => mb_strtolower((string) $person['name']))->values(),
+            'kinds' => PhrPatientAccessEvent::KINDS,
+            'next_before_id' => $hasMore ? $page->last()?->id : null,
+            'retention_days' => PhrPatientAccessRecorder::retentionDays(),
+        ]);
+    }
+
+    private static function personName(User $user): ?string
+    {
+        foreach ([$user->name, $user->email] as $candidate) {
+            $candidate = trim((string) $candidate);
+            if ($candidate !== '') {
+                return $candidate;
+            }
+        }
+
+        return null;
     }
 
     private function editablePatient(Request $request, int $patient): PhrPatient

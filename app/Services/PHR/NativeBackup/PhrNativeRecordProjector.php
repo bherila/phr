@@ -47,6 +47,13 @@ final class PhrNativeRecordProjector
                 continue;
             }
             $nativeId = $nativeIdFor($relationship['target'], (int) $relatedId);
+            if (! is_string($nativeId) && $relationship['kind'] === 'record') {
+                // A record no backup has seen yet (one made after the archive, say an addendum
+                // link repointed to a newer document): every record an archive names has an
+                // identity, so this row cannot be the archived one. It changed, a conflict,
+                // rather than current data missing its identity (#496).
+                throw new NativeRestoreException('record_conflict');
+            }
             if (! is_string($nativeId)) {
                 throw new NativeRestoreException('current_identity_missing');
             }

@@ -63,6 +63,9 @@ return [
             'timezone' => '+00:00',
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                // An UPDATE reports the rows it matched, as on SQLite and PostgreSQL, not only
+                // those whose values changed: compare-and-set writes count on it.
+                Mysql::ATTR_FOUND_ROWS => true,
             ]) : [],
         ],
 
@@ -85,6 +88,9 @@ return [
             'timezone' => '+00:00',
             'options' => extension_loaded('pdo_mysql') ? array_filter([
                 Mysql::ATTR_SSL_CA => env('MYSQL_ATTR_SSL_CA'),
+                // An UPDATE reports the rows it matched, as on SQLite and PostgreSQL, not only
+                // those whose values changed: compare-and-set writes count on it.
+                Mysql::ATTR_FOUND_ROWS => true,
             ]) : [],
         ],
 

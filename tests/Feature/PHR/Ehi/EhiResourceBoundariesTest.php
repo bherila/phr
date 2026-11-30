@@ -24,6 +24,7 @@ use App\Services\PHR\Import\Ehi\Mapping\EhiProposalDraft;
 use App\Services\PHR\ResourceByteSize;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Tests\Support\Database\QuotedSql;
 use Tests\Support\EhiFakeMapping;
 use Tests\Support\EhiProjectionFixtures;
 use Tests\TestCase;
@@ -107,7 +108,7 @@ class EhiResourceBoundariesTest extends TestCase
         $before = PhrEhiFinding::query()->where('detail_json->stage', 'preview')->get()->toArray();
         $fail = true;
         DB::listen(static function (QueryExecuted $event) use (&$fail): void {
-            if ($fail && str_starts_with($event->sql, 'insert into "phr_ehi_findings"')) {
+            if ($fail && str_starts_with(QuotedSql::of($event->sql), 'insert into "phr_ehi_findings"')) {
                 $fail = false;
                 throw new \RuntimeException('synthetic insert failure');
             }

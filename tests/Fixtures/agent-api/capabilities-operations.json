@@ -231,6 +231,10 @@
         "available": true,
         "scope": "clinical:read"
     },
+    "office_visits.summary": {
+        "available": true,
+        "scope": "clinical:read"
+    },
     "office_visits.link_record": {
         "available": true,
         "scope": "clinical:write",
@@ -342,6 +346,10 @@
             "clinical:read",
             "clinical:delete"
         ]
+    },
+    "reminders.list": {
+        "available": true,
+        "scope": "clinical:read"
     },
     "respiratory_events.list": {
         "available": true,

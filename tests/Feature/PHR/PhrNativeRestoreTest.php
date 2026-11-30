@@ -2172,7 +2172,7 @@ final class PhrNativeRestoreTest extends TestCase
 
             return $record;
         });
-        DB::table('phr_patients')->where('id', $patient->id)->delete();
+        $this->deletePatientWithDocumentLinks((int) $patient->id);
 
         $attempt = $this->readyAttempt($current, (int) $owner->id);
         $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
@@ -2188,7 +2188,7 @@ final class PhrNativeRestoreTest extends TestCase
             PhrDocumentRelation::query()->where('patient_id', $target)->orderBy('id')->get()->map(static fn (PhrDocumentRelation $relation): array => [$relation->document_id, $relation->related_document_id, $relation->related_reference, $relation->relation])->all(),
         );
 
-        DB::table('phr_patients')->where('id', $target)->delete();
+        $this->deletePatientWithDocumentLinks($target);
         $olderAttempt = $this->readyAttempt($older, (int) $owner->id);
         $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $olderAttempt->status, (string) $olderAttempt->failure_category);
         $this->assertSame(['create' => 0, 'skip' => 0, 'block' => 0], $olderAttempt->plan_counts_json['tables']['phr_document_relations']);
@@ -2552,6 +2552,13 @@ final class PhrNativeRestoreTest extends TestCase
         $this->assertTrue($zip->deleteName('manifest.json'));
         $this->assertTrue($zip->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR)));
         $zip->close();
+    }
+
+    /** Links first, as patient deletion does: on MariaDB the patient's cascade alone refuses them. */
+    private function deletePatientWithDocumentLinks(int $patientId): void
+    {
+        DB::table('phr_document_relations')->where('patient_id', $patientId)->delete();
+        DB::table('phr_patients')->where('id', $patientId)->delete();
     }
 
     private function readyAttempt(string $archivePath, int $ownerId, bool $restoreAccessGrants = false): PhrNativeRestoreAttempt

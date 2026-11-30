@@ -14,6 +14,11 @@ used through the browser, a versioned OAuth API, or an MCP client.
   immunizations, labs, vitals, health logs, and insurance EOBs by patient.
 - Stores supporting documents and links them to the clinical records derived from
   them.
+- Shows what is coming up on a patient's Summary: a refill, from an active medication's
+  most recent fill and its days' supply (`PHR_REFILL_REMINDER_LEAD_DAYS` ahead). Items are
+  computed from the record on every read; a snooze or dismissal never changes a record.
+  There are no immunization or follow-up items, because the record states no next-dose
+  or follow-up date for PHR to follow.
 - Imports C-CDA, FHIR R4 bundles, MyChart archives, EOB data, and reviewed structured
   extraction results.
 - Imports and displays DICOM studies, including conventional viewers and a 3D volume
@@ -22,6 +27,10 @@ used through the browser, a versioned OAuth API, or an MCP client.
   available extracted text.
 - Exports clinical summaries as C-CDA, FHIR, and PDF, and creates a native archive
   that preserves PHR-specific records and original files.
+- Summarizes a visit or hospital stay for a primary care doctor (its care team,
+  encounters, medication changes, labs, vitals, procedures and attached notes, with
+  records still pending review marked) on the visit's page, as a PDF, and to agents
+  as `office_visits.summary`.
 - Accepts respiratory event data from Sinus Sentinel and other authorized clients.
 - Supports patient sharing with explicit access levels and patient-scoped
   authorization.
@@ -474,6 +483,22 @@ To run the suite on a local PostgreSQL server, set `PHR_TEST_DATABASE=pgsql`, pl
 `PHR_TEST_PGSQL_HOST`, `_PORT`, `_USERNAME` and `_PASSWORD` when they differ from the
 defaults (`127.0.0.1`, `5432`, `postgres`, no password). Tests refuse any host that
 isn't local, and each worker creates and rebuilds its own `phr_test_<n>` database.
+
+To run it on a local MariaDB server (production runs MariaDB 10.11), set
+`PHR_TEST_DATABASE=mariadb`, plus `PHR_TEST_MARIADB_HOST`, `_PORT`, `_USERNAME` and
+`_PASSWORD` when they differ from the defaults (`127.0.0.1`, `3306`, `root`, no password).
+The same rules apply: a host that isn't local is refused, the connection never uses a
+socket, and each worker creates and rebuilds its own `phr_test_<n>` database. For example:
+
+```bash
+PHR_TEST_DATABASE=mariadb PHR_TEST_MARIADB_PASSWORD=... php -d memory_limit=1G vendor/bin/paratest --processes=4
+```
+
+CI runs the suite on both (the **Backend Tests (PostgreSQL)** and **Backend Tests (MariaDB)**
+jobs), and both gate deploys. Tests that prove a row lock makes a second session wait
+(`Tests\Support\Database\UsesSecondConnection`) run on those two and skip on SQLite, which
+has no row locks.
+
 `PHR_TEST_S3_ENDPOINT` similarly runs the storage tests against a local S3-compatible
 store; see [Testing against a real store](docs/storage.md#testing-against-a-real-store).
 

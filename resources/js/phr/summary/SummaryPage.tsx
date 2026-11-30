@@ -24,6 +24,8 @@ import {
   PhrVitalsResponseSchema,
 } from '@/phr/types'
 
+import { UpcomingPanel } from './UpcomingPanel'
+
 interface TileProps {
   icon: React.ReactNode
   title: string
@@ -227,6 +229,8 @@ export default function SummaryPage({ patientId }: { patientId: number }) {
           </span>
         </div>
       )}
+
+      <UpcomingPanel patientId={patientId} />
 
       {patient?.can_share && (
         <div className="mb-6 rounded-lg border border-border bg-card p-4">

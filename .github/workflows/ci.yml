@@ -382,6 +382,97 @@ jobs:
           TRACE_DIR: ${{ runner.temp }}
         run: tail -n 1 "$TRACE_DIR"/phr-test-worker-*.log
 
+  # Production runs MariaDB 10.11 (database/schema/mysql-schema.sql was dumped from it), so
+  # the suite runs on it too, set up as the PostgreSQL job is. It also runs the tests that
+  # need real row locks and a second session (tests/Support/Database/UsesSecondConnection.php).
+  backend-tests-mariadb:
+    name: Backend Tests (MariaDB)
+    needs: frontend-build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: synthetic-ci-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: simplexml, pdo_mysql
+
+      - name: Authorize private MCP bridge dependency
+        uses: webfactory/ssh-agent@e83874834305fe9a4a2997156cb26c5de65a8555 # upstream main: v0.9.1 + node24 runtime (#243), no tag yet
+        with:
+          ssh-private-key: ${{ secrets.MCP_BRIDGE_DEPLOY_KEY }}
+
+      - name: Cache Composer dependencies
+        uses: actions/cache@v6
+        with:
+          path: vendor
+          key: composer-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-
+
+      - name: Install Composer dependencies
+        run: composer install --no-interaction
+
+      - name: Download frontend build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-build
+          path: public/build/
+
+      - name: Create .env for tests
+        run: |
+          cp .env.example .env
+          php artisan key:generate --no-interaction
+
+      # A lock wait fails its test with its SQL after innodb_lock_wait_timeout (50s). As on
+      # PostgreSQL, a run still going after 7 minutes records what each worker and database
+      # session is doing, and a failure names what each worker last started.
+      - name: Run PHPUnit on MariaDB
+        timeout-minutes: 10
+        env:
+          PHR_TEST_DATABASE: mariadb
+          PHR_TEST_MARIADB_HOST: 127.0.0.1
+          PHR_TEST_MARIADB_PORT: '3306'
+          PHR_TEST_MARIADB_USERNAME: root
+          PHR_TEST_MARIADB_PASSWORD: synthetic-ci-password
+          PHR_TEST_TRACE_DIR: ${{ runner.temp }}
+          MARIADB_CONTAINER: ${{ job.services.mariadb.id }}
+        run: |
+          (
+            sleep 420
+            echo "::group::Still running after 7 minutes"
+            ps -eo pid,etimes,stat,wchan:24,pcpu,rss,cmd | grep -E '[p]aratest|[p]hpunit' | cut -c1-160
+            docker exec -e MYSQL_PWD="$PHR_TEST_MARIADB_PASSWORD" "$MARIADB_CONTAINER" mariadb -uroot -e "SELECT DB, ID, COMMAND, STATE, TIME, LEFT(INFO, 500) AS query FROM information_schema.PROCESSLIST WHERE DB LIKE 'phr_test%' AND COMMAND <> 'Sleep'\G"
+            tail -n 1 "$PHR_TEST_TRACE_DIR"/phr-test-worker-*.log
+            echo "::endgroup::"
+          ) &
+          watchdog=$!
+          status=0
+          php -d memory_limit=1G vendor/bin/paratest --processes="$(nproc)" --fail-on-empty-test-suite || status=$?
+          kill "$watchdog" 2>/dev/null || true
+          exit "$status"
+
+      - name: Show what each worker last started
+        if: ${{ failure() }}
+        env:
+          TRACE_DIR: ${{ runner.temp }}
+        run: tail -n 1 "$TRACE_DIR"/phr-test-worker-*.log
+
   e2e:
     name: Playwright E2E (${{ matrix.shard }}/2)
     needs: frontend-build
@@ -524,6 +615,7 @@ jobs:
       - backend-static
       - backend-tests
       - backend-tests-postgres
+      - backend-tests-mariadb
       - e2e
       - ohif-transport-integration
     if: ${{ always() }}
@@ -549,6 +641,7 @@ jobs:
           check "backend-static" "${{ needs.backend-static.result }}"
           check "backend-tests" "${{ needs.backend-tests.result }}"
           check "backend-tests-postgres" "${{ needs.backend-tests-postgres.result }}"
+          check "backend-tests-mariadb" "${{ needs.backend-tests-mariadb.result }}"
           check "e2e" "${{ needs.e2e.result }}"
           check "ohif-transport-integration" "${{ needs.ohif-transport-integration.result }}"
 

@@ -300,6 +300,14 @@ final class AgentMcpReadTools
         return $this->api->officeVisitStay($patient_id, $visit_id, $group, $limit, $cursor)->toArray();
     }
 
+    /** @return array<string, mixed> */
+    public function officeVisitsSummary(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(minimum: 1)] int $visit_id,
+    ): array {
+        return $this->api->officeVisitSummary($patient_id, $visit_id)->toArray();
+    }
+
     /**
      * @param  list<string>|null  $types
      * @return array<string, mixed>
@@ -491,6 +499,14 @@ final class AgentMcpReadTools
         #[Schema(minimum: 1)] int $entry_id,
     ): array {
         return $this->api->healthLogEntry($patient_id, $health_log_id, $entry_id)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function remindersList(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(description: 'Also list items a person snoozed or dismissed.')] bool $include_hidden = false,
+    ): array {
+        return $this->api->reminders($patient_id, $include_hidden)->toArray();
     }
 
     /** @return array<string, mixed> */

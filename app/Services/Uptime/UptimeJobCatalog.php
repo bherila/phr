@@ -75,6 +75,10 @@ final class UptimeJobCatalog
                 'label' => 'Deleted health record purge',
                 'stale_after_seconds' => 26 * 60 * 60,
             ],
+            'phr:access-events:prune' => [
+                'label' => 'Patient access history retention',
+                'stale_after_seconds' => 26 * 60 * 60,
+            ],
         ];
     }
 
@@ -94,6 +98,7 @@ final class UptimeJobCatalog
             'phr:agent-api:prune-oauth-credentials' => 'phr:agent-api:prune-oauth-credentials',
             'phr:agent-api:prune-record-changes' => 'phr:agent-api:prune-record-changes',
             'phr:deleted-records:purge' => 'phr:deleted-records:purge',
+            'phr:access-events:prune' => 'phr:access-events:prune',
         ];
     }
 

@@ -69,6 +69,11 @@ return [
     'deleted_record_retention_days' => max(0, (int) env('PHR_DELETED_RECORD_RETENTION_DAYS', 30)),
     // At most this many records are removed per run; a longer backlog takes several runs.
     'deleted_record_purge_max_per_run' => max(1, (int) env('PHR_DELETED_RECORD_PURGE_MAX_PER_RUN', 2000)),
+    // The Upcoming list (#491) is computed from the record on every read. A refill shows from
+    // this many days before the most recent fill's supply runs out (fill date + days' supply),
+    // and stops showing this many days after it ran out, when a later fill would have ended it.
+    'refill_reminder_lead_days' => max(0, (int) env('PHR_REFILL_REMINDER_LEAD_DAYS', 7)),
+    'refill_reminder_overdue_days' => max(0, (int) env('PHR_REFILL_REMINDER_OVERDUE_DAYS', 30)),
     // A migrated reference keeps its verified legacy object until a separate,
     // explicit cleanup phase runs after this rollback window.
     'blob_migration_rollback_days' => max(1, (int) env('PHR_BLOB_MIGRATION_ROLLBACK_DAYS', 30)),
@@ -78,6 +83,11 @@ return [
     // not persisted, and pending cleanup work is never pruned.
     'data_hub_audit_success_retention_days' => max(1, (int) env('PHR_DATA_HUB_AUDIT_SUCCESS_RETENTION_DAYS', 2555)),
     'data_hub_audit_failure_retention_days' => max(1, (int) env('PHR_DATA_HUB_AUDIT_FAILURE_RETENTION_DAYS', 365)),
+    // Who opened a shared patient's records (#492), on its History page: kept this many days,
+    // then pruned by phr:access-events:prune. Repeats of one access within the window
+    // (minutes) are one event.
+    'access_event_retention_days' => max(1, (int) env('PHR_ACCESS_EVENT_RETENTION_DAYS', 365)),
+    'access_event_dedup_minutes' => max(1, (int) env('PHR_ACCESS_EVENT_DEDUP_MINUTES', 10)),
     'dicom_max_file_bytes' => (int) env('PHR_DICOM_MAX_FILE_BYTES', 1024 * 1024 * 1024),
     'dicom_viewer_direct_signed_urls' => filter_var(env('PHR_DICOM_VIEWER_DIRECT_SIGNED_URLS', false), FILTER_VALIDATE_BOOL),
     'dicom_viewer_url_ttl_minutes' => max(1, (int) env('PHR_DICOM_VIEWER_URL_TTL_MINUTES', 30)),

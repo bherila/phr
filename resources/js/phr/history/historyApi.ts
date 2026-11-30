@@ -61,6 +61,69 @@ export const RestoreResponseSchema = z.object({
 })
 export type RestoreResponse = z.infer<typeof RestoreResponseSchema>
 
+/** A person opening the patient's records in PHR (#492); repeats within minutes are one event. */
+export const AccessEventSchema = z.object({
+  id: z.number(),
+  user_id: z.number().nullable(),
+  user_name: z.string().nullable(),
+  kind: z.string(),
+  resource_type: z.string().nullable(),
+  resource_id: z.number().nullable(),
+  occurred_at: z.string(),
+})
+export type AccessEvent = z.infer<typeof AccessEventSchema>
+
+export const AccessEventsResponseSchema = z.object({
+  events: z.array(AccessEventSchema),
+  people: z.array(z.object({ user_id: z.number(), name: z.string().nullable() })),
+  kinds: z.array(z.string()),
+  next_before_id: z.number().nullable(),
+  retention_days: z.number(),
+})
+export type AccessEventsResponse = z.infer<typeof AccessEventsResponseSchema>
+
+export interface AccessEventFilters {
+  userId?: number
+  kind?: string
+  /** A calendar day (YYYY-MM-DD), from its start where the viewer is. */
+  fromDate?: string
+  /** A calendar day (YYYY-MM-DD), through its end where the viewer is. */
+  toDate?: string
+  beforeId?: number
+}
+
+/** The instant a local calendar day starts, `days` later, as ISO 8601 for the server. */
+function localDayStart(date: string, days = 0): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
+  if (!match) return null
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days).toISOString()
+}
+
+export async function listAccessEvents(patientId: number, filters: AccessEventFilters = {}): Promise<AccessEventsResponse> {
+  const query = new URLSearchParams()
+  if (filters.userId !== undefined) query.set('user_id', String(filters.userId))
+  if (filters.kind) query.set('kind', filters.kind)
+  const from = filters.fromDate ? localDayStart(filters.fromDate) : null
+  if (from) query.set('from', from)
+  const to = filters.toDate ? localDayStart(filters.toDate, 1) : null
+  if (to) query.set('to', to)
+  if (filters.beforeId !== undefined) query.set('before_id', String(filters.beforeId))
+  const suffix = query.toString() === '' ? '' : `?${query.toString()}`
+  const raw: unknown = await fetchWrapper.get(`/api/phr/patients/${patientId}/access-events${suffix}`)
+  return AccessEventsResponseSchema.parse(raw)
+}
+
+const KIND_LABELS: Record<string, string> = {
+  viewed: 'Viewed',
+  downloaded: 'Opened or downloaded',
+  exported: 'Exported',
+  backed_up: 'Backed up',
+}
+
+export function accessKindLabel(kind: string): string {
+  return KIND_LABELS[kind] ?? kind
+}
+
 export interface AppChangeFilters {
   clientId?: string
   action?: string
@@ -112,6 +175,16 @@ const TYPE_LABELS: Record<string, [string, string]> = {
   'office-visits': ['Visit', 'Visits'],
   procedures: ['Procedure', 'Procedures'],
   vitals: ['Vital', 'Vitals'],
+  // What a person can open that is not a record of its own (#492).
+  patient: ['Patient profile', 'Patient profile'],
+  search: ['Search', 'Search'],
+  review: ['Review', 'Review'],
+  'dicom-studies': ['Imaging study', 'Imaging studies'],
+  'dicom-series': ['Imaging series', 'Imaging series'],
+  'respiratory-events': ['Respiratory events', 'Respiratory events'],
+  reminders: ['Upcoming items', 'Upcoming items'],
+  exports: ['Export', 'Exports'],
+  'native-backups': ['Native backup', 'Native backups'],
 }
 
 export function resourceTypeLabel(type: string, plural = false): string {

@@ -48,8 +48,8 @@ final class PhrPreloadTest extends TestCase
         $lists = ["{$p}/office-visits", "{$p}/procedures", "{$p}/immunizations", "{$p}/ehi/pending"];
         $summary = "{$p}/review/summary";
         $expected = [
-            '' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports"],
-            '/summary' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports"],
+            '' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/reminders"],
+            '/summary' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/reminders"],
             '/review' => ["{$p}/review"],
             // The first log's entries follow from the preloaded list, so they come last.
             '/health-log' => ["{$p}/health-logs", $summary, "{$p}/health-logs/{$this->ids['log']}/entries"],
@@ -118,7 +118,7 @@ final class PhrPreloadTest extends TestCase
         foreach ([$manager, $viewer] as $actor) {
             $summary = $this->preload($this->actingAs($actor)->get("/phr/patient/{$this->patient->id}")->assertOk());
             // Exports belong to the actual owner: the API refuses them here, so nothing is inlined.
-            $this->assertSame([$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/review/summary"], array_keys($summary));
+            $this->assertSame([$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/reminders", "{$p}/review/summary"], array_keys($summary));
             $this->assertPreloadIsTheApiResponse($actor, $summary);
             $this->assertSame($actor === $manager, $summary[$p]->patient->can_manage);
             $this->assertSame($actor === $manager, $summary["{$p}/review/summary"]->can_manage);
@@ -179,22 +179,25 @@ final class PhrPreloadTest extends TestCase
 
     public function test_a_response_over_the_size_cap_is_left_to_the_network_and_the_rest_still_fit(): void
     {
-        PhrLabResult::query()->create([
-            'patient_id' => $this->patient->id,
-            'user_id' => $this->owner->id,
-            'test_name' => 'Synthetic panel',
-            'analyte' => 'Synthetic analyte',
-            'value' => '1',
-            'notes' => str_repeat('x', PhrPreloadBuilder::MAX_BYTES),
-        ]);
+        // The cap's worth of notes over eight results: a MariaDB TEXT column holds at most 64 KiB.
+        foreach (range(1, 8) as $n) {
+            PhrLabResult::query()->create([
+                'patient_id' => $this->patient->id,
+                'user_id' => $this->owner->id,
+                'test_name' => 'Synthetic panel',
+                'analyte' => "Synthetic analyte {$n}",
+                'value' => '1',
+                'notes' => str_repeat('x', intdiv(PhrPreloadBuilder::MAX_BYTES, 8)),
+            ]);
+        }
         $p = "/api/phr/patients/{$this->patient->id}";
 
         $this->assertSame(["{$p}/ehi/pending", "{$p}/review/summary"], array_keys($this->preload($this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}/labs")->assertOk())));
-        $this->actingAs($this->owner)->getJson("{$p}/lab-results")->assertOk()->assertJsonCount(1, 'lab_results');
+        $this->actingAs($this->owner)->getJson("{$p}/lab-results")->assertOk()->assertJsonCount(8, 'lab_results');
 
         $html = $this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}")->assertOk();
         $summary = $this->preload($html);
-        $this->assertSame([$p, "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/review/summary"], array_keys($summary));
+        $this->assertSame([$p, "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/reminders", "{$p}/review/summary"], array_keys($summary));
         preg_match('/id="phr-preload">(.*?)<\/script>/s', (string) $html->getContent(), $match);
         $this->assertLessThanOrEqual(PhrPreloadBuilder::MAX_BYTES, strlen($match[1]));
     }

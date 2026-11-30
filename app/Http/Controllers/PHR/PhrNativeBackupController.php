@@ -4,6 +4,8 @@ namespace App\Http\Controllers\PHR;
 
 use App\Http\Controllers\Controller;
 use App\Models\PhrNativeBackup;
+use App\Models\PhrPatientAccessEvent;
+use App\Services\PHR\Access\PhrPatientAccessRecorder;
 use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use Illuminate\Http\JsonResponse;
@@ -17,6 +19,7 @@ class PhrNativeBackupController extends Controller
     public function __construct(
         private readonly PhrPatientAccessService $accessService,
         private readonly PhrNativeBackupService $backupService,
+        private readonly PhrPatientAccessRecorder $accessRecorder,
     ) {}
 
     public function index(Request $request, int $patient): JsonResponse
@@ -38,13 +41,15 @@ class PhrNativeBackupController extends Controller
         $userId = (int) $request->user()?->id;
         $resolvedPatient = $this->accessService->ownedPatient($patient, $userId);
         $backup = $this->backupService->createQueuedBackup($resolvedPatient, $userId)->refresh();
+        $this->accessRecorder->record($userId, $resolvedPatient, PhrPatientAccessEvent::BACKED_UP, 'native-backups', (int) $backup->id);
 
         return $this->privateJson(['backup' => $this->payload($backup)], 202);
     }
 
     public function download(Request $request, PhrNativeBackup $backup): StreamedResponse
     {
-        $this->accessService->ownedPatient($backup->patient_id, (int) $request->user()?->id);
+        $userId = (int) $request->user()?->id;
+        $resolvedPatient = $this->accessService->ownedPatient($backup->patient_id, $userId);
         abort_unless($request->hasValidSignature(), 403);
         abort_unless($backup->status === PhrNativeBackup::STATUS_READY && $backup->storage_path !== null, 404);
         abort_unless($backup->expires_at === null || $backup->expires_at->isFuture(), 410);
@@ -57,6 +62,7 @@ class PhrNativeBackupController extends Controller
         );
         $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
         $response->headers->set('Pragma', 'no-cache');
+        $this->accessRecorder->record($userId, $resolvedPatient, PhrPatientAccessEvent::BACKED_UP, 'native-backups', (int) $backup->id);
 
         return $response;
     }

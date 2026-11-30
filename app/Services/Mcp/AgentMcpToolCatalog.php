@@ -239,6 +239,12 @@ final class AgentMcpToolCatalog
                 'Read one office visit (encounter) with the records linked to it, grouped as lab_results, vitals, medications, procedures and (with documents:read) documents. home_medications lists each home medication the medication transitions of the stay name, with its transitions (admission, then discharge); new_medications each order a new transition names. Each group holds at most limit records and pages on its own: pass group with the next_cursor it returned. office_visit.linked_records counts each group.',
                 [$reads, 'officeVisitsGetStay'],
             ),
+            $this->read(
+                'office_visits.summary',
+                'Read a stay\'s summary for a primary care doctor',
+                'Read-only: the summary the visit page shows and its PDF prints for one office visit or hospital stay. The patient\'s name and birth date; the stay (dates, facility, encounter class, admission, discharge, diagnoses); its care team; the encounters its episodes of care group with it; each home medication\'s transitions (admission, then discharge) and each new order; labs, vitals and procedures linked to it or dated inside it that no other visit holds (attached says which); and, with documents:read, its linked clinical notes and documents. Rejected and withdrawn records are left out. A record pending review keeps review_status pending_review: say so whenever you repeat it; pending_review_count counts them. Each section holds at most 200 items with its total.',
+                [$reads, 'officeVisitsSummary'],
+            ),
             $this->write(
                 'office_visits.link_record',
                 'Link a record to its encounter',
@@ -355,6 +361,7 @@ final class AgentMcpToolCatalog
                 $deleteByVersion,
                 effect: Effect::Destructive,
             ),
+            $this->read('reminders.list', 'List upcoming items', 'List what is coming up for a patient, soonest due first, computed from the record on every read: today a refill, when an active medication\'s most recent fill states a days\' supply (due_on is fill date + days\' supply). PHR invents no clinical schedule, so there are no immunization or follow-up items. Snoozed and dismissed items are left out unless include_hidden is true. Read-only: snoozing and dismissing are the person\'s, in PHR. An item is a prompt to check, not advice.', [$reads, 'remindersList']),
             $this->read('respiratory_events.list', 'List respiratory events', 'List bounded Sinus Sentinel events for an accessible patient.', [$reads, 'respiratoryEventsList']),
             $this->write(
                 'respiratory_events.ingest',

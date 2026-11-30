@@ -46,7 +46,7 @@ final class PhrNativeSnapshotService
         // it immediately after BEGIN. SQLite transactions already retain one read
         // snapshot after their first query. In every case, all relational rows are
         // read before the transaction closes and artifact streaming begins.
-        if ($driver === 'mysql' && ! $alreadyInTransaction) {
+        if (in_array($driver, ['mysql', 'mariadb'], true) && ! $alreadyInTransaction) {
             $connection->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
         }
 

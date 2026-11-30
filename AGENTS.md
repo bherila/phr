@@ -91,6 +91,9 @@ ComposerAutoloaderInit…`, because the phpstan phar resolves the shared real
 ~27MB). With that copy in place, `vendor/bin/phpstan analyse` runs clean and
 correctly reports errors in the worktree's own edited files.
 
+`vendor/bin/paratest` fails the same way, for the same reason: also make `vendor/brianium`
+a real copy (`rm vendor/brianium && cp -r "$SRC/vendor/brianium" vendor/brianium`, ~240KB).
+
 Nothing under `$SRC/vendor` may be modified by this recipe (only read
 from), and it never runs `composer install`/`update` or `pnpm install` — see
 "Cloud sessions" above for why.
@@ -98,9 +101,11 @@ from), and it never runs `composer install`/`update` or `pnpm install` — see
 ## Databases
 
 PHR runs on MariaDB in production and SQLite in the default test suite. PostgreSQL is
-supported too: a CI job runs the PHP suite on it, and that job gates deploys. Write SQL
-that works on all three, branching on the driver when it can't. README covers running
-the suite on PostgreSQL locally.
+supported too. CI runs the PHP suite on MariaDB 10.11, production's version
+(`backend-tests-mariadb`), and on PostgreSQL (`backend-tests-postgres`); both jobs gate
+deploys. Write SQL that works on all three, branching on the driver when it can't, and
+tests whose own assumptions (identifier quotes, transactional DDL, column sizes) hold on
+all three: a test matching logged SQL compares `Tests\Support\Database\QuotedSql::of()`. README covers running the suite on PostgreSQL and MariaDB locally.
 
 ## Concurrent writes
 
@@ -118,6 +123,14 @@ request would (a query, or a `retrieved` listener that fires once for a read ins
 request; see `PhrConcurrentWriteTest`), then let it continue and assert it is refused or
 re-based. SQLite has no row locks, so the test exercises the re-read, and it must fail
 without it.
+
+That the lock is held is a second test, with two sessions: use
+`Tests\Support\Database\UsesSecondConnection` (examples in `PhrRowLockSerializationTest`).
+Pause the write's transaction right after it takes its lock (`pauseAfter`), run the
+competing write on the second connection (`runOnSecondConnection`), and assert it waited
+and was refused (`assertWaitedForLock`), then that the final rows are consistent. Every
+lock wait there is bounded (one second on the second session). These run on MariaDB and
+PostgreSQL in CI and skip on SQLite. Check that the test fails with the lock removed.
 
 ## Storage rules
 

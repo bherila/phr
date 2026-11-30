@@ -353,6 +353,22 @@ move.
 `AGENT_API_RECORD_CHANGE_RETENTION_DAYS` (730 by default). A native backup carries the rows
 without their record ids, which are not portable.
 
+People's access is recorded separately (#492), for the History page's Access view, which
+the owner and managers see. `phr_patient_access_events` holds one row per person, patient,
+kind (`viewed`, `downloaded`, `exported`, `backed_up`) and resource type and id, within
+`PHR_ACCESS_EVENT_DEDUP_MINUTES` (10): no request content, address or user agent. The
+`RecordPhrPatientAccess` middleware on the `web` group records the browser's patient-scoped
+reads, by route name, after a 2xx answer, and `PhrPreloadBuilder` records the same reads when
+a page's first load inlines them (one mapping, `PhrPatientAccessRecorder::recordRead()`); the
+document, export and native backup controllers record a file opened or downloaded, an export
+and a backup. `/api/v1` is not in the `web` group, and a request `AuthenticateWebOrMcpRequest`
+authenticated with a device or MCP token is skipped (a session request is recorded whatever
+header it carries), so connected apps and paired devices, audited above, are not counted twice. The owner's own access is recorded only while someone
+else has access to the patient. A failed write is logged without its message and never fails
+the request. `phr:access-events:prune` (daily) deletes rows older than
+`PHR_ACCESS_EVENT_RETENTION_DAYS` (365 by default); deleting the patient removes them, and a
+native backup leaves them out.
+
 A deleted tombstone in `changes.list` (and a delete's answer) now carries a `version`: a
 keyed hash of the type, id, deletion time and deletion identity. Every soft delete sets a
 new `deletion_id` (a UUID) beside `deleted_at`, which resolves only to the second, so the
@@ -403,14 +419,21 @@ turns it off.
   start while one of that patient's records is being purged.
 - A record is held while removing it would remove or change a record that stands or was
   deleted within the window: a medication a transition or a fill names, a visit a
-  transition names, a log with such an entry. Pointers from standing records (an EOB's
-  source document, an addendum's original, a fill evidence row's related fill) are cleared
-  by their foreign keys, as for any hard delete, and an EOB whose source document goes moves
-  its `updated_at` so a syncing client sees it. So does a standing fill that listed a
-  purged document among its `evidence_document_ids` (#478): it appears in `changes.list`
-  and `updated_after` again, without the document.
+  transition names, a log with such an entry. Pointers from standing records (an addendum's
+  original, a fill evidence row's related fill) are cleared by their foreign keys, as for
+  any hard delete, and a record's source document (`source_document_id`, which on most
+  types has no foreign key) by the purge itself, so no record is left naming one that is
+  gone (#489). A record whose source document goes moves its `updated_at` so a syncing
+  client sees it, and so does a document whose addendum original goes. So does a standing
+  fill that listed a purged document among its `evidence_document_ids` (#478): it appears
+  in `changes.list` and `updated_after` again, without the document. That holds as well
+  when the evidence row also names a claim line, and so stays without the document (#496).
 - At most `PHR_DELETED_RECORD_PURGE_MAX_PER_RUN` (2000) records go per run. Each run logs
   counts per type (due, purged, held, waiting for a restore, failed) and nothing else.
+  A record whose purge fails is logged too (#490): its type, id and patient id, the
+  exception's class and, for a database error, its SQLSTATE and driver code, never the
+  exception's message or the query's bindings. The first 20 of a run are logged one by
+  one; the rest are counted and the count is logged once at the end of the run.
 - A purged record leaves a row in `phr_purged_records` (patient, type, id, when it was
   deleted and purged). `records.restore` and the History page refuse it with 409 and reason
   `purged`, and so they do a record that is due but not yet reached. The Deleted records
@@ -426,11 +449,13 @@ turns it off.
   looks each archived record's native identity up in `phr_purged_records`, leaves out a
   purged one and the rows that existed only for it (a log's entries, a claim's lines, a
   document's file and links), restores an optional link to it as none, and reports how many
-  it left out (`purged_count`, a count only). A standing row the purge moved (an EOB whose
-  source document it purged, a fill whose document evidence it purged) is recorded in
+  it left out (`purged_count`, a count only). A standing row the purge moved (a record
+  whose source document it purged, a document whose addendum original it purged, a fill
+  whose document evidence it purged) is recorded in
   `phr_purge_touches` with its `updated_at` before and after (#480), so the plan compares it
   as it was before the purge and an older backup restores over it without a conflict; a
-  fill's evidence row from a purged document is not brought back. Only that `updated_at`
+  fill's evidence row from a purged document is not brought back, and one that stayed
+  for its claim line is restored without the document. Only that `updated_at`
   is discounted, and only while the row still has the value the purge wrote: an edit before
   or after the purge, or a source a person removed, still conflicts. A record the archive holds deleted and that
   is now past the window but not yet purged is restored deleted, and the restore purges that
@@ -712,7 +737,7 @@ path in the MCP server.
 `clinical.get`, `clinical.list`, and `toolsets.list`, `toolsets.enable` and
 `toolsets.disable`. Every other tool belongs to exactly one named toolset
 (`clinical_writes`, `patients`, `documents`, `medications`, `encounters`, `episodes`,
-`eobs`, `imports`, `imaging`, `exports`, `health_logs`, `respiratory`, `genai`). One
+`eobs`, `imports`, `imaging`, `exports`, `health_logs`, `reminders`, `respiratory`, `genai`). One
 rule in `App\Services\Mcp\AgentMcpToolsets::toolsetFor()` assigns it by the tool's
 resource (its name before the first dot), so a new tool on an existing resource joins
 that resource's toolset; a tool on an unmapped resource fails the server build and the

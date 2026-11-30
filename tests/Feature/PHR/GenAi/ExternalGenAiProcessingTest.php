@@ -20,11 +20,13 @@ use Bherila\GenAiLaravel\Mcp\ExecutionContext;
 use Bherila\GenAiLaravel\Mcp\McpQueueService;
 use Bherila\GenAiLaravel\Mcp\Models\McpAttachment;
 use Bherila\GenAiLaravel\Mcp\Models\McpDelivery;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Passport\AccessToken;
@@ -33,6 +35,8 @@ use Laravel\Passport\Passport;
 use Laravel\Passport\Token;
 use League\OAuth2\Server\ResourceServer;
 use Mockery;
+use PDOException;
+use Tests\Support\Database\QuotedSql;
 use Tests\TestCase;
 
 final class ExternalGenAiProcessingTest extends TestCase
@@ -387,7 +391,15 @@ final class ExternalGenAiProcessingTest extends TestCase
             ],
             'available_at' => now(),
         ]);
-        $job->getConnection()->getSchemaBuilder()->drop('genai_import_results');
+        // The first statement on the results table fails, as a dropped table would make it. A
+        // listener rather than a drop: MariaDB commits DDL, which would end the test's transaction.
+        $failing = true;
+        DB::listen(static function (QueryExecuted $query) use (&$failing): void {
+            if ($failing && str_contains(QuotedSql::of($query->sql), '"genai_import_results"')) {
+                $failing = false;
+                throw new QueryException($query->connectionName, $query->sql, $query->bindings, new PDOException('synthetic transient failure'));
+            }
+        });
 
         try {
             app(PhrMcpCompletionDelivery::class)->deliver($delivery);

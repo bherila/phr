@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Testing\TestResponse;
+use Tests\Support\Database\QuotedSql;
 use Tests\Support\PhrNativeBackupTestReader;
 use Tests\TestCase;
 use ZipArchive;
@@ -177,8 +178,8 @@ class PhrNativeBackupTest extends TestCase
         $catalogTables = array_keys(PhrNativeBackupCatalog::included());
         $selects = [];
         DB::listen(function (QueryExecuted $query) use (&$selects, $catalogTables): void {
-            if (preg_match('/^select .*? from "([a-z_]+)"/', $query->sql, $match) === 1 && in_array($match[1], $catalogTables, true)) {
-                $selects[$match[1]][] = [$query->sql, $query->bindings];
+            if (preg_match('/^select .*? from "([a-z_]+)"/', QuotedSql::of($query->sql), $match) === 1 && in_array($match[1], $catalogTables, true)) {
+                $selects[$match[1]][] = [QuotedSql::of($query->sql), $query->bindings];
             }
         });
 

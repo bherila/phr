@@ -221,6 +221,11 @@ final class AgentApiReadDao
         ], ['resource_type', 'patient_id', 'data']);
     }
 
+    public function officeVisitSummary(int $patientId, int $visitId): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/office-visits/{$visitId}/summary", [], ['resource_type', 'patient_id', 'data']);
+    }
+
     /** @param  list<string>|null  $types */
     public function officeVisitLinkSuggestions(
         int $patientId,
@@ -408,6 +413,13 @@ final class AgentApiReadDao
             "patients/{$patientId}/health-logs/{$healthLogId}/entries/{$entryId}",
             ['resource_type', 'patient_id', 'health_log_id', 'data'],
         );
+    }
+
+    public function reminders(int $patientId, bool $includeHidden = false): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/reminders", [
+            'include_hidden' => $includeHidden,
+        ], ['resource_type', 'patient_id', 'as_of', 'data']);
     }
 
     public function respiratoryEvents(

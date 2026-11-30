@@ -56,13 +56,14 @@ final class AgentMcpToolsets
         'patients' => 'Create or update patient profiles.',
         'documents' => 'List, read and edit documents and notes, store markdown notes, upload files (signed or small uploads) and create download access.',
         'medications' => 'Medications, prescription fills and medication transitions, with NDC lookup and search and FDA drug labels.',
-        'encounters' => 'Write office visits and hospital stays, read a stay, suggest the records dated inside it, and link records to a visit.',
+        'encounters' => 'Write office visits and hospital stays, read a stay and its summary, suggest the records dated inside it, and link records to a visit.',
         'episodes' => 'Write episodes of care and link encounters to them.',
         'eobs' => 'Explanation-of-benefits claims and their lines: list, import, upsert, update and reconcile.',
         'imports' => 'Create, inspect, retry and review C-CDA, FHIR and EHI export imports.',
         'imaging' => 'DICOM imaging studies and series, and DICOM uploads.',
         'exports' => 'Request structured exports and native backups and create their download access.',
         'health_logs' => 'Health logs and their entries.',
+        'reminders' => 'What is coming up for a patient (refills), computed from the record.',
         'respiratory' => 'Sinus Sentinel respiratory events.',
         'genai' => 'The AI Agent Inbox: its queue status, and claiming, renewing, completing or failing the GenAI requests in it.',
     ];
@@ -95,6 +96,7 @@ final class AgentMcpToolsets
         'native_backups' => 'exports',
         'health_logs' => 'health_logs',
         'health_log_entries' => 'health_logs',
+        'reminders' => 'reminders',
         'respiratory_events' => 'respiratory',
     ];
 

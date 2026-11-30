@@ -191,6 +191,7 @@ describe('review decision paths', () => {
     'imaging/explore3d/pipeline/useVolumePipeline.ts': 'stores a derived volume cache for a series; no study is added',
     'office-visits/visitLinksApi.ts': 'attaches records to a visit (chosen in the attach dialog or confirmed from its suggestions, #450) or removes them; a link is evidence that changes no record\'s review status or any section count, as on the agent\'s link path',
     'patients/PatientProfileDialog.tsx': 'creates a patient, which has nothing cached, or edits its profile fields, which are not counted',
+    'summary/reminders.ts': 'snoozes, dismisses or shows again an Upcoming item (#491); the item is computed from the record, and its hidden state changes no record, review status or section count',
     'summary/SummaryPage.tsx': 'requests an export, which only reads the record',
     'uploads/directUpload.ts': 'sends bytes to the object store; nothing is recorded until the application is asked to, and that caller counts it',
     'uploads/dicomUpload.ts': 'sends the files of an unfinished upload or cancels it; the study is added, and counted, at finalize in DicomUploadProvider',

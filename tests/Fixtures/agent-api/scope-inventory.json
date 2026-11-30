@@ -548,6 +548,11 @@
             "clinical:read"
         ]
     },
+    "office_visits.summary": {
+        "scopes": [
+            "clinical:read"
+        ]
+    },
     "office_visits.unlink_record": {
         "scopes": [
             "clinical:read",
@@ -626,6 +631,11 @@
         "scope_rule": "any"
     },
     "records.search": {
+        "scopes": [
+            "clinical:read"
+        ]
+    },
+    "reminders.list": {
         "scopes": [
             "clinical:read"
         ]
