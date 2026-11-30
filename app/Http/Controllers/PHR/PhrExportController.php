@@ -5,6 +5,8 @@ namespace App\Http\Controllers\PHR;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\PHR\StorePhrExportRequest;
 use App\Models\PhrExport;
+use App\Models\PhrPatientAccessEvent;
+use App\Services\PHR\Access\PhrPatientAccessRecorder;
 use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Services\PHR\Export\PhrExportService;
 use Illuminate\Http\JsonResponse;
@@ -18,6 +20,7 @@ class PhrExportController extends Controller
     public function __construct(
         private PhrPatientAccessService $accessService,
         private PhrExportService $exportService,
+        private PhrPatientAccessRecorder $accessRecorder,
     ) {}
 
     public function index(Request $request, int $patient): JsonResponse
@@ -42,6 +45,7 @@ class PhrExportController extends Controller
         $resolvedPatient = $this->accessService->ownedPatient($patient, $userId);
 
         $export = $this->exportService->createQueuedExport($resolvedPatient, $userId, $request->formats())->refresh();
+        $this->accessRecorder->record($userId, $resolvedPatient, PhrPatientAccessEvent::EXPORTED, 'exports', (int) $export->id);
 
         return $this->privateJson(['export' => $this->payload($export)], 202);
     }
@@ -49,7 +53,7 @@ class PhrExportController extends Controller
     public function download(Request $request, PhrExport $export): StreamedResponse
     {
         $userId = (int) $request->user()?->id;
-        $this->accessService->ownedPatient((int) $export->patient_id, $userId);
+        $resolvedPatient = $this->accessService->ownedPatient((int) $export->patient_id, $userId);
 
         abort_unless($export->status === PhrExport::STATUS_READY && $export->storage_path !== null, 404);
         abort_unless($export->expires_at === null || $export->expires_at->isFuture(), 410);
@@ -58,6 +62,7 @@ class PhrExportController extends Controller
         $response = Storage::disk($export->storage_disk)->download($export->storage_path, $export->filename ?? ('phr-export-'.$export->id.'.zip'));
         $response->headers->set('Cache-Control', 'private, no-store, max-age=0');
         $response->headers->set('Pragma', 'no-cache');
+        $this->accessRecorder->record($userId, $resolvedPatient, PhrPatientAccessEvent::EXPORTED, 'exports', (int) $export->id);
 
         return $response;
     }

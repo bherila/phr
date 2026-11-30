@@ -28,6 +28,15 @@ final class PhrPatientDeletionService
 {
     private const int ACTIVE_ARTIFACT_LEASE_MINUTES = 15;
 
+    /**
+     * Tables whose rows are deleted with the patient and counted in the preview, but left out of
+     * its digest: reading the patient adds to them (#492), and a shared person opening a record
+     * between the preview and the confirmation is no reason to make the owner start again.
+     *
+     * @var array<string, true>
+     */
+    private const array COUNTED_NOT_CONFIRMED = ['phr_patient_access_events' => true];
+
     /** @var list<string> */
     private const array ALLOWED_DISKS = ['phr_documents', 'phr_dicom', 'phr_exports', 'phr_uploads', StagedUpload::SPOOL_DISK];
 
@@ -199,7 +208,7 @@ final class PhrPatientDeletionService
         );
         $digest = hash('sha256', (string) json_encode([
             'patient_id' => $patientId,
-            'record_counts' => $recordCounts,
+            'record_counts' => array_diff_key($recordCounts, self::COUNTED_NOT_CONFIRMED),
             'active_share_count' => $activeShareCount,
             'artifacts' => $digestArtifacts,
             'blockers' => $blockers,

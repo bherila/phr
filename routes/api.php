@@ -499,6 +499,8 @@ Route::middleware(['web', 'auth'])
         // The History page (#468): what connected apps changed, and deleted records with a restore.
         Route::get('/patients/{patient}/app-changes', [PHRRecordHistoryController::class, 'changes'])->whereNumber('patient')->name('patients.app-changes.index');
         Route::get('/patients/{patient}/deleted-records', [PHRRecordHistoryController::class, 'deleted'])->whereNumber('patient')->name('patients.deleted-records.index');
+        // Who opened the patient's records in PHR (#492), for the owner and managers.
+        Route::get('/patients/{patient}/access-events', [PHRRecordHistoryController::class, 'access'])->whereNumber('patient')->name('patients.access-events.index');
         Route::post('/patients/{patient}/deleted-records/{type}/{record}/restore', [PHRRecordHistoryController::class, 'restore'])
             ->whereNumber(['patient', 'record'])->whereIn('type', AgentRecordSearchCatalog::ids())->name('patients.deleted-records.restore');
         Route::post('/patients/{patient}/review/records', [PhrReviewController::class, 'decideRecords'])->whereNumber('patient')->name('patients.review.records');

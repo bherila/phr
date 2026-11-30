@@ -22,6 +22,8 @@ Schedule::command('phr:uptime:run-task', ['phr:agent-api:prune-oauth-credentials
 Schedule::command('phr:uptime:run-task', ['phr:agent-api:prune-record-changes'])->daily()->withoutOverlapping(30);
 // Soft-deleted health records past PHR_DELETED_RECORD_RETENTION_DAYS (#469).
 Schedule::command('phr:uptime:run-task', ['phr:deleted-records:purge'])->daily()->withoutOverlapping(60);
+// Who opened a shared patient's records, past PHR_ACCESS_EVENT_RETENTION_DAYS (#492).
+Schedule::command('phr:uptime:run-task', ['phr:access-events:prune'])->daily()->withoutOverlapping(30);
 Schedule::command('phr:uptime:run-task', ['genai:requeue-stale'])->everyFiveMinutes()->withoutOverlapping(10);
 // An external request that no import job references can never be claimed, so
 // it is swept even when the inline cancellation that should have removed it

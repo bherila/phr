@@ -1,20 +1,24 @@
-import { AppWindow, History, RotateCcw, Trash2, User } from 'lucide-react'
+import { AppWindow, Eye, History, RotateCcw, Trash2, User } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { useCallback, useEffect, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { formatInstant } from '@/lib/dateFormat'
+import { formatInstant, formatInstantDate } from '@/lib/dateFormat'
 import { errorMessage } from '@/phr/shared'
 import type { PhrListPageProps } from '@/phr/shell/phrPages'
 
 import {
+  type AccessEvent,
+  type AccessEventsResponse,
+  accessKindLabel,
   actionLabel,
   type AppChange,
   type AppChangesResponse,
   blockedReason,
   type DeletedRecord,
   type DeletedRecordsResponse,
+  listAccessEvents,
   listAppChanges,
   listDeletedRecords,
   recordUrl,
@@ -22,7 +26,7 @@ import {
   restoreRecord,
 } from './historyApi'
 
-type HistoryTab = 'changes' | 'deleted'
+type HistoryTab = 'changes' | 'deleted' | 'access'
 
 const SELECT_CLASS = 'flex h-9 w-full rounded-md border border-input bg-transparent px-2 text-sm shadow-xs max-md:h-11'
 
@@ -31,8 +35,9 @@ function appName(name: string | null): string {
 }
 
 /**
- * A patient's History (#468): what connected apps changed, record by record, and every
- * deleted record, each with a Restore. A restored record comes back pending review.
+ * A patient's History (#468): what connected apps changed, record by record, every deleted
+ * record, each with a Restore, and who opened the patient's records (#492). A restored record
+ * comes back pending review.
  */
 export default function HistoryPage({ patientId }: PhrListPageProps): ReactElement {
   const [tab, setTab] = useState<HistoryTab>('changes')
@@ -45,10 +50,10 @@ export default function HistoryPage({ patientId }: PhrListPageProps): ReactEleme
           <History className="size-6 text-primary" />
           History
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">What connected apps changed, and the records deleted from this patient. A restored record comes back waiting for review.</p>
+        <p className="mt-1 text-sm text-muted-foreground">What connected apps changed, the records deleted from this patient, and who opened its records. A restored record comes back waiting for review.</p>
       </div>
       <div role="tablist" aria-label="History" className="flex shrink-0 gap-2 overflow-x-auto border-b border-border">
-        {([['changes', 'Changes by connected apps'], ['deleted', 'Deleted records']] as const).map(([id, label]) => (
+        {([['changes', 'Changes by connected apps'], ['deleted', 'Deleted records'], ['access', 'Access']] as const).map(([id, label]) => (
           <Button
             key={id}
             type="button"
@@ -67,9 +72,9 @@ export default function HistoryPage({ patientId }: PhrListPageProps): ReactEleme
         ))}
       </div>
       {notice ? <p role="status" className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-foreground">{notice}</p> : null}
-      {tab === 'changes'
-        ? <AppChangesSection patientId={patientId} onRestored={setNotice} />
-        : <DeletedRecordsSection patientId={patientId} onRestored={setNotice} />}
+      {tab === 'changes' ? <AppChangesSection patientId={patientId} onRestored={setNotice} /> : null}
+      {tab === 'deleted' ? <DeletedRecordsSection patientId={patientId} onRestored={setNotice} /> : null}
+      {tab === 'access' ? <AccessEventsSection patientId={patientId} /> : null}
     </div>
   )
 }
@@ -282,4 +287,128 @@ function retentionNote(days: number): string {
   return days > 0
     ? `Deleted records are kept for ${days} day${days === 1 ? '' : 's'}, then removed for good with their files.`
     : 'Deleted records are kept until you restore them.'
+}
+
+function personName(name: string | null): string {
+  return name?.trim() || 'A former user'
+}
+
+function accessTarget(event: AccessEvent): string {
+  if (event.resource_type === null) return 'the patient'
+  const label = resourceTypeLabel(event.resource_type, event.resource_id === null)
+  return event.resource_id === null ? label : `${label} #${event.resource_id}`
+}
+
+/**
+ * Who opened the patient's records in PHR (#492), newest first and grouped by day, filtered by
+ * person, kind and a range of days. Repeats of one access within minutes are one event.
+ */
+function AccessEventsSection({ patientId }: { patientId: number }): ReactElement {
+  const [userId, setUserId] = useState('')
+  const [kind, setKind] = useState('')
+  const [fromDate, setFromDate] = useState('')
+  const [toDate, setToDate] = useState('')
+  const [result, setResult] = useState<AccessEventsResponse | null>(null)
+  const [events, setEvents] = useState<AccessEvent[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const filtered = userId !== '' || kind !== '' || fromDate !== '' || toDate !== ''
+
+  const load = useCallback(async (beforeId?: number) => {
+    setLoading(true)
+    setError(null)
+    try {
+      const next = await listAccessEvents(patientId, {
+        ...(userId ? { userId: Number(userId) } : {}),
+        ...(kind ? { kind } : {}),
+        ...(fromDate ? { fromDate } : {}),
+        ...(toDate ? { toDate } : {}),
+        ...(beforeId !== undefined ? { beforeId } : {}),
+      })
+      setResult(next)
+      setEvents((current) => (beforeId === undefined ? next.events : [...current, ...next.events]))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setLoading(false)
+    }
+  }, [patientId, userId, kind, fromDate, toDate])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const days: { day: string, events: AccessEvent[] }[] = []
+  for (const event of events) {
+    const day = formatInstantDate(event.occurred_at)
+    const last = days[days.length - 1]
+    if (last && last.day === day) last.events.push(event)
+    else days.push({ day, events: [event] })
+  }
+
+  return (
+    <section aria-label="Access" className="flex flex-col gap-3">
+      <div className="flex flex-wrap gap-3">
+        <label className="flex min-w-48 flex-col gap-1 text-sm text-foreground">
+          Person
+          <select aria-label="Filter by person" className={SELECT_CLASS} value={userId} onChange={(event) => setUserId(event.target.value)}>
+            <option value="">Everyone</option>
+            {(result?.people ?? []).map((person) => <option key={person.user_id} value={String(person.user_id)}>{personName(person.name)}</option>)}
+          </select>
+        </label>
+        <label className="flex min-w-48 flex-col gap-1 text-sm text-foreground">
+          What
+          <select aria-label="Filter by kind" className={SELECT_CLASS} value={kind} onChange={(event) => setKind(event.target.value)}>
+            <option value="">Everything</option>
+            {(result?.kinds ?? []).map((candidate) => <option key={candidate} value={candidate}>{accessKindLabel(candidate)}</option>)}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-foreground">
+          From
+          <input type="date" aria-label="From date" className={SELECT_CLASS} value={fromDate} max={toDate || undefined} onChange={(event) => setFromDate(event.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1 text-sm text-foreground">
+          To
+          <input type="date" aria-label="To date" className={SELECT_CLASS} value={toDate} min={fromDate || undefined} onChange={(event) => setToDate(event.target.value)} />
+        </label>
+      </div>
+      {error ? <p role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p> : null}
+      {result ? <p className="text-xs text-muted-foreground">{accessRetentionNote(result.retention_days)}</p> : null}
+      {!loading && events.length === 0 && !error
+        ? <p className="text-sm text-muted-foreground">{filtered ? 'Nobody opened this patient\'s records with these filters.' : 'Nobody has opened this patient\'s records since it was shared.'}</p>
+        : null}
+      {days.map(({ day, events: dayEvents }) => (
+        <div key={`${day}:${dayEvents[0]?.id ?? ''}`} className="flex flex-col gap-2">
+          <h2 className="text-sm font-medium text-foreground">{day}</h2>
+          <ul className="flex flex-col gap-2" aria-label={`Access on ${day}`}>
+            {dayEvents.map((event) => {
+              const url = event.resource_type === null ? null : recordUrl(patientId, event.resource_type, event.resource_id)
+              const target = accessTarget(event)
+              return (
+                <li key={event.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-border bg-card px-4 py-3">
+                  <Eye className="size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm text-card-foreground">
+                      <span className="font-medium">{personName(event.user_name)}</span>
+                      <Badge variant="outline" className="mx-2">{accessKindLabel(event.kind)}</Badge>
+                      {url ? <a className="text-primary underline-offset-4 hover:underline" href={url}>{target}</a> : <span>{target}</span>}
+                    </p>
+                    <p className="text-xs text-muted-foreground">{formatInstant(event.occurred_at)}</p>
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      ))}
+      {result?.next_before_id
+        ? <Button type="button" variant="ghost" size="sm" className="self-start" disabled={loading} onClick={() => void load(result.next_before_id ?? undefined)}>Show older access</Button>
+        : null}
+    </section>
+  )
+}
+
+/** How long access history is kept (#492). */
+function accessRetentionNote(days: number): string {
+  return `Who opened this patient's records in PHR is kept for ${days} day${days === 1 ? '' : 's'}. Repeats within a few minutes are one entry, and connected apps are not listed here.`
 }

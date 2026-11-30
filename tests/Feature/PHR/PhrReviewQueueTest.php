@@ -214,8 +214,9 @@ class PhrReviewQueueTest extends TestCase
         // Each budget includes the provider identity cutover row, read once per request while the
         // enforcement setting is off: a constant read, never one per item. Pending documents
         // are one more section query (phr#408), pending episodes of care (#415) one more
-        // fixed read, and medication transitions (#414) one more clinical section.
-        self::assertLessThanOrEqual(30, $many);
+        // fixed read, and medication transitions (#414) one more clinical section. The access
+        // history (#492) reads once whether anyone else can open the patient.
+        self::assertLessThanOrEqual(31, $many);
         self::assertLessThanOrEqual(9, $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient).'/summary')->assertOk()));
     }
 
