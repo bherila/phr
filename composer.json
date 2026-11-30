@@ -10,29 +10,29 @@
     ],
     "license": "MIT",
     "require": {
-        "php": ">=8.4 <8.6",
+        "php": "^8.5",
         "barryvdh/laravel-dompdf": "^3.1.2",
         "bherila/auth-laravel": "^0.32.2",
-        "bherila/genai-laravel": "^0.3.0",
+        "bherila/genai-laravel": "^0.3.3",
         "bherila/mcp-laravel-bridge": "^0.6.0",
         "helgesverre/toon": "^3.3.0",
-        "laravel/framework": "^13.42.0",
-        "laravel/passport": "^13.10.0",
-        "laravel/tinker": "^3.1.0",
+        "laravel/framework": "^13.44.1",
+        "laravel/passport": "^13.12.0",
+        "laravel/tinker": "^3.2.0",
         "league/flysystem-aws-s3-v3": "^3.35.3",
         "maennchen/zipstream-php": "^3.2.2",
         "mcp/sdk": "^0.9.0"
     },
     "require-dev": {
-        "brianium/paratest": "^7.27",
+        "brianium/paratest": "^7.30",
         "fakerphp/faker": "^1.24.1",
         "larastan/larastan": "^3.15.0",
         "laravel/pail": "^1.3.0",
         "laravel/pint": "^1.32.3",
         "mockery/mockery": "^1.6.15",
         "nunomaduro/collision": "^8.9.6",
-        "phpunit/phpunit": "^13.4.6",
-        "smalot/pdfparser": "^2.12.5",
+        "phpunit/phpunit": "^13.4.8",
+        "smalot/pdfparser": "^2.14.0",
         "spatie/laravel-typescript-transformer": "^2.6.0"
     },
     "repositories": [
@@ -98,6 +98,9 @@
     },
     "config": {
         "optimize-autoloader": true,
+        "platform": {
+            "php": "8.5.0"
+        },
         "preferred-install": {
             "bherila/mcp-laravel-bridge": "source",
             "*": "dist"

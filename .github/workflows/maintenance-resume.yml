@@ -33,9 +33,9 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@5798879af588e2c786357b69b314d89932b75803 # v2.6.0
+        uses: bherila/shared-cpanel-deployment/tooling@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
       - name: Install PHP for actual synthetic filesystem and framework fixtures
-        uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.5'
           extensions: pcntl, posix
@@ -64,9 +64,9 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@5798879af588e2c786357b69b314d89932b75803 # v2.6.0
+        uses: bherila/shared-cpanel-deployment/tooling@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
       - name: Configure the verified production SSH identity
-        uses: bherila/shared-cpanel-deployment/configure-ssh@5798879af588e2c786357b69b314d89932b75803 # v2.6.0
+        uses: bherila/shared-cpanel-deployment/configure-ssh@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
         with:
           alias: phr-resume
           host: ${{ secrets.SSH_HOST }}
