@@ -45,16 +45,17 @@ use Throwable;
  * (an HTTP edit, delete, restore or link, with whatever the app did around it) has its
  * person version bumped; what a purge or a backup changes is not. A restore of a backup is
  * then expected to be refused with `record_conflict` exactly when a row in the backup still
- * exists and a person changed it since the backup, and per table on exactly those rows.
- * Beside it come only `artifact_conflict`, for a conflicting document's file, and
- * `current_identity_missing`, when a conflicting row now names a record no backup has seen
- * (an addendum link to a newer document). Otherwise it must apply cleanly, recreate nothing
- * (every row gone since the backup went with a purge, and is counted as purged), leave the
- * end state as it was, and bring back no purged record.
+ * exists and a person changed it since the backup, and per table on exactly those rows,
+ * with only `artifact_conflict` beside it, for a conflicting document's file. A row a person
+ * repointed to a record no backup has seen (an addendum link to a newer document) is such a
+ * conflict too, reported as nothing else (#496). Otherwise it must apply cleanly, recreate
+ * nothing (every row gone since the backup went with a purge, and is counted as purged),
+ * leave the end state as it was, and bring back no purged record.
  *
  * After each purge: every record that stood before it still stands, every row the ledger
  * gained was deleted before the cutoff, every row it changed and kept moved (or, for an
- * addendum link, its document moved) with the move on record in phr_purge_touches, and no
+ * addendum link, its document moved, and for a standing fill's evidence row, the fill)
+ * with the move on record in phr_purge_touches, and no
  * row of the patient names a row that is gone (a link is kept, or cleared with the record it
  * named, never left dangling).
  *
@@ -65,8 +66,14 @@ final class PhrBackupPurgeRestoreSequenceTest extends TestCase
 {
     use RefreshDatabase;
 
-    /** @var list<int> */
-    private const array SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    /**
+     * Among them 1, 4 and 6 purge a document records were read from (#489), 8 and 13 one an
+     * addendum names, 16 one a fill's claim-line evidence names, and 73, 109 and 126 repoint
+     * an addendum link after a backup to a document no later backup saw (#496).
+     *
+     * @var list<int>
+     */
+    private const array SEEDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 16, 73, 109, 126];
 
     private const int OPERATIONS = 32;
 
@@ -177,9 +184,12 @@ final class PhrBackupPurgeRestoreSequenceTest extends TestCase
             $quiet = $i >= (int) (self::OPERATIONS * 0.75);
             $this->operation($quiet);
         }
+        if ($this->backups === []) {
+            // Every sequence restores something.
+            $this->backup();
+        }
         $this->purge('final purge');
 
-        $this->assertNotEmpty($this->backups, 'Every sequence takes a backup.');
         foreach ($this->backups as $index => $backup) {
             $this->restoreAndCheck($index, $backup);
         }
@@ -259,12 +269,16 @@ final class PhrBackupPurgeRestoreSequenceTest extends TestCase
         $evidence = [];
         if ($type === 'medication-fills') {
             // Evidence that the fill was also read from documents (a receipt, a label), as an
-            // import writes it, and from a source no document holds.
+            // import writes it, and from a source no document holds. Some document evidence
+            // names a claim line too, as a claim read from that document does (#496).
             $documents = $this->ids('phr_documents');
+            $lines = DB::table('phr_eob_lines')->where('patient_id', $this->patient->id)->orderBy('id')->pluck('id')->map(static fn (mixed $line): int => (int) $line)->all();
             $evidence = array_values(array_unique(array_filter([$source, $documents === [] ? null : $this->pick($documents)])));
             foreach ([...$evidence, null] as $document) {
+                $line = $document !== null && $lines !== [] && $this->random->getInt(0, 1) === 1 ? $this->pick($lines) : null;
                 DB::table('phr_medication_fill_evidence')->insert([
-                    'patient_id' => $this->patient->id, 'fill_id' => $id, 'document_id' => $document, 'source_kind' => $document === null ? 'statement' : 'receipt',
+                    'patient_id' => $this->patient->id, 'fill_id' => $id, 'document_id' => $document, 'eob_line_id' => $line,
+                    'source_kind' => $document === null ? 'statement' : ($line === null ? 'receipt' : 'eob'),
                     'evidence_key' => Str::random(40), 'created_at' => now(), 'updated_at' => now(),
                 ]);
             }
@@ -385,7 +399,15 @@ final class PhrBackupPurgeRestoreSequenceTest extends TestCase
                 continue;
             }
             [$table, $id] = explode('#', $key);
-            $owner = $table === 'phr_document_relations' ? 'phr_documents#'.DB::table($table)->where('id', $id)->value('document_id') : $key;
+            $owner = match ($table) {
+                'phr_document_relations' => 'phr_documents#'.DB::table($table)->where('id', $id)->value('document_id'),
+                'phr_medication_fill_evidence' => 'phr_medication_fills#'.DB::table($table)->where('id', $id)->value('fill_id'),
+                default => $key,
+            };
+            if ($table === 'phr_medication_fill_evidence' && DB::table('phr_medication_fills')->where('id', explode('#', $owner)[1])->whereNotNull('deleted_at')->exists()) {
+                // A deleted fill reads as its tombstone, which its evidence is no part of.
+                continue;
+            }
             $this->assertContains($owner, $moved, "The purge changed {$key} and moved {$owner}.");
         }
         $this->assertNoDanglingLinks('after a purge');
@@ -434,12 +456,6 @@ final class PhrBackupPurgeRestoreSequenceTest extends TestCase
         if (isset($expectedBlocks['phr_documents'])) {
             // A conflicting document's file conflicts with it.
             $expectedBlockers[] = 'artifact_conflict';
-        }
-        if (array_filter($conflicts, $this->namesUnidentifiedRecord(...)) !== []) {
-            // A row a person changed to name a record no backup has seen yet (an addendum
-            // link to a newer document) cannot be projected for the comparison; the planner
-            // says so beside the conflict.
-            $expectedBlockers[] = 'current_identity_missing';
         }
         sort($expectedBlockers);
 
@@ -507,21 +523,6 @@ final class PhrBackupPurgeRestoreSequenceTest extends TestCase
                 }
             }
         }
-    }
-
-    /** Whether the row names, through a record relationship, a row that has no native identity yet. */
-    private function namesUnidentifiedRecord(string $key): bool
-    {
-        [$table, $id] = explode('#', $key);
-        $row = DB::table($table)->where('id', $id)->first();
-        foreach (PhrNativeBackupCatalog::included()[$table]['relationships'] ?? [] as $column => $relationship) {
-            if ($relationship['kind'] === 'record' && $row !== null && $row->{$column} !== null && ! DB::table('phr_native_record_identities')
-                ->where('patient_id', $this->patient->id)->where('record_table', $relationship['target'])->where('record_id', $row->{$column})->exists()) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /** No row of the patient names a row that is gone: a link is kept, or cleared with what it named. */

@@ -521,13 +521,15 @@ final class PhrDeletedRecordPurger
                 ->delete();
         }
         if ($table === 'phr_documents') {
-            // Evidence that a fill was also read from this document, and nothing else. A fill
-            // lists it in evidence_document_ids even while the document is deleted, so every
-            // fill that loses one moves, for changes.list and updated_after (#478); the rows
-            // go by the query builder, which no model event follows.
-            $evidence = DB::table('phr_medication_fill_evidence')->where('document_id', $id)->whereNull('eob_line_id');
+            // Evidence that a fill was also read from this document goes when it names nothing
+            // else; a row that also names a claim line stays, and its foreign key clears the
+            // document. A fill lists the document in evidence_document_ids either way, even
+            // while the document is deleted, so every fill that loses it moves, for
+            // changes.list and updated_after (#478, #496); the rows change by the query
+            // builder and by the key, which no model event follows.
+            $evidence = DB::table('phr_medication_fill_evidence')->where('document_id', $id);
             $fillIds = (clone $evidence)->distinct()->pluck('fill_id')->map(static fn (mixed $fillId): int => (int) $fillId)->all();
-            $evidence->delete();
+            (clone $evidence)->whereNull('eob_line_id')->delete();
             $this->touch('phr_medication_fills', $fillIds, $patientId, 'documents', $id, standingOnly: true);
         }
         foreach (self::DEPENDENTS[$table] ?? [] as [$child, $column]) {

@@ -426,7 +426,8 @@ turns it off.
   gone (#489). A record whose source document goes moves its `updated_at` so a syncing
   client sees it, and so does a document whose addendum original goes. So does a standing
   fill that listed a purged document among its `evidence_document_ids` (#478): it appears
-  in `changes.list` and `updated_after` again, without the document.
+  in `changes.list` and `updated_after` again, without the document. That holds as well
+  when the evidence row also names a claim line, and so stays without the document (#496).
 - At most `PHR_DELETED_RECORD_PURGE_MAX_PER_RUN` (2000) records go per run. Each run logs
   counts per type (due, purged, held, waiting for a restore, failed) and nothing else.
   A record whose purge fails is logged too (#490): its type, id and patient id, the
@@ -453,7 +454,8 @@ turns it off.
   whose document evidence it purged) is recorded in
   `phr_purge_touches` with its `updated_at` before and after (#480), so the plan compares it
   as it was before the purge and an older backup restores over it without a conflict; a
-  fill's evidence row from a purged document is not brought back. Only that `updated_at`
+  fill's evidence row from a purged document is not brought back, and one that stayed
+  for its claim line is restored without the document. Only that `updated_at`
   is discounted, and only while the row still has the value the purge wrote: an edit before
   or after the purge, or a source a person removed, still conflicts. A record the archive holds deleted and that
   is now past the window but not yet purged is restored deleted, and the restore purges that

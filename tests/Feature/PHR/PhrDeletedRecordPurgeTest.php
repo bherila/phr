@@ -787,6 +787,80 @@ final class PhrDeletedRecordPurgeTest extends TestCase
      * purge left it: the restore matches it one step back through the purge's moves, not
      * only at the start of the run (#481 review).
      */
+    /**
+     * A fill evidence row that names a claim line as well as a purged document stays, without
+     * the document (its key clears it). The fill still lost a document from
+     * evidence_document_ids, so it moves and appears in changes.list, and the move is on
+     * record, so a backup taken before the purge restores over it without a conflict (#496).
+     */
+    public function test_a_fill_whose_claim_line_evidence_names_a_purged_document_moves_and_restores(): void
+    {
+        $this->configurePassportKeys();
+        $fill = $this->record('medication-fills', null);
+        $eob = $this->record('eobs', null);
+        $line = DB::table('phr_eob_lines')->insertGetId(['eob_id' => $eob, 'patient_id' => $this->patient->id, 'line_number' => 1, 'procedure_code' => '99213']);
+        $document = $this->record('documents', now()->subDays(31));
+        $this->evidence($fill, ['document_id' => $document, 'eob_line_id' => $line, 'source_kind' => 'eob']);
+        $archive = $this->archiveCopy();
+        $client = Client::query()->create([
+            'name' => 'Synthetic Assistant', 'secret' => null, 'provider' => 'users',
+            'redirect_uris' => ['https://client.example.test/callback'], 'grant_types' => ['authorization_code', 'refresh_token'], 'revoked' => false,
+        ]);
+        Passport::actingAs($this->owner, [AgentApiScopes::CLINICAL_READ], 'api', $client);
+        $fillUrl = "/api/v1/patients/{$this->patient->id}/medication-fills/{$fill}";
+        $this->assertSame([$document], $this->getJson($fillUrl)->assertOk()->json('data.evidence_document_ids'));
+        $since = now()->subMinute()->toIso8601String();
+        $changes = fn (): array => $this->getJson("/api/v1/patients/{$this->patient->id}/changes?".http_build_query([
+            'resource_type' => ['medication-fills'], 'updated_after' => $since,
+        ]))->assertOk()->json('data');
+        $this->assertSame([], $changes());
+        $this->travel(1)->hours();
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists());
+        $kept = DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->get();
+        $this->assertCount(1, $kept, 'The row that names a claim line stays');
+        $this->assertSame([null, $line], [$kept[0]->document_id, (int) $kept[0]->eob_line_id], 'without the document.');
+        $this->assertSame(now()->toDateTimeString(), Carbon::parse(DB::table('phr_medication_fills')->where('id', $fill)->value('updated_at'))->toDateTimeString());
+        $this->assertTrue(DB::table('phr_purge_touches')->where(['record_table' => 'phr_medication_fills', 'record_id' => $fill, 'purged_record_id' => $document])->exists());
+        $this->assertSame([[$fill, 'upsert']], array_map(static fn (array $change): array => [$change['id'], $change['change_type']], $changes()));
+        $this->assertSame([], $this->getJson($fillUrl)->assertOk()->json('data.evidence_document_ids'));
+
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fills']);
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fill_evidence']);
+        $this->assertSame(1, $attempt->plan_counts_json['purged'], 'The purged document is not recreated.');
+        $this->assertNull(DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->value('document_id'));
+    }
+
+    /**
+     * An addendum link a person repointed, after the backup, to a document no backup has
+     * seen yet cannot be the archived link: the restore reports it as a conflict, and only as
+     * one, rather than as current data missing its identity (#496). Only the link is blocked.
+     */
+    public function test_an_addendum_repointed_to_a_newer_document_is_reported_only_as_a_conflict(): void
+    {
+        $original = $this->record('documents', null);
+        $addendum = $this->record('documents', null);
+        $other = $this->record('documents', null);
+        DB::table('phr_document_relations')->insert(['patient_id' => $this->patient->id, 'document_id' => $addendum, 'related_document_id' => $original, 'relation' => 'appends', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('phr_document_relations')->insert(['patient_id' => $this->patient->id, 'document_id' => $other, 'related_document_id' => $original, 'relation' => 'appends', 'created_at' => now(), 'updated_at' => now()]);
+        $archive = $this->archiveCopy();
+        $this->travel(1)->hours();
+        $newer = $this->record('documents', null);
+        DB::table('phr_document_relations')->where('document_id', $addendum)->update(['related_document_id' => $newer, 'updated_at' => now()]);
+
+        $service = app(PhrNativeRestoreService::class);
+        $attempt = $service->preview($service->createPreview(new UploadedFile($archive, 'synthetic-native.zip', 'application/zip', null, true), (int) $this->owner->id, false));
+        @unlink($archive);
+
+        $this->assertSame(['record_conflict'], $attempt->plan_counts_json['blockers']);
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 1], $attempt->plan_counts_json['tables']['phr_document_relations'], 'Only the repointed link is blocked.');
+        $this->assertSame(['create' => 0, 'skip' => 3, 'block' => 0], $attempt->plan_counts_json['tables']['phr_documents']);
+    }
+
     public function test_a_backup_taken_between_two_purges_restores_over_a_fill_both_moved(): void
     {
         $fill = $this->record('medication-fills', null);
