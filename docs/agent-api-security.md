@@ -358,10 +358,12 @@ the owner and managers see. `phr_patient_access_events` holds one row per person
 kind (`viewed`, `downloaded`, `exported`, `backed_up`) and resource type and id, within
 `PHR_ACCESS_EVENT_DEDUP_MINUTES` (10): no request content, address or user agent. The
 `RecordPhrPatientAccess` middleware on the `web` group records the browser's patient-scoped
-reads, by route name, after a 2xx answer; the document, export and native backup controllers
-record a file opened or downloaded, an export and a backup. `/api/v1` is not in the `web`
-group and a request with a bearer token is skipped, so connected apps and paired devices,
-audited above, are not counted twice. The owner's own access is recorded only while someone
+reads, by route name, after a 2xx answer, and `PhrPreloadBuilder` records the same reads when
+a page's first load inlines them (one mapping, `PhrPatientAccessRecorder::recordRead()`); the
+document, export and native backup controllers record a file opened or downloaded, an export
+and a backup. `/api/v1` is not in the `web` group, and a request `AuthenticateWebOrMcpRequest`
+authenticated with a device or MCP token is skipped (a session request is recorded whatever
+header it carries), so connected apps and paired devices, audited above, are not counted twice. The owner's own access is recorded only while someone
 else has access to the patient. A failed write is logged without its message and never fails
 the request. `phr:access-events:prune` (daily) deletes rows older than
 `PHR_ACCESS_EVENT_RETENTION_DAYS` (365 by default); deleting the patient removes them, and a

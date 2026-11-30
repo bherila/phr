@@ -1,6 +1,6 @@
 import { AppWindow, Eye, History, RotateCcw, Trash2, User } from 'lucide-react'
 import type { ReactElement } from 'react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -313,8 +313,12 @@ function AccessEventsSection({ patientId }: { patientId: number }): ReactElement
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const filtered = userId !== '' || kind !== '' || fromDate !== '' || toDate !== ''
+  // Each request takes the next generation; an answer to any earlier one (a previous filter, or
+  // an older page asked for before the filter changed) is dropped when it lands (#495).
+  const generation = useRef(0)
 
   const load = useCallback(async (beforeId?: number) => {
+    const current = ++generation.current
     setLoading(true)
     setError(null)
     try {
@@ -325,17 +329,22 @@ function AccessEventsSection({ patientId }: { patientId: number }): ReactElement
         ...(toDate ? { toDate } : {}),
         ...(beforeId !== undefined ? { beforeId } : {}),
       })
+      if (current !== generation.current) return
       setResult(next)
-      setEvents((current) => (beforeId === undefined ? next.events : [...current, ...next.events]))
+      setEvents((shown) => (beforeId === undefined ? next.events : [...shown, ...next.events]))
     } catch (caught) {
+      if (current !== generation.current) return
       setError(errorMessage(caught))
     } finally {
-      setLoading(false)
+      if (current === generation.current) setLoading(false)
     }
   }, [patientId, userId, kind, fromDate, toDate])
 
   useEffect(() => {
     void load()
+    return () => {
+      generation.current += 1
+    }
   }, [load])
 
   const days: { day: string, events: AccessEvent[] }[] = []
