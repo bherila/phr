@@ -31,6 +31,7 @@ use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\ConfiguresPassportKeys;
+use Tests\Support\Database\QuotedSql;
 use Tests\TestCase;
 
 /**
@@ -478,7 +479,7 @@ final class AgentApiRecordDeletionTest extends TestCase
 
         $locks = [];
         DB::listen(static function ($query) use (&$locks): void {
-            if (preg_match('/for update/i', $query->sql) === 1 && preg_match('/"(phr_health_logs|phr_health_log_entries)"/', $query->sql, $table) === 1) {
+            if (preg_match('/for update/i', $query->sql) === 1 && preg_match('/"(phr_health_logs|phr_health_log_entries)"/', QuotedSql::of($query->sql), $table) === 1) {
                 $locks[] = $table[1];
             }
         });

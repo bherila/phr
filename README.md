@@ -474,6 +474,22 @@ To run the suite on a local PostgreSQL server, set `PHR_TEST_DATABASE=pgsql`, pl
 `PHR_TEST_PGSQL_HOST`, `_PORT`, `_USERNAME` and `_PASSWORD` when they differ from the
 defaults (`127.0.0.1`, `5432`, `postgres`, no password). Tests refuse any host that
 isn't local, and each worker creates and rebuilds its own `phr_test_<n>` database.
+
+To run it on a local MariaDB server (production runs MariaDB 10.11), set
+`PHR_TEST_DATABASE=mariadb`, plus `PHR_TEST_MARIADB_HOST`, `_PORT`, `_USERNAME` and
+`_PASSWORD` when they differ from the defaults (`127.0.0.1`, `3306`, `root`, no password).
+The same rules apply: a host that isn't local is refused, the connection never uses a
+socket, and each worker creates and rebuilds its own `phr_test_<n>` database. For example:
+
+```bash
+PHR_TEST_DATABASE=mariadb PHR_TEST_MARIADB_PASSWORD=... php -d memory_limit=1G vendor/bin/paratest --processes=4
+```
+
+CI runs the suite on both (the **Backend Tests (PostgreSQL)** and **Backend Tests (MariaDB)**
+jobs), and both gate deploys. Tests that prove a row lock makes a second session wait
+(`Tests\Support\Database\UsesSecondConnection`) run on those two and skip on SQLite, which
+has no row locks.
+
 `PHR_TEST_S3_ENDPOINT` similarly runs the storage tests against a local S3-compatible
 store; see [Testing against a real store](docs/storage.md#testing-against-a-real-store).
 

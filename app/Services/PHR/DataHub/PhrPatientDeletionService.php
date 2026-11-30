@@ -92,6 +92,11 @@ final class PhrPatientDeletionService
                 ]);
             }
 
+            // The patient's document links go before the patient. Its cascade deletes the
+            // documents, and on MariaDB that sets a link's target to NULL first; InnoDB then
+            // checks the link's patient key, which shares an index with the target, against
+            // the patient being deleted, and refuses the whole delete.
+            DB::table('phr_document_relations')->where('patient_id', $lockedPatient->id)->delete();
             $lockedPatient->delete();
 
             return $deletion;

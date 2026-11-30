@@ -17,7 +17,11 @@ use Tests\TestCase;
 
 class DatabaseDriverSupportTest extends TestCase
 {
-    private const string BYTES = "\x00\xFF\xFEraw\\x41'\xC3\x28";
+    /**
+     * Sixteen bytes, as a client enrollment UUID is: MariaDB pads a shorter value in its
+     * BINARY(16) column with NULs, and then neither reads nor finds it as written.
+     */
+    private const string BYTES = "\x00\xFF\xFEraw\\x41'\xC3\x28uid";
 
     public function test_a_stream_reads_as_its_bytes_every_time(): void
     {
@@ -88,6 +92,29 @@ class DatabaseDriverSupportTest extends TestCase
 
         $this->assertFalse($process->isSuccessful());
         $this->assertStringContainsString('SAFETY ERROR', $process->getOutput().$process->getErrorOutput());
+    }
+
+    public function test_mariadb_tests_refuse_a_host_that_is_not_local(): void
+    {
+        $process = new Process([PHP_BINARY, 'tests/bootstrap.php'], base_path(), [
+            'PHR_TEST_DATABASE' => 'mariadb',
+            'PHR_TEST_MARIADB_HOST' => 'db.example.test',
+        ]);
+        $process->run();
+
+        $this->assertFalse($process->isSuccessful());
+        $this->assertStringContainsString('SAFETY ERROR', $process->getOutput().$process->getErrorOutput());
+    }
+
+    /**
+     * Compare-and-set writes read the count an UPDATE returns as the rows it matched. MariaDB
+     * counts only the rows whose values changed unless the connection asks for found rows.
+     */
+    public function test_an_update_counts_a_row_it_matched_even_when_no_value_changed(): void
+    {
+        $patient = PhrPatient::query()->create(['owner_user_id' => $this->createUser()->id, 'display_name' => 'Synthetic patient']);
+
+        $this->assertSame(1, DB::table('phr_patients')->where('id', $patient->id)->update(['display_name' => 'Synthetic patient']));
     }
 
     private function enrollment(): PhrSinusEnrollment

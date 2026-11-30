@@ -21,6 +21,7 @@ use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Tests\Concerns\ConfiguresPassportKeys;
+use Tests\Support\Database\QuotedSql;
 use Tests\TestCase;
 
 /** Signed document uploads: open, PUT, finalize, with the limits of documents.upload. */
@@ -162,7 +163,7 @@ final class AgentApiSignedDocumentUploadTest extends TestCase
         $cancelled = false;
         DB::listen(function ($query) use (&$cancelled): void {
             // The moment the PUT has claimed the session, the person cancels it.
-            if (! $cancelled && str_starts_with(strtolower($query->sql), 'update "phr_document_uploads"') && in_array(PhrDocumentUpload::RECEIVING, $query->bindings, true)) {
+            if (! $cancelled && str_starts_with(strtolower(QuotedSql::of($query->sql)), 'update "phr_document_uploads"') && in_array(PhrDocumentUpload::RECEIVING, $query->bindings, true)) {
                 $cancelled = true;
                 DB::table('phr_document_uploads')->update(['status' => PhrDocumentUpload::CANCELLED]);
             }
