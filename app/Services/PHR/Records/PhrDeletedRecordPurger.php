@@ -7,6 +7,7 @@ use App\Models\PhrNativeBackup;
 use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
+use App\Support\Logging\SafeLog;
 use App\Support\PHR\PhrDeletedRecordRetention;
 use App\Support\Storage\PhrStorageMap;
 use Illuminate\Database\Eloquent\Model;
@@ -14,6 +15,7 @@ use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use PDOException;
 use RuntimeException;
 use Throwable;
 
@@ -46,8 +48,13 @@ use Throwable;
  * updated_at, so changes.list reports it again: an EOB read from a purged document, and a
  * fill that listed a purged document among its evidence (#478). Each such move is recorded
  * in phr_purge_touches (#480), so a native restore of an older backup can tell it from a
- * person's edit. The connected-app
- * change log and the native identity of the record are kept: both name it by type and id.
+ * person's edit. The connected-app change log and the native identity of the record are
+ * kept: both name it by type and id.
+ *
+ * A record whose purge fails is left for the next run and logged (#490) by type, id,
+ * patient id and exception class, with a database error's SQLSTATE and driver code, never
+ * the exception's message: the first LOGGED_FAILURES_PER_RUN of a run one by one, the rest
+ * as one count at the end.
  */
 final class PhrDeletedRecordPurger
 {
@@ -129,6 +136,12 @@ final class PhrDeletedRecordPurger
     private const int CHUNK = 100;
 
     /**
+     * Failed records logged one by one in a run (#490); the rest are counted, and the count is
+     * logged once at the end, so a run where every record fails writes a bounded log.
+     */
+    public const int LOGGED_FAILURES_PER_RUN = 20;
+
+    /**
      * Purge (or, dry, count) what is due, at most $limit records in all.
      *
      * @return array<string, array{due: int, purgeable: int, purged: int, held: int, waiting: int, failed: int}> per type, in ORDER
@@ -144,6 +157,7 @@ final class PhrDeletedRecordPurger
             return $counts;
         }
         $remaining = $limit ?? (int) config('phr.deleted_record_purge_max_per_run', 2000);
+        $failures = ['logged' => 0, 'suppressed' => 0];
 
         foreach (self::ORDER as $type) {
             $table = self::table($type);
@@ -169,7 +183,7 @@ final class PhrDeletedRecordPurger
                 foreach ($listed as $record) {
                     $id = (int) $record->id;
                     $afterId = $id;
-                    $outcome = $this->purgeOne($type, $id, (int) $record->patient_id, $cutoff);
+                    $outcome = $this->purgeOne($type, $id, (int) $record->patient_id, $cutoff, $failures);
                     if (is_int($outcome)) {
                         // Purged, with this many entries of a log.
                         $remaining--;
@@ -183,6 +197,9 @@ final class PhrDeletedRecordPurger
                     }
                 }
             }
+        }
+        if ($failures['suppressed'] > 0) {
+            SafeLog::warning('phr.deleted_records.purge_failures_suppressed', $failures);
         }
 
         return $counts;
@@ -274,9 +291,10 @@ final class PhrDeletedRecordPurger
     /**
      * One record, in its own transaction.
      *
+     * @param  array{logged: int, suppressed: int}  $failures  this run's failures, logged or counted
      * @return int|string the number of a log's entries purged with it, or why it was not purged
      */
-    private function purgeOne(string $type, int $id, int $patientId, Carbon $cutoff): int|string
+    private function purgeOne(string $type, int $id, int $patientId, Carbon $cutoff, array &$failures): int|string
     {
         $table = self::table($type);
         try {
@@ -334,9 +352,38 @@ final class PhrDeletedRecordPurger
 
                 return count($alsoPurged);
             }, 3);
-        } catch (Throwable) {
+        } catch (Throwable $failure) {
+            if ($failures['logged'] < self::LOGGED_FAILURES_PER_RUN) {
+                $failures['logged']++;
+                SafeLog::warning('phr.deleted_records.purge_failed', self::failureContext($type, $id, $patientId, $failure));
+            } else {
+                $failures['suppressed']++;
+            }
+
             return self::FAILED;
         }
+    }
+
+    /**
+     * Why one record's purge failed, for an operator (#490): which record, by type and id, and
+     * the exception's class, with a database error's SQLSTATE and driver code. Never the
+     * exception's message, which can carry SQL, its bindings or a stored object's key, and
+     * nothing the record holds.
+     *
+     * @return array<string, int|string|null>
+     */
+    public static function failureContext(string $type, int $id, int $patientId, Throwable $failure): array
+    {
+        $context = ['resource_type' => $type, 'record_id' => $id, 'patient_id' => $patientId, 'exception' => $failure::class];
+        if ($failure instanceof PDOException) {
+            // QueryException is one; errorInfo is [SQLSTATE, driver code, driver message].
+            $sqlState = $failure->errorInfo[0] ?? $failure->getCode();
+            $driverCode = $failure->errorInfo[1] ?? null;
+            $context['sqlstate'] = is_string($sqlState) && preg_match('/\A[0-9A-Z]{5}\z/', $sqlState) === 1 ? $sqlState : null;
+            $context['driver_code'] = is_int($driverCode) || (is_string($driverCode) && preg_match('/\A[0-9A-Za-z]{1,16}\z/', $driverCode) === 1) ? $driverCode : null;
+        }
+
+        return $context;
     }
 
     /**

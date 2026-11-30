@@ -23,6 +23,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -108,6 +109,70 @@ final class PhrDeletedRecordPurgeTest extends TestCase
             }
         }
         $this->assertSame([], $missing);
+    }
+
+    /**
+     * A record whose purge fails is logged (#490), the first LOGGED_FAILURES_PER_RUN of a run
+     * one by one, with its type, id, patient and exception class, and a database error's
+     * SQLSTATE and driver code: never the exception's message, its SQL or its bindings. The
+     * rest are counted, and the count logged once. The summary and exit code are unchanged.
+     */
+    public function test_a_failed_purge_is_logged_without_its_message_and_failures_past_the_limit_are_counted(): void
+    {
+        $limit = PhrDeletedRecordPurger::LOGGED_FAILURES_PER_RUN;
+        $conditions = [];
+        for ($i = 0; $i < $limit + 2; $i++) {
+            $conditions[] = $id = $this->record('conditions', now()->subDays(31));
+            // A ledger row already there: the purge's own insert of it violates the unique key.
+            DB::table('phr_purged_records')->insert(['patient_id' => $this->patient->id, 'resource_type' => 'conditions', 'record_id' => $id, 'deleted_at' => now()->subDays(31), 'purged_at' => now()]);
+        }
+        $allergy = $this->record('allergies', now()->subDays(31));
+        DB::listen(static function (QueryExecuted $query): void {
+            if (str_starts_with(self::unquoted($query->sql), 'delete from phr_allergies')) {
+                throw new RuntimeException('Synthetic failure naming Synthetic Purge Patient and patients/1/documents/secret.bin');
+            }
+        });
+        $log = Log::spy();
+
+        $this->artisan('phr:deleted-records:purge')->expectsOutputToContain('failed='.($limit + 3))->assertFailed();
+
+        $failed = [];
+        $suppressed = [];
+        $log->shouldHaveReceived('warning')->withArgs(static function (string $message, array $context) use (&$failed, &$suppressed): bool {
+            match ($message) {
+                'phr.deleted_records.purge_failed' => $failed[] = $context,
+                'phr.deleted_records.purge_failures_suppressed' => $suppressed[] = $context,
+                default => null,
+            };
+
+            return true;
+        });
+        $this->assertCount($limit, $failed, 'The first failures of a run are logged one by one');
+        $this->assertSame([['logged' => $limit, 'suppressed' => 3]], $suppressed, 'and the rest once, as a count.');
+        // Conditions come before allergies in ORDER only by position; find each by type.
+        $byType = collect($failed)->groupBy('resource_type');
+        $condition = $byType['conditions']->first();
+        $this->assertSame(['resource_type', 'record_id', 'patient_id', 'exception', 'sqlstate', 'driver_code'], array_keys($condition));
+        $this->assertSame([$conditions[0], $this->patient->id, UniqueConstraintViolationException::class], [$condition['record_id'], $condition['patient_id'], $condition['exception']]);
+        $this->assertMatchesRegularExpression('/\A23[0-9A-Z]{3}\z/', (string) $condition['sqlstate'], 'An integrity constraint violation, on every driver.');
+        $this->assertTrue($condition['driver_code'] === null || is_int($condition['driver_code']) || is_string($condition['driver_code']));
+        foreach ($failed as $context) {
+            foreach ($context as $key => $value) {
+                $this->assertTrue($value === null || is_int($value) || in_array($key, ['resource_type', 'exception', 'sqlstate'], true), "{$key} is an id, a type or a code");
+            }
+        }
+        $logged = (string) json_encode([$failed, $suppressed]);
+        foreach (['insert', 'phr_purged_records', 'Synthetic', 'secret.bin', 'Purge Patient'] as $text) {
+            $this->assertStringNotContainsString($text, $logged, 'Neither the message, the SQL nor its bindings are logged.');
+        }
+        $this->assertTrue(DB::table('phr_allergies')->where('id', $allergy)->exists());
+        $summary = null;
+        $log->shouldHaveReceived('info')->withArgs(static function (string $message, array $context) use (&$summary): bool {
+            $summary = $message === 'phr.deleted_records.purge' ? $context : $summary;
+
+            return true;
+        });
+        $this->assertSame($limit + 3, $summary['failed'] ?? null);
     }
 
     public function test_records_deleted_31_days_ago_are_purged_and_29_day_old_and_standing_records_are_untouched(): void

@@ -427,6 +427,10 @@ turns it off.
   and `updated_after` again, without the document.
 - At most `PHR_DELETED_RECORD_PURGE_MAX_PER_RUN` (2000) records go per run. Each run logs
   counts per type (due, purged, held, waiting for a restore, failed) and nothing else.
+  A record whose purge fails is logged too (#490): its type, id and patient id, the
+  exception's class and, for a database error, its SQLSTATE and driver code, never the
+  exception's message or the query's bindings. The first 20 of a run are logged one by
+  one; the rest are counted and the count is logged once at the end of the run.
 - A purged record leaves a row in `phr_purged_records` (patient, type, id, when it was
   deleted and purged). `records.restore` and the History page refuse it with 409 and reason
   `purged`, and so they do a record that is due but not yet reached. The Deleted records
