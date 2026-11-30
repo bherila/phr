@@ -770,8 +770,8 @@ resource with a query). The ChatGPT plugin uses it, because ChatGPT keeps the to
 it read when the connector was added. `AGENT_API_MCP_TOOL_LISTING=all` does the same for
 every connection on a deployment.
 
-The transport is locked to `bherila/mcp-laravel-bridge` v0.5.1 and the official
-`mcp/sdk` v0.9.0. Its hardened Laravel edge profile compares a
+The transport is locked to `bherila/mcp-laravel-bridge` v0.7.0 and the official
+`mcp/sdk` v0.10.0. Its hardened Laravel edge profile compares a
 present browser Origin as an exact scheme/host/port origin, validates the service Host
 independently against `APP_URL`, the OAuth resource, or an explicit service-authority
 allow-list, rejects query-string credentials before authentication, and applies the
@@ -781,7 +781,11 @@ the service Host allow-list. Request bodies default to a 256 KiB ceiling and com
 non-streamed responses to 1 MiB; native clients without Origin remain supported. MCP sessions
 expire after 30 minutes and use an
 irreversible token-derived cache namespace, preventing a session UUID from crossing token
-boundaries. Session state contains protocol negotiation and the names of the toolsets the session enabled, nothing else. The SDK receives a null
+boundaries. Each session is also bound to the credential that opened it (a one-way hash
+passed to the SDK as the session principal), so another credential's request is answered
+`404` even if it reaches the session; a new access token opens a new session. A JSON-RPC
+batch (any JSON array body) is refused with `400` and `-32600` by the bridge edge, before
+authentication, and a `tools/call` whose `arguments` is `[]` gets `-32602`. Session state contains protocol negotiation and the names of the toolsets the session enabled, nothing else. The SDK receives a null
 logger because its debug logger includes tool arguments and results; application logs and
 default traces therefore cannot acquire clinical payloads through the MCP layer.
 

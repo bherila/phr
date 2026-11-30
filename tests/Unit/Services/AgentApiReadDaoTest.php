@@ -13,7 +13,7 @@ use App\Services\AgentApi\Client\AgentApiWriteDao;
 use Bherila\McpLaravelBridge\Http\AgentApiMultipart;
 use Bherila\McpLaravelBridge\Http\AgentApiTransport;
 use Bherila\McpLaravelBridge\Http\AgentApiTransportResponse;
-use Mcp\Exception\ToolCallException;
+use Mcp\Server\Exception\ToolCallException;
 use PHPUnit\Framework\TestCase;
 
 final class AgentApiReadDaoTest extends TestCase

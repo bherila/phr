@@ -530,7 +530,7 @@
                 "openWorldHint": false
             },
             "description": "List one clinical record type, chosen by resource_type, for an accessible patient.",
-            "inputSchema": "sha256:713e34febc45f07b02584cf1dfe71dae1125f5eba0b8214ae0563ee28a71ffa9",
+            "inputSchema": "sha256:d726379bdf49df66ac36694aeaba9629f6a6757e2efc2523ef9be28902e0b30f",
             "name": "clinical.list",
             "outputSchema": "sha256:8bd7e015c2e2e7a8a4d4576644e056b028599ecdd0134e510602951e414447e9",
             "title": "List clinical records"
@@ -1557,7 +1557,7 @@
                 "openWorldHint": false
             },
             "description": "Read-only, links nothing: the patient's records dated inside an office visit or stay that no visit holds yet (suggested), and those another visit holds (on_other_visits: unlink them there first), by type. The window is calendar days as stored: the day the visit started through the day it ended; a stay under way with no end runs to today, any other visit without an end is its one day. margin_days (0 to 14) widens each side. Labs by collection time, vitals by observed time, procedures by performance, documents by authoring time (with documents:read), and only inpatient or discharge medications by start: home medications are never suggested. Each list is by date, at most limit records with its total; page one list with that type alone in types, list and the next_cursor it returned. Read the stay first (office_visits_get_stay), show the person the candidates, and link only those they confirm with office_visits_link_records.",
-            "inputSchema": "sha256:99890c6af76a7ac0699e89f7be555579e39309ee33ba45a116a12edde8b216dc",
+            "inputSchema": "sha256:7e3968ed854d1031d66262bd98a42336b3fe4be4e37b53664c6a4193eaf043ae",
             "name": "office_visits.suggest_links",
             "outputSchema": "sha256:8648c4a78bae91a153dec4b3ec9f31870f4c6e64e40222b580a711942645c60d",
             "title": "Suggest records dated inside an encounter"
@@ -1739,7 +1739,7 @@
                 "openWorldHint": false
             },
             "description": "Search clinical records using the versioned REST filters and cursor pagination.",
-            "inputSchema": "sha256:6bc672763978aac43e867fb387b083ad0f43cb2122634985273d5feebafb5208",
+            "inputSchema": "sha256:9547014b752a581feaaa0722979cfc5cbbf04a2ed57d1bf77afee7e1a818ab59",
             "name": "records.search",
             "outputSchema": "sha256:8fa02f358d25d1e108c396ae2ff9906f5a3da46399fd68f199e3544b4e146cad",
             "title": "Search records"
@@ -1817,7 +1817,7 @@
                 "openWorldHint": false
             },
             "description": "List a patient timeline using the versioned REST filters and cursor pagination.",
-            "inputSchema": "sha256:6bc672763978aac43e867fb387b083ad0f43cb2122634985273d5feebafb5208",
+            "inputSchema": "sha256:9547014b752a581feaaa0722979cfc5cbbf04a2ed57d1bf77afee7e1a818ab59",
             "name": "timeline.list",
             "outputSchema": "sha256:8fa02f358d25d1e108c396ae2ff9906f5a3da46399fd68f199e3544b4e146cad",
             "title": "List timeline"

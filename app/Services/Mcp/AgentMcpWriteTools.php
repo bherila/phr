@@ -15,8 +15,8 @@ use App\DataTransferObjects\PHR\DocumentTextData;
 use App\Services\AgentApi\Client\AgentApiWriteDao;
 use Bherila\McpLaravelBridge\Mcp\RequestArguments;
 use Closure;
-use Mcp\Capability\Attribute\Schema;
-use Mcp\Exception\ToolCallException;
+use Mcp\Server\Capability\Attribute\Schema;
+use Mcp\Server\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 
 /** Thin MCP mutation handlers over the typed REST write DAO. */

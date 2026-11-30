@@ -27,7 +27,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Mcp\Capability\Discovery\SchemaValidator;
+use Mcp\Server\Capability\Discovery\SchemaValidator;
 use Tests\Concerns\ConfiguresPassportKeys;
 use Tests\Support\PhrCcdaSyntheticDocument;
 use Tests\TestCase;

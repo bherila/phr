@@ -11,6 +11,7 @@ use BWH\Auth\Testing\AssertsAgentOAuthContract;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Laravel\Passport\Token;
 use Tests\TestCase;
@@ -56,6 +57,29 @@ class AgentApiProtectedResourcesTest extends TestCase
         $this->assertProtectedResourceChallenge('GET', '/api/v1/me', url('/api/v1'));
         $this->assertProtectedResourceChallenge('GET', '/api/v1/patients', url('/api/v1'));
         $this->assertProtectedResourceChallenge('GET', '/api/v1/genai/queue/status', url('/api/v1'));
+    }
+
+    /**
+     * The shared contract's challenge probe posts an empty JSON body, which encodes
+     * as `[]`: a JSON-RPC batch, refused with 400 at the MCP edge before
+     * authentication. The MCP endpoint is probed with the initialize request a
+     * client opens with instead; every other request is unchanged.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @param  array<string, string>  $headers
+     * @param  int  $options
+     */
+    public function json($method, $uri, array $data = [], array $headers = [], $options = 0): TestResponse
+    {
+        if ($data === [] && strtoupper((string) $method) === 'POST' && parse_url((string) $uri, PHP_URL_PATH) === '/api/v1/mcp') {
+            $data = ['jsonrpc' => '2.0', 'id' => 0, 'method' => 'initialize', 'params' => [
+                'protocolVersion' => '2025-06-18',
+                'capabilities' => (object) [],
+                'clientInfo' => ['name' => 'PHR protected resource test', 'version' => '1'],
+            ]];
+        }
+
+        return parent::json($method, $uri, $data, $headers, $options);
     }
 
     public function test_an_mcp_credential_is_refused_at_rest_and_a_rest_credential_at_mcp(): void
