@@ -42,14 +42,15 @@ use Throwable;
  *
  * The row goes only after its object is confirmed gone (or was already missing): a run
  * that stops between the two leaves a deleted record whose object is missing, which the
- * next run finishes. Pointers to the purged record from records that stand (an EOB's
- * source document, a fill evidence row's related fill) are cleared by their foreign keys,
- * as for any hard delete. A standing record whose read changes with it moves its
- * updated_at, so changes.list reports it again: an EOB read from a purged document, and a
- * fill that listed a purged document among its evidence (#478). Each such move is recorded
- * in phr_purge_touches (#480), so a native restore of an older backup can tell it from a
- * person's edit. The connected-app change log and the native identity of the record are
- * kept: both name it by type and id.
+ * next run finishes. Pointers to the purged record from records that stand (a fill evidence
+ * row's related fill, a document's addendum link) are cleared by their foreign keys, as for
+ * any hard delete, and a record's source document by the purge itself, since most of those
+ * columns have none (#489). A standing record whose read changes with it moves its
+ * updated_at, so changes.list reports it again: a record read from a purged document, a
+ * document linked to one, and a fill that listed one among its evidence (#478). Each such
+ * move is recorded in phr_purge_touches (#480), so a native restore of an older backup can
+ * tell it from a person's edit. The connected-app change log and the native identity of
+ * the record are kept: both name it by type and id.
  *
  * A record whose purge fails is left for the next run and logged (#490) by type, id,
  * patient id and exception class, with a database error's SQLSTATE and driver code, never
@@ -123,6 +124,18 @@ final class PhrDeletedRecordPurger
      */
     public const array REMOVED_WITH = [
         'phr_medication_fill_evidence' => ['document_id', 'eob_line_id'],
+    ];
+
+    /**
+     * Tables whose source_document_id names the document a record was read from. A purged
+     * document's id is cleared from each (most have no foreign key to do it) and every row
+     * that named it moves (releaseDocument()).
+     *
+     * @var list<string>
+     */
+    public const array SOURCE_DOCUMENT_TABLES = [
+        'phr_allergies', 'phr_conditions', 'phr_eobs', 'phr_episodes', 'phr_immunizations', 'phr_lab_results', 'phr_medication_fills',
+        'phr_medication_transitions', 'phr_medications', 'phr_office_visits', 'phr_patient_vitals', 'phr_procedures',
     ];
 
     public const string HELD = 'held';
@@ -336,9 +349,7 @@ final class PhrDeletedRecordPurger
                     : [];
                 $this->deleteDependents($table, $id, (int) $patient->id);
                 if ($table === 'phr_documents') {
-                    // As a document's own hard delete does: an EOB read from it shows its source gone.
-                    $eobIds = DB::table('phr_eobs')->where('source_document_id', $id)->pluck('id')->map(static fn (mixed $eobId): int => (int) $eobId)->all();
-                    $this->touch('phr_eobs', $eobIds, (int) $patient->id, $type, $id);
+                    $this->releaseDocument($id, (int) $patient->id);
                 }
                 DB::table($table)->where('id', $id)->delete();
                 // What the purge did to this row is moot once the row itself is gone.
@@ -425,6 +436,36 @@ final class PhrDeletedRecordPurger
         DB::table('phr_blob_migrations')->whereIn('id', $except['phr_blob_migrations'])->delete();
 
         return true;
+    }
+
+    /**
+     * The records that name a purged document, as a document's own hard delete leaves them:
+     * each record read from it (SOURCE_DOCUMENT_TABLES) shows its source gone, and each
+     * document linked to it as an addendum or amendment shows its link without a target (the
+     * relation's foreign key clears it). Every such record moves (touch()), standing or
+     * deleted, as an EOB always has: its read changed, and a native restore of an older backup
+     * must tell this from a person's edit.
+     *
+     * Most source_document_id columns have no foreign key, so the purge clears them itself;
+     * left alone they would name a row that is gone (#489), which a later backup leaves out and
+     * a restore of it then reads as a conflict.
+     */
+    private function releaseDocument(int $documentId, int $patientId): void
+    {
+        foreach (self::SOURCE_DOCUMENT_TABLES as $sourceTable) {
+            $ids = DB::table($sourceTable)->where('patient_id', $patientId)->where('source_document_id', $documentId)
+                ->orderBy('id')->pluck('id')->map(static fn (mixed $recordId): int => (int) $recordId)->all();
+            if ($ids === []) {
+                continue;
+            }
+            $this->touch($sourceTable, $ids, $patientId, 'documents', $documentId);
+            foreach (array_chunk($ids, 500) as $chunk) {
+                DB::table($sourceTable)->whereIn('id', $chunk)->update(['source_document_id' => null]);
+            }
+        }
+        $linked = DB::table('phr_document_relations')->where('patient_id', $patientId)->where('related_document_id', $documentId)
+            ->orderBy('document_id')->pluck('document_id')->map(static fn (mixed $linkedId): int => (int) $linkedId)->all();
+        $this->touch('phr_documents', $linked, $patientId, 'documents', $documentId);
     }
 
     /**

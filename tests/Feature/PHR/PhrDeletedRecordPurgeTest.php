@@ -11,6 +11,7 @@ use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\User;
+use App\Services\PHR\NativeBackup\PhrNativeBackupCatalog;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeRestorePresenter;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
@@ -109,6 +110,80 @@ final class PhrDeletedRecordPurgeTest extends TestCase
             }
         }
         $this->assertSame([], $missing);
+    }
+
+    /**
+     * Every link a native backup carries to a record the purge removes is accounted for: the
+     * row goes with it (DEPENDENTS), holds it (HELD_BY), has a foreign key that clears or
+     * removes it, or is a source document the purge clears itself (SOURCE_DOCUMENT_TABLES,
+     * #489). None is left naming a row that is gone.
+     */
+    public function test_every_link_to_a_purged_table_is_removed_held_or_cleared(): void
+    {
+        $purged = array_map(PhrDeletedRecordPurger::table(...), PhrDeletedRecordPurger::ORDER);
+        $missing = [];
+        foreach (PhrNativeBackupCatalog::included() as $table => $definition) {
+            $keys = collect(Schema::getForeignKeys($table))->mapWithKeys(static fn (array $key): array => [(string) $key['columns'][0] => strtolower((string) $key['on_delete'])]);
+            foreach ($definition['relationships'] ?? [] as $column => $relationship) {
+                $target = $relationship['target'];
+                if ($relationship['kind'] !== 'record' || ! in_array($target, $purged, true)) {
+                    continue;
+                }
+                $pair = [$table, $column];
+                $accounted = in_array($pair, PhrDeletedRecordPurger::DEPENDENTS[$target] ?? [], true)
+                    || in_array($pair, PhrDeletedRecordPurger::HELD_BY[$target] ?? [], true)
+                    || in_array($keys[$column] ?? null, ['set null', 'cascade'], true)
+                    || ($target === 'phr_documents' && $column === 'source_document_id' && in_array($table, PhrDeletedRecordPurger::SOURCE_DOCUMENT_TABLES, true));
+                if (! $accounted) {
+                    $missing[] = "{$table}.{$column} -> {$target}";
+                }
+            }
+        }
+        $this->assertSame([], $missing);
+    }
+
+    /**
+     * Records read from a purged document (most source_document_id columns have no foreign
+     * key) lose the link rather than keep naming a row that is gone, and move, as an EOB
+     * always has; so does a document linked to it as an addendum (#489). A backup taken
+     * before the purge and one taken after it both restore without a conflict.
+     */
+    public function test_records_read_from_or_linked_to_a_purged_document_lose_the_link_and_move(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $condition = $this->record('conditions', null);
+        $medication = $this->record('medications', now()->subDays(3));
+        $fill = $this->record('medication-fills', null);
+        $addendum = $this->record('documents', null);
+        foreach (['phr_conditions' => $condition, 'phr_medications' => $medication, 'phr_medication_fills' => $fill] as $table => $id) {
+            DB::table($table)->where('id', $id)->update(['source_document_id' => $document]);
+        }
+        DB::table('phr_document_relations')->insert(['patient_id' => $this->patient->id, 'document_id' => $addendum, 'related_document_id' => $document, 'relation' => 'appends', 'created_at' => now(), 'updated_at' => now()]);
+        $before = $this->archiveCopy();
+        $this->travel(1)->hours();
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists());
+        foreach (['phr_conditions' => $condition, 'phr_medications' => $medication, 'phr_medication_fills' => $fill, 'phr_documents' => $addendum] as $table => $id) {
+            $row = DB::table($table)->where('id', $id)->first();
+            if ($table !== 'phr_documents') {
+                $this->assertNull($row->source_document_id, "{$table} no longer names the purged document.");
+            }
+            $this->assertSame(now()->toDateTimeString(), Carbon::parse($row->updated_at)->toDateTimeString(), "{$table} moves, so a syncing client reads it again.");
+            $this->assertTrue(DB::table('phr_purge_touches')->where(['record_table' => $table, 'record_id' => $id, 'purged_resource_type' => 'documents', 'purged_record_id' => $document])->exists());
+        }
+        $this->assertNull(DB::table('phr_document_relations')->where('document_id', $addendum)->value('related_document_id'));
+        $after = $this->archiveCopy();
+
+        foreach (['taken before the purge' => $before, 'taken after it' => $after] as $when => $archive) {
+            $attempt = $this->restoreArchive($archive);
+            foreach (['phr_conditions', 'phr_medications', 'phr_medication_fills', 'phr_document_relations'] as $table) {
+                $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables'][$table], "A backup {$when}: {$table}.");
+            }
+            $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_documents'], "A backup {$when}: the addendum.");
+        }
+        $this->assertNull(DB::table('phr_conditions')->where('id', $condition)->value('source_document_id'));
     }
 
     /**
