@@ -112,6 +112,25 @@ describe('StaySummaryPage', () => {
     expect(onDrill).toHaveBeenCalledWith({ id: 'office-visit-detail', instance: '19' })
   })
 
+  it('labels a pending order medication beside it, though its step is confirmed (#500)', async () => {
+    const change = {
+      kind: 'home',
+      medication: { id: 6, name: 'metformin 500 mg oral tablet', regimen: null, category: 'community', category_label: 'Home', review_status: 'confirmed' },
+      steps: [{
+        id: 8, phase: 'admission', action: 'changed', note: null, review_status: 'confirmed',
+        order_medication: { id: 9, name: 'insulin lispro sliding scale', regimen: null, category: 'inpatient', category_label: 'Inpatient', review_status: 'pending_review' },
+      }],
+    }
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ summary: { ...SUMMARY, medication_changes: { items: [change], total: 1 } } }))
+
+    render(<StaySummaryPage patientId={42} recordId="19" />)
+
+    const medications = within(await screen.findByRole('region', { name: 'Medication changes' }))
+    const step = medications.getByText(/Admission: changed/).closest('li')
+    expect(step).toHaveTextContent('insulin lispro sliding scale')
+    expect(within(step as HTMLElement).getByText('Pending review')).toBeInTheDocument()
+  })
+
   it('leaves out the notes and documents sections a summary does not carry', async () => {
     const { clinical_notes: _notes, documents: _documents, ...withoutDocuments } = SUMMARY
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ summary: { ...withoutDocuments, pending_review_count: 0 } }))

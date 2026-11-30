@@ -124,7 +124,7 @@ final readonly class PhrPreloadPlan
     {
         return match ($page) {
             'review' => ["{$base}/review"],
-            'summary' => [$base, "{$base}/lab-results", "{$base}/vitals", "{$base}/dicom/studies", "{$base}/exports"],
+            'summary' => [$base, "{$base}/lab-results", "{$base}/vitals", "{$base}/dicom/studies", "{$base}/exports", "{$base}/reminders"],
             'health-log' => ["{$base}/health-logs"],
             // Each list, and whether an EHI import has its records waiting (its banner).
             'labs' => ["{$base}/lab-results", "{$base}/ehi/pending"],

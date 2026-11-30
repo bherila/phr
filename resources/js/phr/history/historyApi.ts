@@ -182,6 +182,7 @@ const TYPE_LABELS: Record<string, [string, string]> = {
   'dicom-studies': ['Imaging study', 'Imaging studies'],
   'dicom-series': ['Imaging series', 'Imaging series'],
   'respiratory-events': ['Respiratory events', 'Respiratory events'],
+  reminders: ['Upcoming items', 'Upcoming items'],
   exports: ['Export', 'Exports'],
   'native-backups': ['Native backup', 'Native backups'],
 }

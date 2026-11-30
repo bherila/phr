@@ -281,6 +281,7 @@
                 "procedures.update",
                 "procedures.upsert",
                 "records.search",
+                "reminders.list",
                 "respiratory_events.ingest",
                 "respiratory_events.list",
                 "timeline.list",
@@ -418,6 +419,7 @@
                 "reconciliations.preview",
                 "records.restore",
                 "records.search",
+                "reminders.list",
                 "renew_genai_lease",
                 "respiratory_events.delete",
                 "respiratory_events.ingest",
@@ -1742,6 +1744,19 @@
             "outputSchema": "sha256:8fa02f358d25d1e108c396ae2ff9906f5a3da46399fd68f199e3544b4e146cad",
             "title": "Search records"
         },
+        "reminders.list": {
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "description": "List what is coming up for a patient, soonest due first, computed from the record on every read: today a refill, when an active medication's most recent fill states a days' supply (due_on is fill date + days' supply). PHR invents no clinical schedule, so there are no immunization or follow-up items. Snoozed and dismissed items are left out unless include_hidden is true. Read-only: snoozing and dismissing are the person's, in PHR. An item is a prompt to check, not advice.",
+            "inputSchema": "sha256:3ee23fff14de285c486ab80ebe51a4160314138352d0a98667ff952b077223a8",
+            "name": "reminders.list",
+            "outputSchema": "sha256:d5cfddb0d5b33431c10238bef76a75b21db21428ff84da402096304851ac017c",
+            "title": "List upcoming items"
+        },
         "renew_genai_lease": {
             "annotations": {
                 "readOnlyHint": false,
@@ -1815,9 +1830,9 @@
                 "openWorldHint": false
             },
             "description": "Stop listing the tools of the named toolsets in this session's tools/list. They stay callable by name.",
-            "inputSchema": "sha256:cabfd8f57eafe86dbb0fea992fefe6ecc9d25403190a23b41b83d71275f02e8d",
+            "inputSchema": "sha256:2450017fcf70eea7ca02b1a65500850e42e5595066908c5f1c653f126617cffa",
             "name": "toolsets.disable",
-            "outputSchema": "sha256:9a8dc24a1a50129270e2eae398b1d5393b93f3bed8b1b512751e2003a4a17be6",
+            "outputSchema": "sha256:f791aba3a597d7ec62eaa0f14743800c63a291cef139c05add330166e693fe85",
             "title": "Disable toolsets"
         },
         "toolsets.enable": {
@@ -1828,9 +1843,9 @@
                 "openWorldHint": false
             },
             "description": "List the tools of the named toolsets in this session's tools/list. Returns their names and short descriptions and sends notifications/tools/list_changed; list tools again for their schemas. Enabling grants no access.",
-            "inputSchema": "sha256:cabfd8f57eafe86dbb0fea992fefe6ecc9d25403190a23b41b83d71275f02e8d",
+            "inputSchema": "sha256:2450017fcf70eea7ca02b1a65500850e42e5595066908c5f1c653f126617cffa",
             "name": "toolsets.enable",
-            "outputSchema": "sha256:b09e1eab31e2dc6d16199a5ff65085cd9080adf9bc9743b3a2784bbdcdf1bc31",
+            "outputSchema": "sha256:866b24dd254bea57671097ffe9d2f50ace0089c486902370dd63ab216ae2b5fb",
             "title": "Enable toolsets"
         },
         "toolsets.list": {
@@ -1843,7 +1858,7 @@
             "description": "List the toolsets this connection may enable, with each one's description, tool count and whether this session lists it. Only the core tools are listed until a toolset is enabled.",
             "inputSchema": "sha256:bd002e19f8640d2c8613a2e22a7c79fb7eab69bd192f5e19d16984554ce5bff2",
             "name": "toolsets.list",
-            "outputSchema": "sha256:cf3be5d79eb8d0ac35e75a503bebbd3dd9a751d6a9f64fd83a94ee987628b79f",
+            "outputSchema": "sha256:b407c819feed921e8362cbe3cd35e438190a65e7882968512f562d0fe3135203",
             "title": "List toolsets"
         },
         "vitals.update": {

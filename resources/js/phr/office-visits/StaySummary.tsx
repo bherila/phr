@@ -256,6 +256,7 @@ function SummaryBody({ summary, patientId, pdfUrl, onDrill, drillLink }: {
                 <Row key={step.id} status={step.review_status} note={step.note}>
                   {step.phase === 'admission' ? 'Admission' : 'Discharge'}: {step.action}
                   {step.order_medication && ` (${joined([step.order_medication.name, step.order_medication.regimen])})`}
+                  {step.order_medication && reviewStatusBadge(step.order_medication.review_status)}
                 </Row>
               ))}
             </ul>

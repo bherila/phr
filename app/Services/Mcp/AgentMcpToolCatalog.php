@@ -361,6 +361,7 @@ final class AgentMcpToolCatalog
                 $deleteByVersion,
                 effect: Effect::Destructive,
             ),
+            $this->read('reminders.list', 'List upcoming items', 'List what is coming up for a patient, soonest due first, computed from the record on every read: today a refill, when an active medication\'s most recent fill states a days\' supply (due_on is fill date + days\' supply). PHR invents no clinical schedule, so there are no immunization or follow-up items. Snoozed and dismissed items are left out unless include_hidden is true. Read-only: snoozing and dismissing are the person\'s, in PHR. An item is a prompt to check, not advice.', [$reads, 'remindersList']),
             $this->read('respiratory_events.list', 'List respiratory events', 'List bounded Sinus Sentinel events for an accessible patient.', [$reads, 'respiratoryEventsList']),
             $this->write(
                 'respiratory_events.ingest',

@@ -439,11 +439,15 @@ final class PhrNativeBackupCatalog
             ],
             'phr_purge_touches' => [
                 'patient_column' => 'patient_id',
-                'because' => 'Installation-local ledger of the standing rows the deleted-record purge moved, by record id (#480); ids are not portable, and a restore reads it from the target, never from an archive.',
+                'because' => 'Installation-local ledger of rows the purge moved, by record id (#480); read from the target.',
             ],
             'phr_patient_access_events' => [
                 'patient_column' => 'patient_id',
-                'because' => 'Installation-local log of who opened the patient\'s records here (#492), by user and record id; neither is portable, and a restore must not bring one installation\'s access history into another.',
+                'because' => 'Installation-local log of who opened the patient\'s records (#492), by user and record id.',
+            ],
+            'phr_reminder_states' => [
+                'patient_column' => 'patient_id',
+                'because' => 'Snooze or dismiss state for computed Upcoming items (#491); keyed by fill id, not health data.',
             ],
         ];
     }

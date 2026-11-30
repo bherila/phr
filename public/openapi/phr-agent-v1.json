@@ -6448,6 +6448,65 @@
                 }
             }
         },
+        "/patients/{patient}/reminders": {
+            "get": {
+                "operationId": "reminders.list",
+                "summary": "List what is coming up for a patient, computed from the record",
+                "description": "Read-only. Items are computed from the patient's own records on every read and never stored. There is one kind today, refill: for each active medication, its most recent fill decides, and when that fill states a days' supply the supply runs out on fill date + days' supply (due_on). The item shows from the installation's lead time before due_on (remind_on) until a set number of days after it, and not at all once a later fill exists or the medication ends by due_on. PHR does not invent clinical schedules, so there is no item for immunizations or follow-ups: the record carries no next-dose or follow-up date to follow. A person can snooze or dismiss an item in PHR; such items are left out unless include_hidden is true, and state says which. The key names an item stably (for a refill, the fill it follows from), so a new fill yields a new item. Soonest due first.",
+                "security": [
+                    {
+                        "oauth2": [
+                            "clinical:read"
+                        ]
+                    },
+                    {
+                        "apiToken": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PatientId"
+                    },
+                    {
+                        "name": "include_hidden",
+                        "in": "query",
+                        "required": false,
+                        "description": "Also list items a person snoozed or dismissed.",
+                        "schema": {
+                            "type": "boolean",
+                            "default": false
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The patient's upcoming items",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ReminderListResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/InsufficientScope"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/InvalidRequest"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/patients/{patient}/respiratory-events/batch": {
             "delete": {
                 "operationId": "respiratory_events.delete",
@@ -18317,6 +18376,151 @@
                             "integer",
                             "null"
                         ]
+                    }
+                },
+                "additionalProperties": false
+            },
+            "Reminder": {
+                "type": "object",
+                "description": "One upcoming item, computed from the record. Today every item is a refill.",
+                "required": [
+                    "key",
+                    "kind",
+                    "title",
+                    "due_on",
+                    "remind_on",
+                    "due_in_days",
+                    "status",
+                    "state",
+                    "snoozed_until",
+                    "medication",
+                    "fill"
+                ],
+                "properties": {
+                    "key": {
+                        "type": "string",
+                        "description": "Names the item stably: its kind and the id of the record it follows from (for a refill, the fill). A new fill yields a new key."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "refill"
+                        ]
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "due_on": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "For a refill, the day the fill's supply runs out: fill date + days' supply."
+                    },
+                    "remind_on": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "The day the item starts to show: due_on less the installation's lead time."
+                    },
+                    "due_in_days": {
+                        "type": "integer",
+                        "description": "Days from as_of to due_on; negative once past it."
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "upcoming",
+                            "due",
+                            "overdue"
+                        ]
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "open",
+                            "snoozed",
+                            "dismissed"
+                        ],
+                        "description": "What a person did with it in PHR. A snooze whose date has arrived is open again."
+                    },
+                    "snoozed_until": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date"
+                    },
+                    "medication": {
+                        "type": "object",
+                        "required": [
+                            "id",
+                            "name"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            },
+                            "name": {
+                                "type": "string"
+                            }
+                        },
+                        "additionalProperties": false
+                    },
+                    "fill": {
+                        "type": "object",
+                        "required": [
+                            "id",
+                            "filled_on",
+                            "days_supply",
+                            "pharmacy_name"
+                        ],
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            },
+                            "filled_on": {
+                                "type": "string",
+                                "format": "date"
+                            },
+                            "days_supply": {
+                                "type": "integer",
+                                "minimum": 1
+                            },
+                            "pharmacy_name": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
+            "ReminderListResponse": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "patient_id",
+                    "as_of",
+                    "data"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "const": "reminder"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "as_of": {
+                        "type": "string",
+                        "format": "date",
+                        "description": "The day the items were computed for."
+                    },
+                    "data": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/Reminder"
+                        }
                     }
                 },
                 "additionalProperties": false

@@ -87,6 +87,7 @@ final class WriteResponseMatchesReadTest extends TestCase
         'agent-api.v1.health-log-entries.destroy' => 'a deleted entry leaves every read; AgentApiRecordDeletionTest pins that the response is its changes.list tombstone',
         'agent-api.v1.respiratory-events.batch-destroy' => 'returns per-event batch results',
         'agent-api.v1.mcp.session.delete' => 'MCP transport session, not a record',
+        'phr.patients.reminders.update' => 'a snooze or dismissal of a computed item, not a record; PhrRemindersTest pins that its response is the item as the list reads it',
         'phr.patients.deleted-records.restore' => 'returns a restore receipt; AgentRecordRestoreTest reads the restored record back from the History page and the agent API',
         'agent-api.v1.oauth-consent.destroy' => 'revokes a consent, not a record',
         'agent-api.v1.oauth-patient-consent.destroy' => 'revokes a consent, not a record',

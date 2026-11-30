@@ -6,10 +6,12 @@ use App\Models\PhrAllergy;
 use App\Models\PhrDocument;
 use App\Models\PhrDocumentRelation;
 use App\Models\PhrEob;
+use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
 use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
+use App\Models\PhrReminderState;
 use App\Models\User;
 use App\Services\PHR\Documents\PhrDocumentRelations;
 use App\Services\PHR\Import\PhrImportModelUpserter;
@@ -17,9 +19,11 @@ use App\Services\PHR\NativeBackup\NativeRestoreException;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
 use App\Services\PHR\Records\PhrDeletedRecordPurger;
+use App\Services\PHR\Reminders\PhrReminderService;
 use App\Services\PHR\Review\ClinicalReviewDecisions;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\PHR\PhrReviewStatus;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -269,6 +273,92 @@ final class PhrRowLockSerializationTest extends TestCase
         $this->assertNull($retry->error);
         $this->assertCount($refusedAfter ? 1 : 0, $retry->result['failed']);
         $this->assertSame($refusedAfter ? PhrReviewStatus::PENDING : PhrReviewStatus::CONFIRMED, DB::table($table)->where('id', $record)->value('review_status'));
+    }
+
+    /**
+     * A snooze or dismissal of an Upcoming refill (#491) holds the fill it follows from, so
+     * an edit relinking that fill to another medication waits instead of moving it between
+     * the reminder's check and its write. The dismissal commits for the fill as it was
+     * checked; the relink then goes through.
+     */
+    public function test_a_reminder_decision_holds_its_fill_so_a_relink_waits(): void
+    {
+        [$medication, $fill] = $this->refill();
+        $other = $this->medicationFor('Synthetic Other Medication');
+        $relink = static fn () => PhrMedicationFill::query()->whereKey($fill)->update(['medication_id' => $other]);
+
+        $waiting = null;
+        $pause = $this->pauseAfter(self::checksLaterFills(), function () use ($relink, &$waiting): void {
+            $waiting = $this->runOnSecondConnection($relink);
+        });
+
+        $item = app(PhrReminderService::class)->decide(PhrPatient::query()->findOrFail($this->patient->id), "refill-{$fill}", PhrReminderState::DISMISSED);
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($waiting, 'A relink cannot move the fill while a reminder decision holds it.');
+        $this->assertSame([$medication, PhrReminderState::DISMISSED], [$item['medication']['id'], $item['state']]);
+        $this->assertSame($medication, (int) DB::table('phr_medication_fills')->where('id', $fill)->value('medication_id'));
+        $this->assertSame(PhrReminderState::DISMISSED, DB::table('phr_reminder_states')->where(['patient_id' => $this->patient->id, 'item_key' => "refill-{$fill}"])->value('status'));
+        $this->assertNull($this->runOnSecondConnection($relink)->error);
+        $this->assertSame($other, (int) DB::table('phr_medication_fills')->where('id', $fill)->value('medication_id'));
+    }
+
+    /**
+     * It holds the medication too, so ending the medication waits for the decision, which is
+     * made while the medication is still active. Taken first, as a parent before its child.
+     */
+    public function test_a_reminder_decision_holds_its_medication_so_ending_it_waits(): void
+    {
+        [$medication, $fill] = $this->refill();
+        $end = static fn () => PhrMedication::query()->whereKey($medication)->update(['status' => 'discontinued']);
+
+        $waiting = null;
+        $pause = $this->pauseAfter(self::checksLaterFills(), function () use ($end, &$waiting): void {
+            $waiting = $this->runOnSecondConnection($end);
+        });
+
+        $until = CarbonImmutable::today()->addDays(3);
+        $item = app(PhrReminderService::class)->decide(PhrPatient::query()->findOrFail($this->patient->id), "refill-{$fill}", PhrReminderState::SNOOZED, $until);
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($waiting, 'Ending the medication cannot pass a reminder decision that holds it.');
+        $this->assertSame([PhrReminderState::SNOOZED, $until->toDateString()], [$item['state'], $item['snoozed_until']]);
+        $this->assertSame('active', DB::table('phr_medications')->where('id', $medication)->value('status'));
+        $this->assertNull($this->runOnSecondConnection($end)->error);
+        $this->assertSame('discontinued', DB::table('phr_medications')->where('id', $medication)->value('status'));
+        // Once it has ended, the refill no longer applies.
+        $this->assertSame([], app(PhrReminderService::class)->list(PhrPatient::query()->findOrFail($this->patient->id), true));
+    }
+
+    /** The reminder decision's last read before its write, once its locks are taken. */
+    private static function checksLaterFills(): \Closure
+    {
+        return static fn (string $sql): bool => preg_match('/^select exists\(select \* from "phr_medication_fills" where /', $sql) === 1;
+    }
+
+    /**
+     * An active medication and a fill whose 30 days' supply runs out in five days, so the
+     * Upcoming list shows its refill.
+     *
+     * @return array{0: int, 1: int}
+     */
+    private function refill(): array
+    {
+        $medication = $this->medicationFor('Synthetic Statin');
+        $fill = PhrMedicationFill::factory()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'medication_id' => $medication,
+            'filled_on' => CarbonImmutable::today()->subDays(25)->toDateString(), 'days_supply' => 30, 'review_status' => PhrReviewStatus::CONFIRMED,
+        ]);
+
+        return [$medication, (int) $fill->id];
+    }
+
+    private function medicationFor(string $name): int
+    {
+        return (int) PhrMedication::factory()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'name' => $name, 'started_on' => '2026-01-01',
+            'ended_on' => null, 'status' => 'active', 'review_status' => PhrReviewStatus::CONFIRMED,
+        ])->id;
     }
 
     /** @return array<string, array{string, string, class-string<Model>, bool}> */
