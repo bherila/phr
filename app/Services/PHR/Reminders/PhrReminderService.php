@@ -191,7 +191,13 @@ final class PhrReminderService
         }
         $medication = PhrRowLock::parent($fill, 'medication');
         $fill = PhrRowLock::refresh($fill);
-        if (! $medication instanceof PhrMedication || $medication->review_status === PhrReviewStatus::REJECTED || $fill->review_status === PhrReviewStatus::REJECTED || ! self::isActive($medication)) {
+        // The fill may have been moved to another medication between the read and the locks:
+        // the medication locked is then not the one it now belongs to. Locking that one would
+        // take a parent after its child, so the item, which no longer applies, is refused.
+        if (! $medication instanceof PhrMedication || (int) $fill->medication_id !== (int) $medication->id) {
+            return null;
+        }
+        if ($medication->review_status === PhrReviewStatus::REJECTED || $fill->review_status === PhrReviewStatus::REJECTED || ! self::isActive($medication)) {
             return null;
         }
         $day = $fill->filled_on->toDateString();

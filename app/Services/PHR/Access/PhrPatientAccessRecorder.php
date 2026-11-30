@@ -71,6 +71,8 @@ class PhrPatientAccessRecorder
         'phr.patients.medications.fills' => [PhrPatientAccessEvent::VIEWED, 'medications', 'medication'],
         'phr.patients.office-visits.index' => [PhrPatientAccessEvent::VIEWED, 'office-visits', null],
         'phr.patients.office-visits.show' => [PhrPatientAccessEvent::VIEWED, 'office-visits', 'visit'],
+        // The Upcoming panel (#491): refills computed from the patient's fills and medications.
+        'phr.patients.reminders.index' => [PhrPatientAccessEvent::VIEWED, 'reminders', null],
         'phr.patients.procedures.index' => [PhrPatientAccessEvent::VIEWED, 'procedures', null],
         'phr.patients.procedures.show' => [PhrPatientAccessEvent::VIEWED, 'procedures', 'procedure'],
         'phr.patients.vitals.index' => [PhrPatientAccessEvent::VIEWED, 'vitals', null],

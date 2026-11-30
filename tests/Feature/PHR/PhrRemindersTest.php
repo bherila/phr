@@ -322,6 +322,27 @@ final class PhrRemindersTest extends TestCase
         $this->assertSame(0, PhrReminderState::query()->count());
     }
 
+    public function test_a_decision_on_a_fill_moved_to_another_medication_since_it_was_read_is_refused(): void
+    {
+        $medication = $this->medication('Synthetic Before The Move');
+        $other = $this->medication('Synthetic After The Move');
+        $fill = $this->fill($medication, '2026-11-05', 30);
+        // Another request relinks the fill (as the fill form does) right after this one first
+        // reads it, before it takes its locks: the medication it would lock is the old one.
+        $done = false;
+        PhrMedicationFill::retrieved(static function (Model $model) use (&$done, $fill, $other): void {
+            if ($done || (int) $model->getKey() !== $fill->id) {
+                return;
+            }
+            $done = true;
+            PhrMedicationFill::query()->whereKey($fill->id)->update(['medication_id' => $other->id]);
+        });
+
+        $this->actingAs($this->owner)->putJson($this->url('refill-'.$fill->id), ['status' => 'dismissed'])->assertNotFound();
+        $this->assertTrue($done);
+        $this->assertSame(0, PhrReminderState::query()->count());
+    }
+
     public function test_deleting_the_patient_removes_its_decisions(): void
     {
         $fill = $this->fill($this->medication('Synthetic Cascade'), '2026-11-05', 30);

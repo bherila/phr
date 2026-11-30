@@ -178,6 +178,24 @@ final class PhrPatientAccessEventTest extends TestCase
         $this->assertSame([[$this->viewer->id, 'viewed', 'respiratory-events', null]], $this->events());
     }
 
+    public function test_a_shared_users_upcoming_items_are_one_view(): void
+    {
+        $base = "/api/phr/patients/{$this->patient->id}";
+
+        $this->actingAs($this->viewer)->getJson("{$base}/reminders")->assertOk();
+        $this->getJson("{$base}/reminders?include_hidden=1")->assertOk();
+        $this->assertSame([[$this->viewer->id, 'viewed', 'reminders', null]], $this->events());
+
+        // The Summary page preloads them, and that read is recorded too: within the window it
+        // is the same view, past it a new one.
+        $this->get("/phr/patient/{$this->patient->id}")->assertOk();
+        $this->assertSame(1, PhrPatientAccessEvent::query()->where('resource_type', 'reminders')->count());
+        $this->travel(11)->minutes();
+        $html = (string) $this->get("/phr/patient/{$this->patient->id}")->assertOk()->getContent();
+        $this->assertStringContainsString("{$base}/reminders", $html);
+        $this->assertSame(2, PhrPatientAccessEvent::query()->where('resource_type', 'reminders')->count());
+    }
+
     public function test_a_page_opened_directly_records_the_reads_it_preloads(): void
     {
         $allergy = PhrAllergy::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'substance' => 'Synthetic pollen']);
