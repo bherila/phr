@@ -12,6 +12,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use JsonSerializable;
 use LogicException;
+use Tests\Support\Database\QuotedSql;
 use Tests\Support\EhiProjectionFixtures;
 use Tests\TestCase;
 
@@ -38,13 +39,23 @@ final class EhiNewProposalWriterTest extends TestCase
             // Trigger-created rows force gaps; reversed reads prohibit positional ID mapping.
             DB::unprepared("CREATE TRIGGER synthetic_proposal_gaps AFTER INSERT ON phr_ehi_proposals WHEN NEW.mapping != 'synthetic-gap' BEGIN INSERT INTO phr_ehi_proposals (patient_id, package_id, mapping, mapping_version, subject_key, revision_digest, kind, preview_digest) VALUES (NEW.patient_id, NEW.package_id, 'synthetic-gap', NEW.mapping_version, NEW.subject_key, NEW.revision_digest, NEW.kind, NEW.preview_digest); END");
             DB::statement('PRAGMA reverse_unordered_selects = ON');
+        } elseif (DB::connection()->getDriverName() === 'mariadb') {
+            // So can MariaDB's AUTO_INCREMENT. A session setting, not DDL, so the
+            // test's enclosing transaction stays open; it is reset below.
+            DB::statement('SET SESSION auto_increment_increment = 2');
         } else {
             // PostgreSQL sequences can likewise generate nonconsecutive IDs.
             // ALTER SEQUENCE rolls back with the test's enclosing transaction.
             DB::statement('ALTER SEQUENCE phr_ehi_proposals_id_seq INCREMENT BY 2');
         }
         $rows = [$this->row('a', array_reverse($revisions)), $this->row('b', [$revisions[0]])];
-        DB::transaction(fn () => (new EhiNewProposalWriter)->insert($patientId, $packageId, 9, $rows));
+        try {
+            DB::transaction(fn () => (new EhiNewProposalWriter)->insert($patientId, $packageId, 9, $rows));
+        } finally {
+            if (DB::connection()->getDriverName() === 'mariadb') {
+                DB::statement('SET SESSION auto_increment_increment = 1');
+            }
+        }
         $proposals = PhrEhiProposal::query()->where('mapping', 'synthetic-writer')->orderBy('id')->get();
         self::assertCount(2, $proposals);
         self::assertSame(2, $proposals[1]->id - $proposals[0]->id);
@@ -81,10 +92,10 @@ final class EhiNewProposalWriterTest extends TestCase
             if (! $measuring) {
                 return;
             }
-            if (str_starts_with($query->sql, 'insert into "phr_ehi_proposal_revisions"')) {
+            if (str_starts_with(QuotedSql::of($query->sql), 'insert into "phr_ehi_proposal_revisions"')) {
                 $inserts[] = count($query->bindings) / 6;
             }
-            if (str_starts_with($query->sql, 'delete from "phr_ehi_proposal_revisions"')) {
+            if (str_starts_with(QuotedSql::of($query->sql), 'delete from "phr_ehi_proposal_revisions"')) {
                 $deletes++;
             }
         });
@@ -122,9 +133,9 @@ final class EhiNewProposalWriterTest extends TestCase
             if (! $measuring) {
                 return;
             }
-            if (str_starts_with($query->sql, 'insert into "phr_ehi_proposals"')) {
+            if (str_starts_with(QuotedSql::of($query->sql), 'insert into "phr_ehi_proposals"')) {
                 $inserts[] = count($query->bindings) / 14;
-            } elseif (str_starts_with($query->sql, 'select ') && str_contains($query->sql, 'from "phr_ehi_proposals"')) {
+            } elseif (str_starts_with(QuotedSql::of($query->sql), 'select ') && str_contains(QuotedSql::of($query->sql), 'from "phr_ehi_proposals"')) {
                 $readbacks[] = $query;
             }
         });
@@ -133,10 +144,10 @@ final class EhiNewProposalWriterTest extends TestCase
         self::assertSame([200, 200, 1], $inserts);
         self::assertCount(3, $readbacks);
         foreach ($readbacks as $query) {
-            self::assertStringContainsString('"patient_id" = ?', $query->sql);
-            self::assertStringContainsString('"package_id" = ?', $query->sql);
-            self::assertStringContainsString('"mapping" = ?', $query->sql);
-            self::assertStringContainsString('"mapping_version" = ?', $query->sql);
+            self::assertStringContainsString('"patient_id" = ?', QuotedSql::of($query->sql));
+            self::assertStringContainsString('"package_id" = ?', QuotedSql::of($query->sql));
+            self::assertStringContainsString('"mapping" = ?', QuotedSql::of($query->sql));
+            self::assertStringContainsString('"mapping_version" = ?', QuotedSql::of($query->sql));
             self::assertSame([$patientId, $packageId, 'synthetic-writer', 'v1'], array_slice($query->bindings, 0, 4));
             self::assertLessThanOrEqual(204, count($query->bindings));
         }
@@ -165,7 +176,7 @@ final class EhiNewProposalWriterTest extends TestCase
         $inserts = [];
         $measuring = true;
         DB::listen(static function (QueryExecuted $query) use (&$inserts, &$measuring): void {
-            if ($measuring && str_starts_with($query->sql, 'insert into "phr_ehi_proposals"')) {
+            if ($measuring && str_starts_with(QuotedSql::of($query->sql), 'insert into "phr_ehi_proposals"')) {
                 $inserts[] = count($query->bindings);
             }
         });
@@ -174,9 +185,9 @@ final class EhiNewProposalWriterTest extends TestCase
         self::assertCount(2, $inserts);
         self::assertSame($inserts[0], $inserts[1]);
         $subjects = PhrEhiProposal::query()->orderBy('id')->pluck('subject_key')->all();
-        if (DB::connection()->getDriverName() === 'pgsql') {
-            // PostgreSQL CHAR pads short keys; creation must still succeed via
-            // actual generated IDs rather than a keyed batch readback.
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            // PostgreSQL CHAR pads short keys and MariaDB's drops trailing spaces; creation
+            // must still succeed via actual generated IDs rather than a keyed batch readback.
             self::assertSame(['short', 'short with space'], array_map('rtrim', $subjects));
         } else {
             self::assertSame(['short', 'short with space '], $subjects);

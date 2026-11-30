@@ -28,12 +28,15 @@ use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
 use App\Services\PHR\NativeBackup\PhrNativeTableCompatibility;
 use App\Support\PHR\PhrReviewStatus;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use PDOException;
+use Tests\Support\Database\QuotedSql;
 use Tests\Support\EhiClinicalPackage;
 use Tests\Support\EhiIntakeFixtures;
 use Tests\TestCase;
@@ -416,12 +419,14 @@ class EhiEndToEndTest extends TestCase
         $objects = Storage::disk(PhrDocument::STORAGE_DISK)->allFiles();
         $rtfBlob = $this->blobFor($package, EhiClinicalPackage::RTF_MEMBER);
 
-        // The mapping copies the file, then the evidence-link insert fails.
-        if (DB::connection()->getDriverName() === 'pgsql') {
-            DB::unprepared("CREATE FUNCTION synthetic_link_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic link failure'; END; $$; CREATE TRIGGER synthetic_link_failure BEFORE INSERT ON phr_ehi_record_links FOR EACH ROW EXECUTE FUNCTION synthetic_link_failure()");
-        } else {
-            DB::statement("CREATE TRIGGER synthetic_link_failure BEFORE INSERT ON phr_ehi_record_links BEGIN SELECT RAISE(ABORT, 'synthetic link failure'); END");
-        }
+        // The mapping copies the file, then the evidence-link insert fails. A listener rather
+        // than a trigger: MariaDB commits DDL, which would end the test's transaction.
+        $failLinks = true;
+        DB::listen(static function (QueryExecuted $query) use (&$failLinks): void {
+            if ($failLinks && preg_match('/^insert (or ignore |ignore )?into "phr_ehi_record_links"/', QuotedSql::of($query->sql)) === 1) {
+                throw new QueryException($query->connectionName, $query->sql, $query->bindings, new PDOException('synthetic link failure'));
+            }
+        });
         foreach (['88002', '88001'] as $noteId) {
             $proposal = $this->note($package, $noteId);
             try {
@@ -440,7 +445,7 @@ class EhiEndToEndTest extends TestCase
         self::assertTrue($existing->refresh()->exists);
 
         // Once the failure is gone the same proposal applies and its copy stays.
-        DB::unprepared(DB::connection()->getDriverName() === 'pgsql' ? 'DROP TRIGGER synthetic_link_failure ON phr_ehi_record_links' : 'DROP TRIGGER synthetic_link_failure');
+        $failLinks = false;
         $proposal = $this->note($package, '88002');
         $service->review($proposal, PhrEhiProposal::DECISION_ACCEPT, $owner->id, $proposal->preview_digest);
         $document = PhrDocument::query()->where('external_id', 'NOTE:88002')->sole();

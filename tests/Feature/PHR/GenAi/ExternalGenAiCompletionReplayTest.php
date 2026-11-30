@@ -338,8 +338,8 @@ final class ExternalGenAiCompletionReplayTest extends TestCase
         foreach (['completion_principal', 'completion_hash', 'completion_receipt_id'] as $field) {
             $original = $request->getAttribute($field);
             foreach ([null, ''] as $missing) {
-                if ($missing === '' && $field === 'completion_receipt_id' && DB::connection()->getDriverName() === 'pgsql') {
-                    continue; // A uuid column cannot hold an empty string.
+                if ($missing === '' && $field === 'completion_receipt_id' && in_array(DB::connection()->getDriverName(), ['pgsql', 'mariadb'], true)) {
+                    continue; // A PostgreSQL or MariaDB uuid column cannot hold an empty string.
                 }
                 $request->forceFill([$field => $missing])->save();
                 try {

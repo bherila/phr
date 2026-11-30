@@ -5,6 +5,7 @@ namespace Tests\Feature\PHR;
 use App\Jobs\PHR\CleanupDeletedPhrPatientArtifactsJob;
 use App\Models\PhrDicomUpload;
 use App\Models\PhrDocument;
+use App\Models\PhrDocumentRelation;
 use App\Models\PhrEhiBlob;
 use App\Models\PhrEhiPackage;
 use App\Models\PhrExport;
@@ -112,6 +113,26 @@ class PhrPatientDeletionTest extends TestCase
             'confirmation' => 'DELETE',
             'preview_digest' => $digest,
         ])->assertAccepted()->assertJsonPath('deletion.id', $deletionId);
+    }
+
+    /** On MariaDB the cascade alone refuses this patient: see PhrPatientDeletionService::delete(). */
+    public function test_a_patient_with_an_addendum_link_between_its_documents_is_deleted(): void
+    {
+        Queue::fake();
+        Storage::fake('phr_documents');
+        [$owner, $patient] = $this->ownerAndPatient();
+        $note = $this->document($owner, $patient, "patients/{$patient->id}/documents/synthetic/note.pdf", 'synthetic note');
+        $addendum = $this->document($owner, $patient, "patients/{$patient->id}/documents/synthetic/addendum.pdf", 'synthetic addendum');
+        PhrDocumentRelation::query()->create(['patient_id' => $patient->id, 'document_id' => $addendum->id, 'related_document_id' => $note->id, 'relation' => 'appends']);
+
+        $digest = (string) $this->actingAs($owner)->getJson("/api/phr/data-hub/patients/{$patient->id}/deletion-preview")
+            ->assertOk()->assertJsonPath('deletion_preview.record_counts.phr_document_relations', 1)->json('deletion_preview.preview_digest');
+        $this->actingAs($owner)->deleteJson("/api/phr/patients/{$patient->id}", ['confirmation' => 'DELETE', 'preview_digest' => $digest])
+            ->assertAccepted();
+
+        $this->assertDatabaseMissing('phr_patients', ['id' => $patient->id]);
+        $this->assertDatabaseMissing('phr_documents', ['patient_id' => $patient->id]);
+        $this->assertDatabaseMissing('phr_document_relations', ['patient_id' => $patient->id]);
     }
 
     public function test_preview_and_delete_are_owner_only_and_confirmation_validates_after_authorization(): void

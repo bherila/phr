@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\HttpFoundation\Response;
+use Tests\Support\Database\QuotedSql;
 use Tests\Support\PhrCcdaSyntheticDocument;
 use Tests\TestCase;
 
@@ -120,7 +121,7 @@ class PhrStructuredImportRoutesTest extends TestCase
             $events[] = 'begin';
         });
         DB::listen(function (QueryExecuted $query) use (&$events): void {
-            $sql = strtolower($query->sql);
+            $sql = strtolower(QuotedSql::of($query->sql));
             if (str_starts_with($sql, 'select') && str_contains($sql, 'from "phr_patients"') && str_contains($sql, 'limit 1')) {
                 $events[] = 'patient';
             } elseif (str_starts_with($sql, 'insert into "phr_conditions"')) {

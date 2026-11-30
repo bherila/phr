@@ -106,16 +106,17 @@ final class PhrPatientBootstrapTest extends TestCase
     public function test_exact_encoded_byte_limit_and_one_over_select_bootstrap_or_fallback(): void
     {
         $user = $this->createUser();
-        $patient = $this->patient($user, 'Synthetic profile', '');
+        // Three profiles share the padding: a MariaDB TEXT column holds at most 64 KiB.
+        $patients = array_map(fn (int $n): PhrPatient => $this->patient($user, "Synthetic profile {$n}", ''), [1, 2, 3]);
         $this->actingAs($user);
         $payload = $this->getJson('/api/phr/patients')->assertOk()->json();
         $padding = PhrPatientListService::BOOTSTRAP_MAX_BYTES - strlen(Js::encode($payload, JSON_UNESCAPED_SLASHES));
-        $patient->update(['notes' => str_repeat('x', $padding)]);
+        $this->padNotes($patients, $padding);
         $seed = $this->initialData($this->get('/phr/patients')->assertOk())['phr']['patient_list'];
         $this->assertSame(PhrPatientListService::BOOTSTRAP_MAX_BYTES, strlen(Js::encode($seed, JSON_UNESCAPED_SLASHES)));
-        $patient->update(['notes' => str_repeat('x', $padding + 1)]);
+        $this->padNotes($patients, $padding + 1);
         $this->assertArrayNotHasKey('phr', $this->initialData($this->get('/phr/patients')->assertOk()));
-        $this->getJson('/api/phr/patients')->assertOk()->assertJsonPath('patients.0.notes', str_repeat('x', $padding + 1));
+        $this->getJson('/api/phr/patients')->assertOk()->assertJsonPath('patients.0.notes', $patients[0]->refresh()->notes);
     }
 
     public function test_oversized_raw_profiles_are_refused_before_hydration_and_invalid_utf8_is_omitted(): void
@@ -125,7 +126,11 @@ final class PhrPatientBootstrapTest extends TestCase
         }
 
         $user = $this->createUser();
-        $patient = $this->patient($user, 'Synthetic profile', "\0".str_repeat('x', 2 * PhrPatientListService::BOOTSTRAP_MAX_BYTES));
+        // Twice the cap in five profiles: a MariaDB TEXT column holds at most 64 KiB.
+        $patient = $this->patient($user, 'Synthetic profile', "\0".str_repeat('x', intdiv(2 * PhrPatientListService::BOOTSTRAP_MAX_BYTES, 5)));
+        foreach (range(2, 5) as $n) {
+            $this->patient($user, "Synthetic profile {$n}", str_repeat('x', intdiv(2 * PhrPatientListService::BOOTSTRAP_MAX_BYTES, 5)));
+        }
         $hydrated = 0;
         PhrPatient::retrieved(function () use (&$hydrated): void {
             $hydrated++;
@@ -133,8 +138,25 @@ final class PhrPatientBootstrapTest extends TestCase
         $this->actingAs($user);
         $this->assertArrayNotHasKey('phr', $this->initialData($this->get('/phr/patients')->assertOk()));
         $this->assertSame(0, $hydrated);
+        if (DB::connection()->getDriverName() === 'mariadb') {
+            return; // MariaDB, like PostgreSQL, refuses invalid UTF-8, so this profile cannot be stored.
+        }
+        PhrPatient::query()->where('owner_user_id', $user->id)->whereKeyNot($patient->id)->delete();
         $patient->update(['notes' => "Synthetic invalid \xB1"]);
         $this->assertArrayNotHasKey('phr', $this->initialData($this->get('/phr/patients')->assertOk()));
+    }
+
+    /**
+     * Spread $bytes of notes over the profiles, the first taking the remainder.
+     *
+     * @param  list<PhrPatient>  $patients
+     */
+    private function padNotes(array $patients, int $bytes): void
+    {
+        $share = intdiv($bytes, count($patients));
+        foreach ($patients as $index => $patient) {
+            $patient->update(['notes' => str_repeat('x', $index === 0 ? $bytes - $share * (count($patients) - 1) : $share)]);
+        }
     }
 
     private function patient(User $owner, string $name, ?string $notes = null): PhrPatient

@@ -179,18 +179,21 @@ final class PhrPreloadTest extends TestCase
 
     public function test_a_response_over_the_size_cap_is_left_to_the_network_and_the_rest_still_fit(): void
     {
-        PhrLabResult::query()->create([
-            'patient_id' => $this->patient->id,
-            'user_id' => $this->owner->id,
-            'test_name' => 'Synthetic panel',
-            'analyte' => 'Synthetic analyte',
-            'value' => '1',
-            'notes' => str_repeat('x', PhrPreloadBuilder::MAX_BYTES),
-        ]);
+        // The cap's worth of notes over eight results: a MariaDB TEXT column holds at most 64 KiB.
+        foreach (range(1, 8) as $n) {
+            PhrLabResult::query()->create([
+                'patient_id' => $this->patient->id,
+                'user_id' => $this->owner->id,
+                'test_name' => 'Synthetic panel',
+                'analyte' => "Synthetic analyte {$n}",
+                'value' => '1',
+                'notes' => str_repeat('x', intdiv(PhrPreloadBuilder::MAX_BYTES, 8)),
+            ]);
+        }
         $p = "/api/phr/patients/{$this->patient->id}";
 
         $this->assertSame(["{$p}/ehi/pending", "{$p}/review/summary"], array_keys($this->preload($this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}/labs")->assertOk())));
-        $this->actingAs($this->owner)->getJson("{$p}/lab-results")->assertOk()->assertJsonCount(1, 'lab_results');
+        $this->actingAs($this->owner)->getJson("{$p}/lab-results")->assertOk()->assertJsonCount(8, 'lab_results');
 
         $html = $this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}")->assertOk();
         $summary = $this->preload($html);

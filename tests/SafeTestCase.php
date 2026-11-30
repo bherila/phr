@@ -3,6 +3,7 @@
 namespace Tests;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -14,7 +15,8 @@ use RuntimeException;
  * configuration. It verifies the active database connection at setUp time rather than
  * relying solely on config values, ensuring no test can accidentally hit MySQL.
  *
- * PHR_TEST_DATABASE=pgsql instead allows a phr_test_* database on a local PostgreSQL server.
+ * PHR_TEST_DATABASE=pgsql or =mariadb instead allows a phr_test_* database on a local
+ * PostgreSQL or MariaDB server.
  *
  * Includes RefreshDatabase trait to run migrations before each test.
  */
@@ -35,7 +37,26 @@ abstract class SafeTestCase extends BaseTestCase
 
         $this->assertDatabaseIsSafeSqlite();
 
+        // MariaDB's AUTO_INCREMENT counters survive the rollback between tests too, as
+        // PostgreSQL's sequences do below. Each goes back to where the migrations left it.
+        // Resetting one is DDL, which commits, so it runs before this test's transaction opens.
+        $mariadb = DB::connection()->getDriverName() === 'mariadb';
+        $migrated = RefreshDatabaseState::$migrated;
+        if ($mariadb && $migrated) {
+            foreach (self::autoIncrements() as $table => $next) {
+                $baseline = self::$migratedAutoIncrements[$table] ?? 1;
+                if ($next > $baseline) {
+                    DB::statement('ALTER TABLE '.DB::connection()->getQueryGrammar()->wrapTable($table).' AUTO_INCREMENT = '.$baseline);
+                }
+            }
+        }
+
         $traits = parent::setUpTraits();
+
+        if ($mariadb && ! $migrated && RefreshDatabaseState::$migrated) {
+            // Just migrated, and nothing of this test's inserted yet.
+            self::$migratedAutoIncrements = self::autoIncrements();
+        }
 
         // PostgreSQL sequences survive the rollback between tests, and some tests rely
         // on ids starting at 1, as they do on a fresh SQLite database.
@@ -44,6 +65,20 @@ abstract class SafeTestCase extends BaseTestCase
         }
 
         return $traits;
+    }
+
+    /** @var array<string, int> each MariaDB table's next AUTO_INCREMENT once migrated */
+    private static array $migratedAutoIncrements = [];
+
+    /** @return array<string, int> */
+    private static function autoIncrements(): array
+    {
+        $counters = [];
+        foreach (DB::select('SELECT TABLE_NAME AS name, AUTO_INCREMENT AS next FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND AUTO_INCREMENT IS NOT NULL') as $table) {
+            $counters[(string) $table->name] = (int) $table->next;
+        }
+
+        return $counters;
     }
 
     /**
@@ -69,10 +104,12 @@ abstract class SafeTestCase extends BaseTestCase
         $database = $connection->getDatabaseName();
 
         if (
-            getenv('PHR_TEST_DATABASE') === 'pgsql'
-            && $driverName === 'pgsql'
+            in_array(getenv('PHR_TEST_DATABASE'), ['pgsql', 'mariadb'], true)
+            && $driverName === getenv('PHR_TEST_DATABASE')
             && str_starts_with((string) $database, 'phr_test_')
             && in_array($connection->getConfig('host'), ['127.0.0.1', '::1', 'localhost'], true)
+            // A MariaDB socket would be used instead of the host.
+            && (string) $connection->getConfig('unix_socket') === ''
         ) {
             return;
         }

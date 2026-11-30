@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Tests\Support\Database\QuotedSql;
 use Tests\TestCase;
 
 class ClinicalBatchReviewTest extends TestCase
@@ -145,7 +146,7 @@ class ClinicalBatchReviewTest extends TestCase
         DB::flushQueryLog();
         try {
             $this->actingAs($owner)->postJson($this->url($patient), ['review_status' => 'confirmed', 'items' => $items])->assertOk()->assertJsonCount(100, 'done')->assertJsonPath('failed', []);
-            $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_starts_with(strtolower($query['query']), 'select') && str_contains($query['query'], '"phr_medications"'));
+            $reads = array_filter(DB::getQueryLog(), static fn (array $query): bool => str_starts_with(strtolower($query['query']), 'select') && str_contains(QuotedSql::of($query['query']), '"phr_medications"'));
             self::assertCount(1, $reads);
             self::assertSame(100, $saved);
         } finally {
