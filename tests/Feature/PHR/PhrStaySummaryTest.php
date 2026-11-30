@@ -24,7 +24,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Mcp\Capability\Discovery\SchemaValidator;
+use Mcp\Server\Capability\Discovery\SchemaValidator;
 use Smalot\PdfParser\Parser;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\Concerns\ConfiguresPassportKeys;

@@ -3,7 +3,7 @@
 namespace App\Services\AgentApi\Client;
 
 use Bherila\McpLaravelBridge\Http\AgentApiTransportResponse;
-use Mcp\Exception\ToolCallException;
+use Mcp\Server\Exception\ToolCallException;
 
 /** Typed response boundary for import reads and mutations. */
 final readonly class AgentImportPayload

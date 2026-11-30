@@ -20,7 +20,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
-use Mcp\Capability\Discovery\SchemaValidator;
+use Mcp\Server\Capability\Discovery\SchemaValidator;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\Concerns\ConfiguresPassportKeys;
@@ -279,7 +279,7 @@ final class AgentMcpOutputSchemaTest extends TestCase
         $session = $this->initializeSession();
         $response = $this->mcpPost([
             'jsonrpc' => '2.0', 'id' => 3, 'method' => 'tools/call',
-            'params' => ['name' => 'patients.list', 'arguments' => []],
+            'params' => ['name' => 'patients.list', 'arguments' => (object) []],
         ], $session)->assertOk();
 
         $body = (string) $response->getContent();

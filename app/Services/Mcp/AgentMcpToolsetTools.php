@@ -3,9 +3,9 @@
 namespace App\Services\Mcp;
 
 use Bherila\McpLaravelBridge\Mcp\ToolDefinition;
-use Mcp\Exception\ClientException;
-use Mcp\Exception\ToolCallException;
 use Mcp\Schema\Notification\ToolListChangedNotification;
+use Mcp\Server\Exception\ClientException;
+use Mcp\Server\Exception\ToolCallException;
 use Mcp\Server\RequestContext;
 
 /**

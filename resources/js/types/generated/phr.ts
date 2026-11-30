@@ -1,29 +1,29 @@
 export type HealthLogData = {
-id: number;
-patient_id: number;
-user_id: number;
-created_by_user_id: number | null;
-name: string;
-kind: string;
-description: string | null;
-archived_at: string | null;
-entries_count: number;
-latest_entry_at: string | null;
-created_at: string | null;
-updated_at: string | null;
+readonly id: number,
+readonly patient_id: number,
+readonly user_id: number,
+readonly created_by_user_id: number | null,
+readonly name: string,
+readonly kind: string,
+readonly description: string | null,
+readonly archived_at: string | null,
+readonly entries_count: number,
+readonly latest_entry_at: string | null,
+readonly created_at: string | null,
+readonly updated_at: string | null,
 };
 export type HealthLogEntryData = {
-id: number;
-health_log_id: number;
-patient_id: number;
-user_id: number;
-recorded_by_user_id: number | null;
-occurred_at: string;
-title: string | null;
-notes: string | null;
-intensity: number | null;
-tags: Array<string>;
-details: Record<string, unknown> | null;
-created_at: string | null;
-updated_at: string | null;
+readonly id: number,
+readonly health_log_id: number,
+readonly patient_id: number,
+readonly user_id: number,
+readonly recorded_by_user_id: number | null,
+readonly occurred_at: string,
+readonly title: string | null,
+readonly notes: string | null,
+readonly intensity: number | null,
+readonly tags: Array<string>,
+readonly details: Record<string, unknown> | null,
+readonly created_at: string | null,
+readonly updated_at: string | null,
 };

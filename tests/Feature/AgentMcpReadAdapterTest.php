@@ -18,14 +18,17 @@ use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\PhrRespiratoryEvent;
 use App\Models\User;
+use App\Services\Mcp\AgentMcpServerFactory;
 use App\Support\AgentApi\AgentApiScopes;
 use App\Support\AgentApi\AgentClinicalResourceCatalog;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use Bherila\McpLaravelBridge\Http\InternalAgentApiTransport;
+use Bherila\McpLaravelBridge\Mcp\CredentialSessionNamespace;
 use Bherila\McpLaravelBridge\Testing\McpHttpConformanceAssertions;
 use Illuminate\Contracts\Debug\ExceptionHandler;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Facades\Storage;
@@ -1142,6 +1145,56 @@ final class AgentMcpReadAdapterTest extends TestCase
         $this->assertStringNotContainsString($second->email, $response->getContent());
     }
 
+    /**
+     * Each protocol session serves only the credential that opened it. The cache
+     * namespace per credential is the first wall; the SDK's principal binding
+     * (CredentialSessionNamespace::principal(), passed by AgentMcpController) is the
+     * second, so a session that reaches another credential's namespace is still refused.
+     */
+    public function test_a_session_copied_into_another_credentials_namespace_is_still_refused(): void
+    {
+        $first = $this->user('mcp-session-copy-first@example.test');
+        Passport::actingAs($first, [AgentApiScopes::MCP_USE]);
+        $session = $this->initializeSession();
+        $list = ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list', 'params' => []];
+        $this->mcpPost($list, $session)->assertOk()->assertJsonStructure(['result' => ['tools']]);
+        $firstPrefix = $this->sessionPrefix($first);
+        $stored = Cache::get($firstPrefix.$session);
+        $this->assertNotNull($stored, 'The session is stored under its credential\'s prefix.');
+
+        $second = $this->user('mcp-session-copy-second@example.test');
+        Passport::actingAs($second, [AgentApiScopes::MCP_USE]);
+        $secondPrefix = $this->sessionPrefix($second);
+        $this->assertNotSame($firstPrefix, $secondPrefix);
+        Cache::put($secondPrefix.$session, $stored, 600);
+
+        $this->mcpPost($list, $session)->assertNotFound()->assertJsonMissingPath('result');
+    }
+
+    /**
+     * MCP removed batching in 2025-06-18 and mcp/sdk 0.10 refuses it on every revision.
+     * The bridge edge answers any JSON array body, a batch of one included, with 400 and
+     * -32600 before authentication, so nothing in it runs and no challenge is issued.
+     */
+    public function test_a_json_rpc_batch_is_refused_at_the_edge_before_authentication(): void
+    {
+        $this->postJson('/api/v1/mcp', [$this->initializeMessage()], ['Mcp-Protocol-Version' => '2025-06-18'])
+            ->assertStatus(400)
+            ->assertJsonPath('error.code', -32600)
+            ->assertJsonPath('id', null)
+            ->assertHeaderMissing('WWW-Authenticate');
+
+        $actor = $this->user('mcp-batch@example.test');
+        Passport::actingAs($actor, [AgentApiScopes::MCP_USE]);
+        $session = $this->initializeSession();
+        $list = ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'tools/list', 'params' => []];
+        $this->mcpPost([$list, [...$list, 'id' => 3]], $session, ['Mcp-Protocol-Version' => '2025-03-26'])
+            ->assertStatus(400)
+            ->assertJsonPath('error.code', -32600)
+            ->assertJsonMissingPath('result');
+        $this->mcpPost($list, $session)->assertOk()->assertJsonStructure(['result' => ['tools']]);
+    }
+
     public function test_transport_rejects_invalid_origins_protocol_versions_and_oversized_bodies(): void
     {
         $actor = $this->user('mcp-transport@example.test');
@@ -1295,6 +1348,14 @@ final class AgentMcpReadAdapterTest extends TestCase
         $path = ($message['method'] ?? null) === 'tools/list' ? '/api/v1/mcp?toolsets=all' : '/api/v1/mcp';
 
         return $this->postJson($path, $message, $headers);
+    }
+
+    private function sessionPrefix(User $user): string
+    {
+        $request = Request::create('/api/v1/mcp', 'POST');
+        $request->setUserResolver(static fn (): User => $user);
+
+        return CredentialSessionNamespace::prefix($request, AgentMcpServerFactory::SESSION_PREFIX);
     }
 
     private function user(string $email): User

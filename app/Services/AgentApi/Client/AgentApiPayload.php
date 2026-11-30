@@ -3,7 +3,7 @@
 namespace App\Services\AgentApi\Client;
 
 use Bherila\McpLaravelBridge\Http\AgentApiTransportResponse;
-use Mcp\Exception\ToolCallException;
+use Mcp\Server\Exception\ToolCallException;
 
 /**
  * Validated JSON-object boundary between the REST API and its adapters.

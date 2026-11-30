@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Services\Mcp\AgentMcpServerFactory;
 use Bherila\McpLaravelBridge\Http\SdkMiddlewareProfile;
 use Bherila\McpLaravelBridge\Http\StreamableHttpResponder;
+use Bherila\McpLaravelBridge\Mcp\CredentialSessionNamespace;
 use Illuminate\Http\Request;
-use Mcp\JsonRpc\MessageFactory;
 use Mcp\Schema\Enum\ProtocolVersion;
+use Mcp\Schema\Exception\InvalidInputMessageException;
 use Mcp\Schema\JsonRpc\Error;
+use Mcp\Schema\MessageFactory;
 use Mcp\Schema\Request\DiscoverRequest;
 use Mcp\Schema\Result\InitializeResult;
 use Mcp\Server\Wire\InboundClassifier;
@@ -40,9 +42,12 @@ final class AgentMcpController extends Controller
             if ($classification->modern) {
                 return response()->json(Error::forUnsupportedProtocolVersion($classification->claimedVersion ?? '', $supported), 400);
             }
-            $messages = MessageFactory::make(additional: [DiscoverRequest::class])->create($body);
-            $message = $messages[0] ?? null;
-            if (count($messages) !== 1 || ! $message instanceof DiscoverRequest) {
+            try {
+                $message = MessageFactory::make(additional: [DiscoverRequest::class])->create($body);
+            } catch (InvalidInputMessageException) {
+                $message = null;
+            }
+            if (! $message instanceof DiscoverRequest) {
                 return response()->json(Error::forInvalidRequest('Expected a server/discover request with a valid id.'), 400);
             }
 
@@ -70,6 +75,10 @@ final class AgentMcpController extends Controller
             server: $servers->make($request),
             middleware: SdkMiddlewareProfile::forHardenedLaravelEdge(),
             maxBodyBytes: (int) config('agent_api.mcp_max_body_bytes', 262_144),
+            // SDK 0.10 binds each protocol session to its opener; the credential
+            // hash is the same identity that already namespaces the session store,
+            // so another credential presenting the Mcp-Session-Id gets 404.
+            principal: CredentialSessionNamespace::principal($request),
         );
     }
 }

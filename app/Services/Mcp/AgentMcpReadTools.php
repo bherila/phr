@@ -5,7 +5,7 @@ namespace App\Services\Mcp;
 use App\Services\AgentApi\Client\AgentApiReadDao;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use App\Support\AgentApi\AgentTextWindow;
-use Mcp\Capability\Attribute\Schema;
+use Mcp\Server\Capability\Attribute\Schema;
 
 /** Thin MCP handlers over the typed REST DAO. */
 final class AgentMcpReadTools

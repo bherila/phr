@@ -9,29 +9,31 @@ use App\Support\Logging\McpSafeLogger;
 use Bherila\GenAiLaravel\Mcp\GenAiMcpToolCatalog;
 use Bherila\GenAiLaravel\Mcp\Tools\GenAiMcpTools;
 use Bherila\McpLaravelBridge\Mcp\CredentialSessionNamespace;
-use Bherila\McpLaravelBridge\Mcp\OriginalShapeSchemaValidator;
-use Bherila\McpLaravelBridge\Mcp\RequestArguments;
+use Bherila\McpLaravelBridge\Mcp\LocalOnlySchemaValidator;
 use Bherila\McpLaravelBridge\Mcp\ToolDefinition;
 use Bherila\McpLaravelBridge\Mcp\ValidatedCallToolHandler;
 use Illuminate\Contracts\Cache\Repository as CacheRepository;
 use Illuminate\Http\Request;
-use Mcp\Capability\Discovery\SchemaValidator;
-use Mcp\Capability\Registry;
-use Mcp\Capability\Registry\ReferenceHandler;
 use Mcp\Schema\Enum\ProtocolVersion;
 use Mcp\Schema\Implementation;
 use Mcp\Schema\ServerCapabilities;
 use Mcp\Schema\ToolAnnotations;
-use Mcp\Server;
 use Mcp\Server\Builder;
+use Mcp\Server\Capability\Discovery\SchemaValidator;
+use Mcp\Server\Capability\Registry;
+use Mcp\Server\Capability\Registry\ReferenceHandler;
 use Mcp\Server\Configuration;
 use Mcp\Server\Handler\Request\CallToolHandler;
 use Mcp\Server\Handler\Request\InitializeHandler;
+use Mcp\Server\Server;
 use Mcp\Server\Session\Psr16SessionStore;
 use Psr\Log\NullLogger;
 
 final class AgentMcpServerFactory
 {
+    /** The cache-key prefix of protocol sessions, before the credential's hash. */
+    public const string SESSION_PREFIX = 'phr_mcp_';
+
     public function __construct(
         private readonly CacheRepository $cache,
         private readonly AgentMcpToolCatalog $catalog,
@@ -40,7 +42,6 @@ final class AgentMcpServerFactory
         private readonly AgentMcpPrompts $prompts,
         private readonly AgentMcpInputSchemaFactory $schemas,
         private readonly AgentMcpOutputSchemaFactory $outputSchemas,
-        private readonly RequestArguments $requestArguments,
         private readonly GenAiMcpToolCatalog $genAiCatalog,
         private readonly GenAiMcpTools $genAiTools,
         private readonly AgentOperations $operations,
@@ -158,10 +159,12 @@ final class AgentMcpServerFactory
         $builder->setPaginationLimit(100)
             // Sessions contain protocol negotiation state, never tool arguments or
             // results. A token-derived cache namespace prevents possession of a
-            // session UUID from crossing OAuth-token boundaries.
+            // session UUID from crossing OAuth-token boundaries, and
+            // AgentMcpController binds each session to the credential that
+            // opened it (the SDK's session principal) as a second wall.
             ->setSession(new Psr16SessionStore(
                 cache: $this->cache,
-                prefix: CredentialSessionNamespace::prefix($request, 'phr_mcp_'),
+                prefix: CredentialSessionNamespace::prefix($request, self::SESSION_PREFIX),
                 ttl: (int) config('agent_api.mcp_session_ttl_seconds', 1800),
             ))
             // The SDK's debug logger includes tool arguments and results. A null
@@ -170,19 +173,19 @@ final class AgentMcpServerFactory
             ->setContainer(app())
             ->setRegistry($registry)
             ->setReferenceHandler($referenceHandler)
-            // Register first so the protocol selects the shape-aware validator
-            // before the SDK's default CallToolHandler.
+            // Register first so the protocol selects this handler, with the
+            // local-only input validator (SDK 0.10 validates tool input in its
+            // JSON shape), before the SDK's default CallToolHandler.
             ->addRequestHandler(new ValidatedCallToolHandler(
                 new CallToolHandler(
                     $registry,
                     $referenceHandler,
                     $logger,
-                    new OriginalShapeSchemaValidator($logger, $this->requestArguments),
+                    new LocalOnlySchemaValidator($logger),
                 ),
                 $registry,
-                // A plain validator: the shape-aware subclass consumes the queued
-                // wire arguments, which belong to input validation only. Null
-                // logger because the SDK logs data and schema on internal errors.
+                // Output validation. Null logger because the SDK logs data and
+                // schema on internal errors.
                 new SchemaValidator(logger: $logger),
                 $schemaIds,
                 $driftLogger,

@@ -54,6 +54,7 @@ use Laravel\Passport\Bridge\RefreshTokenRepository;
 use Laravel\Passport\Http\Controllers\ApproveAuthorizationController;
 use Laravel\Passport\Http\Controllers\AuthorizationController;
 use Laravel\Passport\Passport;
+use Spatie\LaravelTypeScriptTransformer\TypeScriptTransformerApplicationServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -62,6 +63,11 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        // The TypeScript generator is a dev dependency (typescript:transform).
+        if (class_exists(TypeScriptTransformerApplicationServiceProvider::class)) {
+            $this->app->register(TypeScriptTransformerServiceProvider::class);
+        }
+
         // Registration runs before package providers boot, so this prevents the
         // unused device-code routes and grant from being registered at all.
         Passport::$deviceCodeGrantEnabled = false;
