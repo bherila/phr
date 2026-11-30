@@ -11,6 +11,7 @@ use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\User;
+use App\Services\PHR\NativeBackup\PhrNativeBackupCatalog;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeRestorePresenter;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
@@ -23,6 +24,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Database\Events\TransactionBeginning;
 use Illuminate\Database\Events\TransactionCommitted;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -108,6 +110,174 @@ final class PhrDeletedRecordPurgeTest extends TestCase
             }
         }
         $this->assertSame([], $missing);
+    }
+
+    /**
+     * Every link a native backup carries to a record the purge removes is accounted for: the
+     * row goes with it (DEPENDENTS), holds it (HELD_BY), has a foreign key that clears or
+     * removes it, or is a source document the purge clears itself (SOURCE_DOCUMENT_TABLES,
+     * #489). None is left naming a row that is gone.
+     */
+    public function test_every_link_to_a_purged_table_is_removed_held_or_cleared(): void
+    {
+        $purged = array_map(PhrDeletedRecordPurger::table(...), PhrDeletedRecordPurger::ORDER);
+        $missing = [];
+        foreach (PhrNativeBackupCatalog::included() as $table => $definition) {
+            $keys = collect(Schema::getForeignKeys($table))->mapWithKeys(static fn (array $key): array => [(string) $key['columns'][0] => strtolower((string) $key['on_delete'])]);
+            foreach ($definition['relationships'] ?? [] as $column => $relationship) {
+                $target = $relationship['target'];
+                if ($relationship['kind'] !== 'record' || ! in_array($target, $purged, true)) {
+                    continue;
+                }
+                $pair = [$table, $column];
+                $accounted = in_array($pair, PhrDeletedRecordPurger::DEPENDENTS[$target] ?? [], true)
+                    || in_array($pair, PhrDeletedRecordPurger::HELD_BY[$target] ?? [], true)
+                    || in_array($keys[$column] ?? null, ['set null', 'cascade'], true)
+                    || ($target === 'phr_documents' && $column === 'source_document_id' && in_array($table, PhrDeletedRecordPurger::SOURCE_DOCUMENT_TABLES, true));
+                if (! $accounted) {
+                    $missing[] = "{$table}.{$column} -> {$target}";
+                }
+            }
+        }
+        $this->assertSame([], $missing);
+    }
+
+    /**
+     * Records read from a purged document (most source_document_id columns have no foreign
+     * key) lose the link rather than keep naming a row that is gone, and move, as an EOB
+     * always has; so does a document linked to it as an addendum (#489). A backup taken
+     * before the purge and one taken after it both restore without a conflict.
+     */
+    public function test_records_read_from_or_linked_to_a_purged_document_lose_the_link_and_move(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $condition = $this->record('conditions', null);
+        $medication = $this->record('medications', now()->subDays(3));
+        $fill = $this->record('medication-fills', null);
+        $addendum = $this->record('documents', null);
+        foreach (['phr_conditions' => $condition, 'phr_medications' => $medication, 'phr_medication_fills' => $fill] as $table => $id) {
+            DB::table($table)->where('id', $id)->update(['source_document_id' => $document]);
+        }
+        DB::table('phr_document_relations')->insert(['patient_id' => $this->patient->id, 'document_id' => $addendum, 'related_document_id' => $document, 'relation' => 'appends', 'created_at' => now(), 'updated_at' => now()]);
+        $before = $this->archiveCopy();
+        $this->travel(1)->hours();
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists());
+        foreach (['phr_conditions' => $condition, 'phr_medications' => $medication, 'phr_medication_fills' => $fill, 'phr_documents' => $addendum] as $table => $id) {
+            $row = DB::table($table)->where('id', $id)->first();
+            if ($table !== 'phr_documents') {
+                $this->assertNull($row->source_document_id, "{$table} no longer names the purged document.");
+            }
+            $this->assertSame(now()->toDateTimeString(), Carbon::parse($row->updated_at)->toDateTimeString(), "{$table} moves, so a syncing client reads it again.");
+            $this->assertTrue(DB::table('phr_purge_touches')->where(['record_table' => $table, 'record_id' => $id, 'purged_resource_type' => 'documents', 'purged_record_id' => $document])->exists());
+        }
+        $this->assertNull(DB::table('phr_document_relations')->where('document_id', $addendum)->value('related_document_id'));
+        $after = $this->archiveCopy();
+
+        foreach (['taken before the purge' => $before, 'taken after it' => $after] as $when => $archive) {
+            $attempt = $this->restoreArchive($archive);
+            foreach (['phr_conditions', 'phr_medications', 'phr_medication_fills', 'phr_document_relations'] as $table) {
+                $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables'][$table], "A backup {$when}: {$table}.");
+            }
+            $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_documents'], "A backup {$when}: the addendum.");
+        }
+        $this->assertNull(DB::table('phr_conditions')->where('id', $condition)->value('source_document_id'));
+    }
+
+    /**
+     * A record repointed to another document after the purge listed it, as an agent's update
+     * can without the patient lock, keeps its new source (#502 review): the purge checks the
+     * link again on the locked row and leaves a row that no longer names the purged document.
+     */
+    public function test_a_record_repointed_to_another_document_while_the_purge_runs_keeps_its_new_source(): void
+    {
+        $document = $this->record('documents', now()->subDays(31));
+        $other = $this->record('documents', null);
+        $condition = $this->record('conditions', null);
+        $kept = $this->record('conditions', null);
+        DB::table('phr_conditions')->whereIn('id', [$condition, $kept])->update(['source_document_id' => $document]);
+        $repointed = false;
+        DB::listen(static function (QueryExecuted $query) use (&$repointed, $condition, $other): void {
+            if (! $repointed && str_starts_with(self::unquoted($query->sql), 'select id from phr_conditions where patient_id = ? and source_document_id = ?')) {
+                $repointed = true;
+                DB::table('phr_conditions')->where('id', $condition)->update(['source_document_id' => $other]);
+            }
+        });
+        $this->travel(1)->hours();
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertTrue($repointed);
+        $this->assertSame($other, (int) DB::table('phr_conditions')->where('id', $condition)->value('source_document_id'));
+        $this->assertFalse(DB::table('phr_purge_touches')->where(['record_table' => 'phr_conditions', 'record_id' => $condition])->exists());
+        $this->assertNull(DB::table('phr_conditions')->where('id', $kept)->value('source_document_id'));
+        $this->assertTrue(DB::table('phr_purge_touches')->where(['record_table' => 'phr_conditions', 'record_id' => $kept])->exists());
+    }
+
+    /**
+     * A record whose purge fails is logged (#490), the first LOGGED_FAILURES_PER_RUN of a run
+     * one by one, with its type, id, patient and exception class, and a database error's
+     * SQLSTATE and driver code: never the exception's message, its SQL or its bindings. The
+     * rest are counted, and the count logged once. The summary and exit code are unchanged.
+     */
+    public function test_a_failed_purge_is_logged_without_its_message_and_failures_past_the_limit_are_counted(): void
+    {
+        $limit = PhrDeletedRecordPurger::LOGGED_FAILURES_PER_RUN;
+        $conditions = [];
+        for ($i = 0; $i < $limit + 2; $i++) {
+            $conditions[] = $id = $this->record('conditions', now()->subDays(31));
+            // A ledger row already there: the purge's own insert of it violates the unique key.
+            DB::table('phr_purged_records')->insert(['patient_id' => $this->patient->id, 'resource_type' => 'conditions', 'record_id' => $id, 'deleted_at' => now()->subDays(31), 'purged_at' => now()]);
+        }
+        $allergy = $this->record('allergies', now()->subDays(31));
+        DB::listen(static function (QueryExecuted $query): void {
+            if (str_starts_with(self::unquoted($query->sql), 'delete from phr_allergies')) {
+                throw new RuntimeException('Synthetic failure naming Synthetic Purge Patient and patients/1/documents/secret.bin');
+            }
+        });
+        $log = Log::spy();
+
+        $this->artisan('phr:deleted-records:purge')->expectsOutputToContain('failed='.($limit + 3))->assertFailed();
+
+        $failed = [];
+        $suppressed = [];
+        $log->shouldHaveReceived('warning')->withArgs(static function (string $message, array $context) use (&$failed, &$suppressed): bool {
+            match ($message) {
+                'phr.deleted_records.purge_failed' => $failed[] = $context,
+                'phr.deleted_records.purge_failures_suppressed' => $suppressed[] = $context,
+                default => null,
+            };
+
+            return true;
+        });
+        $this->assertCount($limit, $failed, 'The first failures of a run are logged one by one');
+        $this->assertSame([['logged' => $limit, 'suppressed' => 3]], $suppressed, 'and the rest once, as a count.');
+        // Conditions come before allergies in ORDER only by position; find each by type.
+        $byType = collect($failed)->groupBy('resource_type');
+        $condition = $byType['conditions']->first();
+        $this->assertSame(['resource_type', 'record_id', 'patient_id', 'exception', 'sqlstate', 'driver_code'], array_keys($condition));
+        $this->assertSame([$conditions[0], $this->patient->id, UniqueConstraintViolationException::class], [$condition['record_id'], $condition['patient_id'], $condition['exception']]);
+        $this->assertMatchesRegularExpression('/\A23[0-9A-Z]{3}\z/', (string) $condition['sqlstate'], 'An integrity constraint violation, on every driver.');
+        $this->assertTrue($condition['driver_code'] === null || is_int($condition['driver_code']) || is_string($condition['driver_code']));
+        foreach ($failed as $context) {
+            foreach ($context as $key => $value) {
+                $this->assertTrue($value === null || is_int($value) || in_array($key, ['resource_type', 'exception', 'sqlstate'], true), "{$key} is an id, a type or a code");
+            }
+        }
+        $logged = (string) json_encode([$failed, $suppressed]);
+        foreach (['insert', 'phr_purged_records', 'Synthetic', 'secret.bin', 'Purge Patient'] as $text) {
+            $this->assertStringNotContainsString($text, $logged, 'Neither the message, the SQL nor its bindings are logged.');
+        }
+        $this->assertTrue(DB::table('phr_allergies')->where('id', $allergy)->exists());
+        $summary = null;
+        $log->shouldHaveReceived('info')->withArgs(static function (string $message, array $context) use (&$summary): bool {
+            $summary = $message === 'phr.deleted_records.purge' ? $context : $summary;
+
+            return true;
+        });
+        $this->assertSame($limit + 3, $summary['failed'] ?? null);
     }
 
     public function test_records_deleted_31_days_ago_are_purged_and_29_day_old_and_standing_records_are_untouched(): void
@@ -647,6 +817,80 @@ final class PhrDeletedRecordPurgeTest extends TestCase
      * purge left it: the restore matches it one step back through the purge's moves, not
      * only at the start of the run (#481 review).
      */
+    /**
+     * A fill evidence row that names a claim line as well as a purged document stays, without
+     * the document (its key clears it). The fill still lost a document from
+     * evidence_document_ids, so it moves and appears in changes.list, and the move is on
+     * record, so a backup taken before the purge restores over it without a conflict (#496).
+     */
+    public function test_a_fill_whose_claim_line_evidence_names_a_purged_document_moves_and_restores(): void
+    {
+        $this->configurePassportKeys();
+        $fill = $this->record('medication-fills', null);
+        $eob = $this->record('eobs', null);
+        $line = DB::table('phr_eob_lines')->insertGetId(['eob_id' => $eob, 'patient_id' => $this->patient->id, 'line_number' => 1, 'procedure_code' => '99213']);
+        $document = $this->record('documents', now()->subDays(31));
+        $this->evidence($fill, ['document_id' => $document, 'eob_line_id' => $line, 'source_kind' => 'eob']);
+        $archive = $this->archiveCopy();
+        $client = Client::query()->create([
+            'name' => 'Synthetic Assistant', 'secret' => null, 'provider' => 'users',
+            'redirect_uris' => ['https://client.example.test/callback'], 'grant_types' => ['authorization_code', 'refresh_token'], 'revoked' => false,
+        ]);
+        Passport::actingAs($this->owner, [AgentApiScopes::CLINICAL_READ], 'api', $client);
+        $fillUrl = "/api/v1/patients/{$this->patient->id}/medication-fills/{$fill}";
+        $this->assertSame([$document], $this->getJson($fillUrl)->assertOk()->json('data.evidence_document_ids'));
+        $since = now()->subMinute()->toIso8601String();
+        $changes = fn (): array => $this->getJson("/api/v1/patients/{$this->patient->id}/changes?".http_build_query([
+            'resource_type' => ['medication-fills'], 'updated_after' => $since,
+        ]))->assertOk()->json('data');
+        $this->assertSame([], $changes());
+        $this->travel(1)->hours();
+
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $this->assertFalse(DB::table('phr_documents')->where('id', $document)->exists());
+        $kept = DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->get();
+        $this->assertCount(1, $kept, 'The row that names a claim line stays');
+        $this->assertSame([null, $line], [$kept[0]->document_id, (int) $kept[0]->eob_line_id], 'without the document.');
+        $this->assertSame(now()->toDateTimeString(), Carbon::parse(DB::table('phr_medication_fills')->where('id', $fill)->value('updated_at'))->toDateTimeString());
+        $this->assertTrue(DB::table('phr_purge_touches')->where(['record_table' => 'phr_medication_fills', 'record_id' => $fill, 'purged_record_id' => $document])->exists());
+        $this->assertSame([[$fill, 'upsert']], array_map(static fn (array $change): array => [$change['id'], $change['change_type']], $changes()));
+        $this->assertSame([], $this->getJson($fillUrl)->assertOk()->json('data.evidence_document_ids'));
+
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fills']);
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_medication_fill_evidence']);
+        $this->assertSame(1, $attempt->plan_counts_json['purged'], 'The purged document is not recreated.');
+        $this->assertNull(DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->value('document_id'));
+    }
+
+    /**
+     * An addendum link a person repointed, after the backup, to a document no backup has
+     * seen yet cannot be the archived link: the restore reports it as a conflict, and only as
+     * one, rather than as current data missing its identity (#496). Only the link is blocked.
+     */
+    public function test_an_addendum_repointed_to_a_newer_document_is_reported_only_as_a_conflict(): void
+    {
+        $original = $this->record('documents', null);
+        $addendum = $this->record('documents', null);
+        $other = $this->record('documents', null);
+        DB::table('phr_document_relations')->insert(['patient_id' => $this->patient->id, 'document_id' => $addendum, 'related_document_id' => $original, 'relation' => 'appends', 'created_at' => now(), 'updated_at' => now()]);
+        DB::table('phr_document_relations')->insert(['patient_id' => $this->patient->id, 'document_id' => $other, 'related_document_id' => $original, 'relation' => 'appends', 'created_at' => now(), 'updated_at' => now()]);
+        $archive = $this->archiveCopy();
+        $this->travel(1)->hours();
+        $newer = $this->record('documents', null);
+        DB::table('phr_document_relations')->where('document_id', $addendum)->update(['related_document_id' => $newer, 'updated_at' => now()]);
+
+        $service = app(PhrNativeRestoreService::class);
+        $attempt = $service->preview($service->createPreview(new UploadedFile($archive, 'synthetic-native.zip', 'application/zip', null, true), (int) $this->owner->id, false));
+        @unlink($archive);
+
+        $this->assertSame(['record_conflict'], $attempt->plan_counts_json['blockers']);
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 1], $attempt->plan_counts_json['tables']['phr_document_relations'], 'Only the repointed link is blocked.');
+        $this->assertSame(['create' => 0, 'skip' => 3, 'block' => 0], $attempt->plan_counts_json['tables']['phr_documents']);
+    }
+
     public function test_a_backup_taken_between_two_purges_restores_over_a_fill_both_moved(): void
     {
         $fill = $this->record('medication-fills', null);

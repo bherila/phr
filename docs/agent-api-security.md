@@ -419,14 +419,21 @@ turns it off.
   start while one of that patient's records is being purged.
 - A record is held while removing it would remove or change a record that stands or was
   deleted within the window: a medication a transition or a fill names, a visit a
-  transition names, a log with such an entry. Pointers from standing records (an EOB's
-  source document, an addendum's original, a fill evidence row's related fill) are cleared
-  by their foreign keys, as for any hard delete, and an EOB whose source document goes moves
-  its `updated_at` so a syncing client sees it. So does a standing fill that listed a
-  purged document among its `evidence_document_ids` (#478): it appears in `changes.list`
-  and `updated_after` again, without the document.
+  transition names, a log with such an entry. Pointers from standing records (an addendum's
+  original, a fill evidence row's related fill) are cleared by their foreign keys, as for
+  any hard delete, and a record's source document (`source_document_id`, which on most
+  types has no foreign key) by the purge itself, so no record is left naming one that is
+  gone (#489). A record whose source document goes moves its `updated_at` so a syncing
+  client sees it, and so does a document whose addendum original goes. So does a standing
+  fill that listed a purged document among its `evidence_document_ids` (#478): it appears
+  in `changes.list` and `updated_after` again, without the document. That holds as well
+  when the evidence row also names a claim line, and so stays without the document (#496).
 - At most `PHR_DELETED_RECORD_PURGE_MAX_PER_RUN` (2000) records go per run. Each run logs
   counts per type (due, purged, held, waiting for a restore, failed) and nothing else.
+  A record whose purge fails is logged too (#490): its type, id and patient id, the
+  exception's class and, for a database error, its SQLSTATE and driver code, never the
+  exception's message or the query's bindings. The first 20 of a run are logged one by
+  one; the rest are counted and the count is logged once at the end of the run.
 - A purged record leaves a row in `phr_purged_records` (patient, type, id, when it was
   deleted and purged). `records.restore` and the History page refuse it with 409 and reason
   `purged`, and so they do a record that is due but not yet reached. The Deleted records
@@ -442,11 +449,13 @@ turns it off.
   looks each archived record's native identity up in `phr_purged_records`, leaves out a
   purged one and the rows that existed only for it (a log's entries, a claim's lines, a
   document's file and links), restores an optional link to it as none, and reports how many
-  it left out (`purged_count`, a count only). A standing row the purge moved (an EOB whose
-  source document it purged, a fill whose document evidence it purged) is recorded in
+  it left out (`purged_count`, a count only). A standing row the purge moved (a record
+  whose source document it purged, a document whose addendum original it purged, a fill
+  whose document evidence it purged) is recorded in
   `phr_purge_touches` with its `updated_at` before and after (#480), so the plan compares it
   as it was before the purge and an older backup restores over it without a conflict; a
-  fill's evidence row from a purged document is not brought back. Only that `updated_at`
+  fill's evidence row from a purged document is not brought back, and one that stayed
+  for its claim line is restored without the document. Only that `updated_at`
   is discounted, and only while the row still has the value the purge wrote: an edit before
   or after the purge, or a source a person removed, still conflicts. A record the archive holds deleted and that
   is now past the window but not yet purged is restored deleted, and the restore purges that
