@@ -635,6 +635,11 @@
             "clinical:read"
         ]
     },
+    "reminders.list": {
+        "scopes": [
+            "clinical:read"
+        ]
+    },
     "renew_genai_lease": {
         "scopes": [
             "genai:work"

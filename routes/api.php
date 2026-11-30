@@ -30,6 +30,7 @@ use App\Http\Controllers\Api\V1\AgentPatientController;
 use App\Http\Controllers\Api\V1\AgentReconciliationController;
 use App\Http\Controllers\Api\V1\AgentRecordRestoreController;
 use App\Http\Controllers\Api\V1\AgentRecordSearchController;
+use App\Http\Controllers\Api\V1\AgentReminderController;
 use App\Http\Controllers\Api\V1\AgentRespiratoryEventController;
 use App\Http\Controllers\Api\V1\AgentTokenController;
 use App\Http\Controllers\PHR\AllergyController as PHRAllergyController;
@@ -67,6 +68,7 @@ use App\Http\Controllers\PHR\PhrReviewController;
 use App\Http\Controllers\PHR\PhrStructuredImportController;
 use App\Http\Controllers\PHR\ProcedureController as PHRProcedureController;
 use App\Http\Controllers\PHR\RecordHistoryController as PHRRecordHistoryController;
+use App\Http\Controllers\PHR\ReminderController as PHRReminderController;
 use App\Http\Controllers\PHR\RespiratoryEventController as PHRRespiratoryEventController;
 use App\Http\Controllers\PHR\SinusEnrollmentController as PHRSinusEnrollmentController;
 use App\Http\Controllers\PHR\SinusSettingsController as PHRSinusSettingsController;
@@ -79,6 +81,7 @@ use App\Http\Middleware\ExpectAnyOAuthResource;
 use App\Http\Middleware\GenAiRestHttpSecurityMiddleware;
 use App\Http\Middleware\PreventAgentApiResponseCaching;
 use App\Services\PHR\Encounters\PhrEncounterLinks;
+use App\Services\PHR\Reminders\PhrReminderService;
 use App\Support\AgentApi\AgentClinicalResourceCatalog;
 use App\Support\AgentApi\AgentRecordSearchCatalog;
 use Bherila\GenAiLaravel\Mcp\Http\AttachmentController as GenAiAttachmentController;
@@ -193,6 +196,10 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
             ->whereNumber('patient')
             ->middleware('throttle:agent-api');
         Route::operation('changes.list', [AgentRecordSearchController::class, 'changes'])
+            ->whereNumber('patient')
+            ->middleware('throttle:agent-api');
+        // What is coming up (#491), computed from the record; read-only.
+        Route::operation('reminders.list', [AgentReminderController::class, 'index'])
             ->whereNumber('patient')
             ->middleware('throttle:agent-api');
         // Undo a delete (#468), under the delete scope of the record's type.
@@ -507,6 +514,13 @@ Route::middleware(['web', 'auth'])
         Route::get('/patients/{patient}/access-events', [PHRRecordHistoryController::class, 'access'])->whereNumber('patient')->name('patients.access-events.index');
         Route::post('/patients/{patient}/deleted-records/{type}/{record}/restore', [PHRRecordHistoryController::class, 'restore'])
             ->whereNumber(['patient', 'record'])->whereIn('type', AgentRecordSearchCatalog::ids())->name('patients.deleted-records.restore');
+        // The Summary page's Upcoming panel (#491): items computed from the record, and a
+        // person's snooze or dismissal of one, by its stable key.
+        Route::get('/patients/{patient}/reminders', [PHRReminderController::class, 'index'])->whereNumber('patient')->name('patients.reminders.index');
+        Route::put('/patients/{patient}/reminders/{key}', [PHRReminderController::class, 'update'])
+            ->whereNumber('patient')->where('key', PhrReminderService::KEY_PATTERN)->name('patients.reminders.update');
+        Route::delete('/patients/{patient}/reminders/{key}', [PHRReminderController::class, 'destroy'])
+            ->whereNumber('patient')->where('key', PhrReminderService::KEY_PATTERN)->name('patients.reminders.destroy');
         Route::post('/patients/{patient}/review/records', [PhrReviewController::class, 'decideRecords'])->whereNumber('patient')->name('patients.review.records');
         Route::patch('/patients/{patient}', [PHRPatientController::class, 'update'])->whereNumber('patient')->name('patients.update');
         Route::delete('/patients/{patient}', [PHRPatientController::class, 'destroy'])->whereNumber('patient')->name('patients.destroy');

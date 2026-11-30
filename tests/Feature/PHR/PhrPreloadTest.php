@@ -48,8 +48,8 @@ final class PhrPreloadTest extends TestCase
         $lists = ["{$p}/office-visits", "{$p}/procedures", "{$p}/immunizations", "{$p}/ehi/pending"];
         $summary = "{$p}/review/summary";
         $expected = [
-            '' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports"],
-            '/summary' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports"],
+            '' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/reminders"],
+            '/summary' => [$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/reminders"],
             '/review' => ["{$p}/review"],
             // The first log's entries follow from the preloaded list, so they come last.
             '/health-log' => ["{$p}/health-logs", $summary, "{$p}/health-logs/{$this->ids['log']}/entries"],
@@ -118,7 +118,7 @@ final class PhrPreloadTest extends TestCase
         foreach ([$manager, $viewer] as $actor) {
             $summary = $this->preload($this->actingAs($actor)->get("/phr/patient/{$this->patient->id}")->assertOk());
             // Exports belong to the actual owner: the API refuses them here, so nothing is inlined.
-            $this->assertSame([$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/review/summary"], array_keys($summary));
+            $this->assertSame([$p, "{$p}/lab-results", "{$p}/vitals", "{$p}/dicom/studies", "{$p}/reminders", "{$p}/review/summary"], array_keys($summary));
             $this->assertPreloadIsTheApiResponse($actor, $summary);
             $this->assertSame($actor === $manager, $summary[$p]->patient->can_manage);
             $this->assertSame($actor === $manager, $summary["{$p}/review/summary"]->can_manage);
@@ -197,7 +197,7 @@ final class PhrPreloadTest extends TestCase
 
         $html = $this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}")->assertOk();
         $summary = $this->preload($html);
-        $this->assertSame([$p, "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/review/summary"], array_keys($summary));
+        $this->assertSame([$p, "{$p}/vitals", "{$p}/dicom/studies", "{$p}/exports", "{$p}/reminders", "{$p}/review/summary"], array_keys($summary));
         preg_match('/id="phr-preload">(.*?)<\/script>/s', (string) $html->getContent(), $match);
         $this->assertLessThanOrEqual(PhrPreloadBuilder::MAX_BYTES, strlen($match[1]));
     }

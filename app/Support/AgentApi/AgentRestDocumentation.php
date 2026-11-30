@@ -2369,6 +2369,33 @@ final class AgentRestDocumentation
                     '429' => 'RateLimited',
                 ],
             ],
+            'reminders.list' => [
+                'route_name' => 'agent-api.v1.reminders.index',
+                'method' => 'GET',
+                'path' => '/patients/{patient}/reminders',
+                'summary' => 'List what is coming up for a patient, computed from the record',
+                'description' => 'Read-only. Items are computed from the patient\'s own records on every read and never stored. There is one kind today, refill: for each active medication, its most recent fill decides, and when that fill states a days\' supply the supply runs out on fill date + days\' supply (due_on). The item shows from the installation\'s lead time before due_on (remind_on) until a set number of days after it, and not at all once a later fill exists or the medication ends by due_on. PHR does not invent clinical schedules, so there is no item for immunizations or follow-ups: the record carries no next-dose or follow-up date to follow. A person can snooze or dismiss an item in PHR; such items are left out unless include_hidden is true, and state says which. The key names an item stably (for a refill, the fill it follows from), so a new fill yields a new item. Soonest due first.',
+                'scopes' => ['clinical:read'],
+                'parameters' => [
+                    'PatientId',
+                    [
+                        'name' => 'include_hidden',
+                        'in' => 'query',
+                        'required' => false,
+                        'description' => 'Also list items a person snoozed or dismissed.',
+                        'schema' => ['type' => 'boolean', 'default' => false],
+                    ],
+                ],
+                'success' => [200 => 'The patient\'s upcoming items'],
+                'response' => 'ReminderListResponse',
+                'responses' => [
+                    '401' => 'Unauthenticated',
+                    '403' => 'InsufficientScope',
+                    '404' => 'NotFound',
+                    '422' => 'InvalidRequest',
+                    '429' => 'RateLimited',
+                ],
+            ],
             'respiratory_events.list' => [
                 'route_name' => 'agent-api.v1.respiratory-events.index',
                 'method' => 'GET',

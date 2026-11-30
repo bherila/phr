@@ -728,7 +728,7 @@ path in the MCP server.
 `clinical.get`, `clinical.list`, and `toolsets.list`, `toolsets.enable` and
 `toolsets.disable`. Every other tool belongs to exactly one named toolset
 (`clinical_writes`, `patients`, `documents`, `medications`, `encounters`, `episodes`,
-`eobs`, `imports`, `imaging`, `exports`, `health_logs`, `respiratory`, `genai`). One
+`eobs`, `imports`, `imaging`, `exports`, `health_logs`, `reminders`, `respiratory`, `genai`). One
 rule in `App\Services\Mcp\AgentMcpToolsets::toolsetFor()` assigns it by the tool's
 resource (its name before the first dot), so a new tool on an existing resource joins
 that resource's toolset; a tool on an unmapped resource fails the server build and the

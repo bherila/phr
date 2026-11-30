@@ -63,6 +63,7 @@ final class AgentMcpToolsets
         'imaging' => 'DICOM imaging studies and series, and DICOM uploads.',
         'exports' => 'Request structured exports and native backups and create their download access.',
         'health_logs' => 'Health logs and their entries.',
+        'reminders' => 'What is coming up for a patient (refills), computed from the record.',
         'respiratory' => 'Sinus Sentinel respiratory events.',
         'genai' => 'The AI Agent Inbox: its queue status, and claiming, renewing, completing or failing the GenAI requests in it.',
     ];
@@ -95,6 +96,7 @@ final class AgentMcpToolsets
         'native_backups' => 'exports',
         'health_logs' => 'health_logs',
         'health_log_entries' => 'health_logs',
+        'reminders' => 'reminders',
         'respiratory_events' => 'respiratory',
     ];
 

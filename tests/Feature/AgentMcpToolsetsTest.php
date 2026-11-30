@@ -84,6 +84,7 @@ final class AgentMcpToolsetsTest extends TestCase
         $this->assertContains('allergies.upsert', $members['clinical_writes']);
         $this->assertContains('claim_genai_request', $members['genai']);
         $this->assertContains('reconciliations.apply', $members['eobs']);
+        $this->assertSame(['reminders.list'], $members['reminders']);
     }
 
     public function test_the_rule_places_tools_on_known_resources_and_refuses_unknown_ones(): void

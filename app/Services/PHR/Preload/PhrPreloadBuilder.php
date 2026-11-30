@@ -23,6 +23,7 @@ use App\Http\Controllers\PHR\PhrNativeRestoreController;
 use App\Http\Controllers\PHR\PhrPatientDeletionController;
 use App\Http\Controllers\PHR\PhrReviewController;
 use App\Http\Controllers\PHR\ProcedureController;
+use App\Http\Controllers\PHR\ReminderController;
 use App\Http\Controllers\PHR\VitalController;
 use App\Services\PHR\Access\PhrPatientAccessRecorder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -103,6 +104,7 @@ final class PhrPreloadBuilder
         DicomStudyController::class.'@show',
         DicomStudyController::class.'@viewerJson',
         PhrExportController::class.'@index',
+        ReminderController::class.'@index',
         PhrDataHubController::class.'@index',
         PhrPatientDeletionController::class.'@index',
         PhrNativeRestoreController::class.'@index',

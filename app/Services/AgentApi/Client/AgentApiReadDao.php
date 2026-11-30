@@ -415,6 +415,13 @@ final class AgentApiReadDao
         );
     }
 
+    public function reminders(int $patientId, bool $includeHidden = false): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/reminders", [
+            'include_hidden' => $includeHidden,
+        ], ['resource_type', 'patient_id', 'as_of', 'data']);
+    }
+
     public function respiratoryEvents(
         int $patientId,
         int $limit = 25,

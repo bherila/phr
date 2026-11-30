@@ -502,6 +502,14 @@ final class AgentMcpReadTools
     }
 
     /** @return array<string, mixed> */
+    public function remindersList(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(description: 'Also list items a person snoozed or dismissed.')] bool $include_hidden = false,
+    ): array {
+        return $this->api->reminders($patient_id, $include_hidden)->toArray();
+    }
+
+    /** @return array<string, mixed> */
     public function respiratoryEventsList(
         #[Schema(minimum: 1)] int $patient_id,
         #[Schema(minimum: 1, maximum: 100)] int $limit = 25,

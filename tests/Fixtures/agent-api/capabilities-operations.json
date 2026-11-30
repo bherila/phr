@@ -347,6 +347,10 @@
             "clinical:delete"
         ]
     },
+    "reminders.list": {
+        "available": true,
+        "scope": "clinical:read"
+    },
     "respiratory_events.list": {
         "available": true,
         "scope": "clinical:read"

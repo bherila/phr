@@ -445,6 +445,10 @@ final class PhrNativeBackupCatalog
                 'patient_column' => 'patient_id',
                 'because' => 'Installation-local log of who opened the patient\'s records here (#492), by user and record id; neither is portable, and a restore must not bring one installation\'s access history into another.',
             ],
+            'phr_reminder_states' => [
+                'patient_column' => 'patient_id',
+                'because' => 'A person\'s snooze or dismissal of an Upcoming item (#491), not health data: the items are computed from the record, and each row names one by a key holding a fill id, which is not portable. A restore shows every item again.',
+            ],
         ];
     }
 

@@ -37,6 +37,7 @@ function serve(target: PhrPatient): void {
     if (url.endsWith('/vitals')) return Promise.resolve({ vitals: [] })
     if (url.endsWith('/dicom/studies')) return Promise.resolve({ studies: [] })
     if (url.endsWith('/exports')) return Promise.resolve({ exports: [] })
+    if (url.endsWith('/reminders')) return Promise.resolve({ reminders: [], hidden_count: 0, as_of: '2026-11-30', refill_lead_days: 7, can_manage: true })
     return Promise.reject(new Error(`Unexpected GET ${url}`))
   })
 }
