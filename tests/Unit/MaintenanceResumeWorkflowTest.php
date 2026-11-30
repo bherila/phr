@@ -17,7 +17,7 @@ class MaintenanceResumeWorkflowTest extends TestCase
         $this->assertMatchesRegularExpression('/group: phr-production-files\R\s+cancel-in-progress: false\R\s+queue: max/', $workflow);
         $this->assertStringContainsString('secrets.PHR_PRODUCTION_SSH_KEY', $workflow);
         $this->assertStringNotContainsString('secrets.SSH_PRIVATE_KEY', $workflow);
-        $this->assertSame(3, substr_count($workflow, '5798879af588e2c786357b69b314d89932b75803'));
+        $this->assertSame(3, substr_count($workflow, 'e81bac68533ea7def6e7a37a50ea13f9d4cf764a'));
         $this->assertStringContainsString('actions: read', $workflow);
         foreach (['diagnose-phr-maintenance*.sh', 'inspect-phr-maintenance.sh', 'verify-phr-cron.sh'] as $consumed) {
             $this->assertStringContainsString('.github/scripts/'.$consumed, $workflow);
