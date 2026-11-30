@@ -10,7 +10,7 @@
     ],
     "license": "MIT",
     "require": {
-        "php": ">=8.4 <8.6",
+        "php": "^8.5",
         "barryvdh/laravel-dompdf": "^3.1.2",
         "bherila/auth-laravel": "^0.32.2",
         "bherila/genai-laravel": "^0.3.0",
@@ -98,6 +98,9 @@
     },
     "config": {
         "optimize-autoloader": true,
+        "platform": {
+            "php": "8.5.0"
+        },
         "preferred-install": {
             "bherila/mcp-laravel-bridge": "source",
             "*": "dist"
