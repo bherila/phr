@@ -2,755 +2,1103 @@
     "version": 1,
     "classes": {
         "Tests\\Feature\\AgentApiBillingReadTest": {
-            "seconds": 11.196,
+            "seconds": 8.074,
             "tests": 23
         },
+        "Tests\\Feature\\AgentApiChangeFeedCoverageTest": {
+            "seconds": 1.839,
+            "tests": 3
+        },
         "Tests\\Feature\\AgentApiChangeFeedTest": {
-            "seconds": 1.309,
+            "seconds": 0.546,
             "tests": 2
         },
         "Tests\\Feature\\AgentApiClinicalReadTest": {
-            "seconds": 5.239,
+            "seconds": 3.991,
             "tests": 10
         },
         "Tests\\Feature\\AgentApiClinicalResolveTest": {
-            "seconds": 10.537,
+            "seconds": 7.666,
             "tests": 23
         },
         "Tests\\Feature\\AgentApiClinicalWriteTest": {
-            "seconds": 6.89,
+            "seconds": 4.255,
             "tests": 12
         },
         "Tests\\Feature\\AgentApiContextTest": {
-            "seconds": 1.022,
+            "seconds": 0.63,
             "tests": 2
         },
+        "Tests\\Feature\\AgentApiDocumentContentTest": {
+            "seconds": 3.516,
+            "tests": 8
+        },
+        "Tests\\Feature\\AgentApiDocumentSearchTest": {
+            "seconds": 2.377,
+            "tests": 4
+        },
+        "Tests\\Feature\\AgentApiDocumentTextTest": {
+            "seconds": 5.862,
+            "tests": 10
+        },
+        "Tests\\Feature\\AgentApiDocumentUpdateTest": {
+            "seconds": 2.094,
+            "tests": 4
+        },
         "Tests\\Feature\\AgentApiDocumentUploadTest": {
-            "seconds": 3.759,
+            "seconds": 2.094,
             "tests": 7
         },
+        "Tests\\Feature\\AgentApiEobLineCorrectionTest": {
+            "seconds": 10.43,
+            "tests": 23
+        },
         "Tests\\Feature\\AgentApiEobWriteTest": {
-            "seconds": 12.4,
-            "tests": 20
+            "seconds": 53.398,
+            "tests": 27
         },
         "Tests\\Feature\\AgentApiExportTest": {
-            "seconds": 0.894,
+            "seconds": 0.59,
             "tests": 2
         },
         "Tests\\Feature\\AgentApiFirstPartyClientRevocationTest": {
-            "seconds": 5.701,
+            "seconds": 4.669,
             "tests": 6
         },
         "Tests\\Feature\\AgentApiFirstPartyClientSetupTest": {
-            "seconds": 1.367,
+            "seconds": 0.366,
             "tests": 6
         },
         "Tests\\Feature\\AgentApiHealthDeviceIngestionTest": {
-            "seconds": 3.447,
+            "seconds": 2.833,
+            "tests": 7
+        },
+        "Tests\\Feature\\AgentApiMarkdownDocumentTest": {
+            "seconds": 2.947,
             "tests": 7
         },
         "Tests\\Feature\\AgentApiMedicationFillTest": {
-            "seconds": 23.843,
-            "tests": 45
+            "seconds": 17.301,
+            "tests": 48
         },
         "Tests\\Feature\\AgentApiOAuthClientRegistrationTest": {
-            "seconds": 12.47,
+            "seconds": 8.777,
             "tests": 17
         },
         "Tests\\Feature\\AgentApiOAuthConsentTest": {
-            "seconds": 18.876,
+            "seconds": 17.62,
             "tests": 13
         },
         "Tests\\Feature\\AgentApiOAuthFoundationTest": {
-            "seconds": 21.652,
+            "seconds": 16.011,
             "tests": 33
         },
         "Tests\\Feature\\AgentApiOAuthHardeningTest": {
-            "seconds": 2.685,
+            "seconds": 1.395,
             "tests": 5
         },
         "Tests\\Feature\\AgentApiOpenApiDocumentTest": {
-            "seconds": 0.751,
+            "seconds": 0.353,
             "tests": 3
         },
         "Tests\\Feature\\AgentApiOpenApiGenerationTest": {
-            "seconds": 0.58,
+            "seconds": 0.432,
             "tests": 2
         },
         "Tests\\Feature\\AgentApiPatientSelectionConsentTest": {
-            "seconds": 46.979,
+            "seconds": 42.553,
             "tests": 38
         },
         "Tests\\Feature\\AgentApiProtectedResourcesTest": {
-            "seconds": 6.231,
+            "seconds": 5.812,
             "tests": 6
         },
         "Tests\\Feature\\AgentApiProviderSubjectTest": {
-            "seconds": 1.361,
+            "seconds": 1.233,
             "tests": 3
         },
         "Tests\\Feature\\AgentApiPublicIdTest": {
-            "seconds": 3.361,
+            "seconds": 2.713,
             "tests": 6
         },
         "Tests\\Feature\\AgentApiReconciliationTest": {
-            "seconds": 0.582,
+            "seconds": 0.527,
             "tests": 1
         },
+        "Tests\\Feature\\AgentApiRecordDeletionTest": {
+            "seconds": 15.623,
+            "tests": 28
+        },
         "Tests\\Feature\\AgentApiRecordLifecycleTest": {
-            "seconds": 6.283,
+            "seconds": 3.518,
             "tests": 11
         },
         "Tests\\Feature\\AgentApiSearchEvidenceTest": {
-            "seconds": 2.246,
+            "seconds": 1.804,
             "tests": 4
         },
         "Tests\\Feature\\AgentApiSignedDocumentUploadTest": {
-            "seconds": 8.54,
+            "seconds": 5.621,
             "tests": 15
         },
         "Tests\\Feature\\AgentApiStructuredImportTest": {
-            "seconds": 8.427,
+            "seconds": 6.255,
             "tests": 17
         },
         "Tests\\Feature\\AgentMcpDiscoveryTest": {
-            "seconds": 4.512,
+            "seconds": 3.736,
             "tests": 9
         },
         "Tests\\Feature\\AgentMcpEobAndUploadToolsTest": {
-            "seconds": 3.051,
-            "tests": 3
+            "seconds": 4.286,
+            "tests": 4
         },
         "Tests\\Feature\\AgentMcpMedicationFillToolsTest": {
-            "seconds": 4.119,
+            "seconds": 4.124,
             "tests": 4
         },
         "Tests\\Feature\\AgentMcpOutputSchemaTest": {
-            "seconds": 3.423,
+            "seconds": 1.961,
             "tests": 7
         },
         "Tests\\Feature\\AgentMcpReadAdapterTest": {
-            "seconds": 14.673,
+            "seconds": 12.103,
             "tests": 23
         },
         "Tests\\Feature\\AgentMcpToolSnapshotTest": {
-            "seconds": 3.479,
+            "seconds": 4.201,
             "tests": 3
         },
+        "Tests\\Feature\\AgentMcpToolsetsTest": {
+            "seconds": 7.214,
+            "tests": 11
+        },
         "Tests\\Feature\\AgentOAuthPresetContractTest": {
-            "seconds": 1.714,
+            "seconds": 2.055,
             "tests": 2
         },
         "Tests\\Feature\\AgentOperationRegistryTest": {
-            "seconds": 3.548,
-            "tests": 8
+            "seconds": 2.719,
+            "tests": 9
+        },
+        "Tests\\Feature\\AgentRecordChangeLogTest": {
+            "seconds": 2.312,
+            "tests": 7
+        },
+        "Tests\\Feature\\AgentRecordRestoreTest": {
+            "seconds": 9.354,
+            "tests": 22
+        },
+        "Tests\\Feature\\AgentRecordSameSecondDeletionTest": {
+            "seconds": 2.294,
+            "tests": 5
         },
         "Tests\\Feature\\ApiCredentialsTest": {
-            "seconds": 2.754,
+            "seconds": 1.722,
             "tests": 5
         },
         "Tests\\Feature\\ApiUnauthenticatedResponseTest": {
-            "seconds": 1.142,
+            "seconds": 0.272,
             "tests": 5
         },
-        "Tests\\Feature\\ChatGptPluginTest": {
-            "seconds": 1.126,
+        "Tests\\Feature\\Auth030AdoptionTest": {
+            "seconds": 0.152,
+            "tests": 2
+        },
+        "Tests\\Feature\\BrowserSessionSecurityTest": {
+            "seconds": 0.354,
             "tests": 3
         },
+        "Tests\\Feature\\ChatGptPluginTest": {
+            "seconds": 0.622,
+            "tests": 3
+        },
+        "Tests\\Feature\\DatabaseDriverSupportTest": {
+            "seconds": 1.175,
+            "tests": 8
+        },
+        "Tests\\Feature\\DatabaseSessionTimezoneTest": {
+            "seconds": 0.083,
+            "tests": 2
+        },
+        "Tests\\Feature\\Database\\EhiOccurrenceDispositionIndexTest": {
+            "seconds": 0.074,
+            "tests": 1
+        },
+        "Tests\\Feature\\Database\\PhrNativeRestoreRecordWriterTest": {
+            "seconds": 1.191,
+            "tests": 14
+        },
+        "Tests\\Feature\\Database\\SchemaDumpParityTest": {
+            "seconds": 1.216,
+            "tests": 1
+        },
         "Tests\\Feature\\DelegatedAccess\\DelegatedAccessConformanceTest": {
-            "seconds": 1.953,
+            "seconds": 0.868,
             "tests": 6
         },
         "Tests\\Feature\\DelegatedAccess\\DelegatedAccessEndpointTest": {
-            "seconds": 1.114,
+            "seconds": 0.711,
             "tests": 3
         },
         "Tests\\Feature\\DelegatedAccess\\DelegatedAccessMetadataTest": {
-            "seconds": 0.936,
+            "seconds": 0.229,
             "tests": 4
         },
         "Tests\\Feature\\DelegatedAccess\\DelegatedAccessRemoveTest": {
-            "seconds": 2.692,
+            "seconds": 0.68,
             "tests": 11
         },
         "Tests\\Feature\\DelegatedAccess\\DelegatedAccessRulesTest": {
-            "seconds": 3.464,
+            "seconds": 0.932,
             "tests": 14
         },
         "Tests\\Feature\\DelegatedAccess\\DelegatedAccessSearchTest": {
-            "seconds": 1.408,
+            "seconds": 0.411,
             "tests": 6
         },
         "Tests\\Feature\\DevicePairingTest": {
-            "seconds": 6.483,
+            "seconds": 1.884,
             "tests": 26
         },
+        "Tests\\Feature\\EobDeletionTest": {
+            "seconds": 3.388,
+            "tests": 5
+        },
+        "Tests\\Feature\\FillEobLinkerTest": {
+            "seconds": 31.181,
+            "tests": 70
+        },
         "Tests\\Feature\\Http\\TrustedProxiesTest": {
-            "seconds": 0.929,
+            "seconds": 0.192,
             "tests": 4
         },
         "Tests\\Feature\\MedicationFillCrossSourceDedupeTest": {
-            "seconds": 7.032,
+            "seconds": 5.635,
             "tests": 12
         },
         "Tests\\Feature\\MedicationFillDuplicateResolutionTest": {
-            "seconds": 4.502,
+            "seconds": 4.204,
             "tests": 8
         },
         "Tests\\Feature\\OAuthLoginTest": {
-            "seconds": 4.903,
+            "seconds": 2.028,
             "tests": 17
         },
         "Tests\\Feature\\OAuthSigningKeysHealthTest": {
-            "seconds": 1.345,
+            "seconds": 0.818,
             "tests": 3
         },
         "Tests\\Feature\\OauthIdentityBindingTest": {
-            "seconds": 0.692,
+            "seconds": 0.162,
             "tests": 3
         },
         "Tests\\Feature\\OhifViewerRouteTest": {
-            "seconds": 1.214,
+            "seconds": 0.302,
             "tests": 5
         },
+        "Tests\\Feature\\PHR\\BlobStorageLimitsTest": {
+            "seconds": 0.44,
+            "tests": 6
+        },
+        "Tests\\Feature\\PHR\\ClinicalBatchReviewTest": {
+            "seconds": 2.5,
+            "tests": 17
+        },
         "Tests\\Feature\\PHR\\ClinicalEobLinksApiTest": {
-            "seconds": 0.999,
+            "seconds": 0.541,
             "tests": 3
         },
         "Tests\\Feature\\PHR\\ClinicalReviewControllerTest": {
-            "seconds": 8.965,
+            "seconds": 4.155,
             "tests": 29
         },
+        "Tests\\Feature\\PHR\\DeltaDentalEobAuditTest": {
+            "seconds": 1.576,
+            "tests": 13
+        },
+        "Tests\\Feature\\PHR\\DeltaDentalEobImportAmountsTest": {
+            "seconds": 0.138,
+            "tests": 2
+        },
         "Tests\\Feature\\PHR\\DeltaDentalEobVisitReconcilerTest": {
-            "seconds": 0.249,
+            "seconds": 0.081,
             "tests": 1
         },
         "Tests\\Feature\\PHR\\DevLoginRemovedTest": {
-            "seconds": 2.049,
+            "seconds": 0.786,
             "tests": 7
         },
         "Tests\\Feature\\PHR\\DicomUploadCleanupLoggingTest": {
-            "seconds": 0.75,
+            "seconds": 0.229,
             "tests": 3
         },
+        "Tests\\Feature\\PHR\\DirectSignedDocumentUploadTest": {
+            "seconds": 0.429,
+            "tests": 6
+        },
         "Tests\\Feature\\PHR\\DropForceLowercaseDisplayMigrationTest": {
-            "seconds": 0.236,
+            "seconds": 0.064,
             "tests": 1
         },
         "Tests\\Feature\\PHR\\Ehi\\EhiBindingServiceTest": {
-            "seconds": 2.189,
+            "seconds": 1.405,
             "tests": 5
         },
+        "Tests\\Feature\\PHR\\Ehi\\EhiCapacityMetricsTest": {
+            "seconds": 0.169,
+            "tests": 2
+        },
         "Tests\\Feature\\PHR\\Ehi\\EhiDictionaryNameSafetyTest": {
-            "seconds": 0.431,
+            "seconds": 0.261,
             "tests": 1
         },
+        "Tests\\Feature\\PHR\\Ehi\\EhiDocumentBeforeTextTest": {
+            "seconds": 9.922,
+            "tests": 9
+        },
         "Tests\\Feature\\PHR\\Ehi\\EhiDocumentMappingTest": {
-            "seconds": 12.485,
+            "seconds": 8.55,
             "tests": 27
         },
+        "Tests\\Feature\\PHR\\Ehi\\EhiDocumentNoteMetadataTest": {
+            "seconds": 0.837,
+            "tests": 2
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiDocumentTextGapsTest": {
+            "seconds": 34.377,
+            "tests": 28
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiEditDuringPreviewTest": {
+            "seconds": 9.988,
+            "tests": 11
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiEncounterMappingTest": {
+            "seconds": 19.905,
+            "tests": 26
+        },
         "Tests\\Feature\\PHR\\Ehi\\EhiEndToEndTest": {
-            "seconds": 5.754,
+            "seconds": 4.656,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\Ehi\\EhiEvidenceRestoreTest": {
-            "seconds": 2.157,
+            "seconds": 1.737,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\Ehi\\EhiImmunizationMappingTest": {
-            "seconds": 6.937,
+            "seconds": 3.255,
             "tests": 21
         },
         "Tests\\Feature\\PHR\\Ehi\\EhiIntakeRecoveryTest": {
-            "seconds": 3.557,
+            "seconds": 2.266,
             "tests": 9
         },
         "Tests\\Feature\\PHR\\Ehi\\EhiIntakeServiceTest": {
-            "seconds": 8.659,
+            "seconds": 4.826,
             "tests": 26
         },
-        "Tests\\Feature\\PHR\\Ehi\\EhiProjectionServiceTest": {
-            "seconds": 5.674,
-            "tests": 9
+        "Tests\\Feature\\PHR\\Ehi\\EhiLabCapacityFixtureTest": {
+            "seconds": 6.494,
+            "tests": 3
         },
-        "Tests\\Feature\\PHR\\Ehi\\EhiProposalServiceTest": {
-            "seconds": 15.392,
-            "tests": 17
+        "Tests\\Feature\\PHR\\Ehi\\EhiLabResultEndToEndTest": {
+            "seconds": 11.938,
+            "tests": 7
         },
-        "Tests\\Feature\\PHR\\Ehi\\EhiResourceBoundariesTest": {
-            "seconds": 4.432,
+        "Tests\\Feature\\PHR\\Ehi\\EhiLabResultMappingTest": {
+            "seconds": 27.569,
+            "tests": 35
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiLinkTargetTest": {
+            "seconds": 5.812,
+            "tests": 5
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiMappingQueryCountTest": {
+            "seconds": 9.78,
             "tests": 6
         },
+        "Tests\\Feature\\PHR\\Ehi\\EhiNewProposalWriterTest": {
+            "seconds": 2.719,
+            "tests": 9
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiProjectionServiceTest": {
+            "seconds": 7.346,
+            "tests": 13
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiProposalServiceTest": {
+            "seconds": 13.294,
+            "tests": 20
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiRejectedProposalTest": {
+            "seconds": 27.266,
+            "tests": 12
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiResourceBoundariesTest": {
+            "seconds": 7.416,
+            "tests": 14
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiSameDayDoseTest": {
+            "seconds": 1.507,
+            "tests": 3
+        },
+        "Tests\\Feature\\PHR\\Ehi\\EhiUpdateVisibilityTest": {
+            "seconds": 4.869,
+            "tests": 3
+        },
         "Tests\\Feature\\PHR\\Ehi\\PhrEhiCommandsTest": {
-            "seconds": 2.307,
+            "seconds": 1.295,
             "tests": 6
         },
         "Tests\\Feature\\PHR\\Ehi\\PhrEhiImportRoutesTest": {
-            "seconds": 11.422,
+            "seconds": 8.052,
             "tests": 19
         },
         "Tests\\Feature\\PHR\\Ehi\\PhrEhiProbeCommandTest": {
-            "seconds": 1.196,
-            "tests": 5
+            "seconds": 0.567,
+            "tests": 9
         },
         "Tests\\Feature\\PHR\\Ehi\\PhrEhiReviewCommandsTest": {
-            "seconds": 1.704,
+            "seconds": 1.159,
             "tests": 3
         },
         "Tests\\Feature\\PHR\\Ehi\\PhrMyChartZipEhiDispatchTest": {
-            "seconds": 2.839,
+            "seconds": 0.663,
             "tests": 12
         },
         "Tests\\Feature\\PHR\\GenAi\\ExternalGenAiAttachmentIntegrityTest": {
-            "seconds": 3.649,
+            "seconds": 2.183,
             "tests": 9
         },
         "Tests\\Feature\\PHR\\GenAi\\ExternalGenAiAuthorizationLoggingTest": {
-            "seconds": 1.831,
+            "seconds": 0.789,
             "tests": 5
         },
         "Tests\\Feature\\PHR\\GenAi\\ExternalGenAiCompletionReplayTest": {
-            "seconds": 7.748,
+            "seconds": 4.824,
             "tests": 16
         },
         "Tests\\Feature\\PHR\\GenAi\\ExternalGenAiEnqueueLifecycleTest": {
-            "seconds": 16.289,
+            "seconds": 10.798,
             "tests": 35
         },
         "Tests\\Feature\\PHR\\GenAi\\ExternalGenAiProcessingTest": {
-            "seconds": 4.162,
+            "seconds": 2.71,
             "tests": 9
         },
         "Tests\\Feature\\PHR\\GenAi\\ExternalGenAiStatusCoherenceTest": {
-            "seconds": 5.468,
+            "seconds": 2.943,
             "tests": 14
         },
         "Tests\\Feature\\PHR\\GenAi\\GenAiDiagnosticLoggingResilienceTest": {
-            "seconds": 7.288,
+            "seconds": 3.512,
             "tests": 21
         },
         "Tests\\Feature\\PHR\\GenAi\\GenAiExecutionModeDefaultTest": {
-            "seconds": 1.249,
+            "seconds": 0.354,
             "tests": 5
         },
         "Tests\\Feature\\PHR\\GenAi\\GenAiQueueRecoveryTest": {
-            "seconds": 2.264,
+            "seconds": 0.687,
             "tests": 9
         },
         "Tests\\Feature\\PHR\\GenAi\\PhrAiImportRoutesTest": {
-            "seconds": 0.904,
+            "seconds": 0.377,
             "tests": 3
         },
         "Tests\\Feature\\PHR\\GenAi\\PhrGenAiEnqueueCommandTest": {
-            "seconds": 2,
+            "seconds": 0.729,
             "tests": 7
         },
         "Tests\\Feature\\PHR\\GenAi\\PhrGenAiFillExtractionTest": {
-            "seconds": 3.089,
+            "seconds": 1.527,
             "tests": 10
         },
         "Tests\\Feature\\PHR\\GenAi\\PhrGenAiImportTest": {
-            "seconds": 1.83,
+            "seconds": 0.586,
             "tests": 7
         },
         "Tests\\Feature\\PHR\\GenAi\\PhrQueueAuditCommandTest": {
-            "seconds": 0.239,
+            "seconds": 0.056,
             "tests": 1
         },
         "Tests\\Feature\\PHR\\LabPanelDetailApiTest": {
-            "seconds": 0.267,
+            "seconds": 0.088,
             "tests": 1
         },
         "Tests\\Feature\\PHR\\McpTokenLifecycleTest": {
-            "seconds": 3.02,
+            "seconds": 0.853,
             "tests": 12
         },
         "Tests\\Feature\\PHR\\MedicationControllerTest": {
-            "seconds": 2.126,
-            "tests": 7
+            "seconds": 1.191,
+            "tests": 8
         },
         "Tests\\Feature\\PHR\\MedicationFillControllerTest": {
-            "seconds": 8.742,
+            "seconds": 4.419,
             "tests": 26
         },
         "Tests\\Feature\\PHR\\MedicationFillExportTest": {
-            "seconds": 0.778,
+            "seconds": 0.287,
             "tests": 3
         },
         "Tests\\Feature\\PHR\\MedicationFillLinkerTest": {
-            "seconds": 1.759,
+            "seconds": 0.623,
             "tests": 7
         },
         "Tests\\Feature\\PHR\\MeritainEobAllergyProcedureReconcilerTest": {
-            "seconds": 0.508,
+            "seconds": 0.147,
             "tests": 2
         },
+        "Tests\\Feature\\PHR\\MeritainEobChargeRepairTest": {
+            "seconds": 0.349,
+            "tests": 4
+        },
         "Tests\\Feature\\PHR\\MeritainEobVisitReconcilerTest": {
-            "seconds": 0.503,
+            "seconds": 0.16,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\NdcLabelServiceTest": {
-            "seconds": 1.015,
+            "seconds": 0.321,
             "tests": 4
         },
         "Tests\\Feature\\PHR\\NdcLookupRxNavFallbackTest": {
-            "seconds": 2.833,
+            "seconds": 0.848,
             "tests": 11
         },
         "Tests\\Feature\\PHR\\NdcLookupServiceTest": {
-            "seconds": 5.371,
+            "seconds": 1.64,
             "tests": 21
         },
         "Tests\\Feature\\PHR\\PhrAllergyAgentAuthorizationCharacterizationTest": {
-            "seconds": 4.146,
+            "seconds": 3.229,
             "tests": 9
         },
+        "Tests\\Feature\\PHR\\PhrBackupPurgeRestoreSequenceTest": {
+            "seconds": 39.122,
+            "tests": 16
+        },
         "Tests\\Feature\\PHR\\PhrCcdaAllergiesImportTest": {
-            "seconds": 4.311,
+            "seconds": 1.321,
             "tests": 17
         },
         "Tests\\Feature\\PHR\\PhrCcdaCodeOnlyObservationTest": {
-            "seconds": 1.563,
+            "seconds": 0.498,
             "tests": 6
         },
         "Tests\\Feature\\PHR\\PhrCcdaEncountersImportTest": {
-            "seconds": 3.968,
+            "seconds": 1.203,
             "tests": 16
+        },
+        "Tests\\Feature\\PHR\\PhrCcdaHospitalMedicationsTest": {
+            "seconds": 1.277,
+            "tests": 11
         },
         "Tests\\Feature\\PHR\\PhrCcdaImmunizationsImportTest": {
-            "seconds": 4.131,
-            "tests": 16
+            "seconds": 1.419,
+            "tests": 18
         },
         "Tests\\Feature\\PHR\\PhrCcdaLabReferenceRangeTest": {
-            "seconds": 1.317,
+            "seconds": 0.481,
             "tests": 5
         },
         "Tests\\Feature\\PHR\\PhrCcdaLegacyLabAdoptionTest": {
-            "seconds": 1.537,
+            "seconds": 0.832,
             "tests": 5
         },
         "Tests\\Feature\\PHR\\PhrCcdaMedicationsImportTest": {
-            "seconds": 5.816,
+            "seconds": 1.973,
             "tests": 23
         },
         "Tests\\Feature\\PHR\\PhrCcdaProblemsImportTest": {
-            "seconds": 3.643,
+            "seconds": 1.343,
             "tests": 14
         },
         "Tests\\Feature\\PHR\\PhrCcdaProceduresImportTest": {
-            "seconds": 4.085,
+            "seconds": 1.412,
             "tests": 16
         },
         "Tests\\Feature\\PHR\\PhrCcdaResultEntriesRoundTripTest": {
-            "seconds": 0.864,
+            "seconds": 0.401,
             "tests": 3
         },
-        "Tests\\Feature\\PHR\\PhrCcdaSectionMatchingTest": {
-            "seconds": 0.958,
+        "Tests\\Feature\\PHR\\PhrCcdaRetractHospitalMedicationsCommandTest": {
+            "seconds": 0.364,
             "tests": 4
         },
+        "Tests\\Feature\\PHR\\PhrCcdaSectionMatchingTest": {
+            "seconds": 0.821,
+            "tests": 13
+        },
         "Tests\\Feature\\PHR\\PhrCcdaVitalSignsImportTest": {
-            "seconds": 3.419,
+            "seconds": 1.16,
             "tests": 13
         },
         "Tests\\Feature\\PHR\\PhrClinicalDataTest": {
-            "seconds": 7.933,
-            "tests": 26
+            "seconds": 3.85,
+            "tests": 27
+        },
+        "Tests\\Feature\\PHR\\PhrClinicalNoteInteropTest": {
+            "seconds": 0.757,
+            "tests": 4
+        },
+        "Tests\\Feature\\PHR\\PhrConcurrentWriteTest": {
+            "seconds": 1.234,
+            "tests": 15
         },
         "Tests\\Feature\\PHR\\PhrDataHubTest": {
-            "seconds": 0.823,
+            "seconds": 0.294,
             "tests": 3
         },
+        "Tests\\Feature\\PHR\\PhrDeletedRecordPurgeTest": {
+            "seconds": 10.056,
+            "tests": 32
+        },
+        "Tests\\Feature\\PHR\\PhrDeletionIdentityMigrationTest": {
+            "seconds": 0.237,
+            "tests": 1
+        },
         "Tests\\Feature\\PHR\\PhrDicomTest": {
-            "seconds": 7.13,
+            "seconds": 3.179,
             "tests": 24
         },
         "Tests\\Feature\\PHR\\PhrDicomViewerUrlDriverTest": {
-            "seconds": 0.895,
+            "seconds": 0.173,
             "tests": 4
         },
         "Tests\\Feature\\PHR\\PhrDicomVolumeCacheTest": {
-            "seconds": 3.894,
+            "seconds": 2.346,
             "tests": 11
         },
         "Tests\\Feature\\PHR\\PhrDicomVolumeManifestTest": {
-            "seconds": 2.064,
+            "seconds": 1.027,
             "tests": 6
         },
         "Tests\\Feature\\PHR\\PhrDocumentImportStoragePathTest": {
-            "seconds": 0.807,
+            "seconds": 0.284,
             "tests": 3
         },
+        "Tests\\Feature\\PHR\\PhrDocumentRelationWalkTest": {
+            "seconds": 0.634,
+            "tests": 4
+        },
+        "Tests\\Feature\\PHR\\PhrDocumentReviewTest": {
+            "seconds": 4.097,
+            "tests": 15
+        },
         "Tests\\Feature\\PHR\\PhrDocumentSourceMigrationTest": {
-            "seconds": 0.478,
+            "seconds": 0.116,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\PhrDocumentSourceTest": {
-            "seconds": 5.704,
+            "seconds": 1.929,
             "tests": 22
         },
         "Tests\\Feature\\PHR\\PhrDocumentTypeTest": {
-            "seconds": 7.369,
+            "seconds": 2.12,
             "tests": 28
         },
         "Tests\\Feature\\PHR\\PhrDocumentsTest": {
-            "seconds": 2.403,
+            "seconds": 0.819,
+            "tests": 9
+        },
+        "Tests\\Feature\\PHR\\PhrEncounterCoreTest": {
+            "seconds": 4.825,
+            "tests": 13
+        },
+        "Tests\\Feature\\PHR\\PhrEncounterLinksTest": {
+            "seconds": 5.461,
             "tests": 9
         },
         "Tests\\Feature\\PHR\\PhrEobDeepLinkTest": {
-            "seconds": 3.299,
+            "seconds": 1.428,
             "tests": 12
         },
         "Tests\\Feature\\PHR\\PhrEobReviewTest": {
-            "seconds": 0.564,
+            "seconds": 0.203,
             "tests": 2
         },
+        "Tests\\Feature\\PHR\\PhrEpisodesTest": {
+            "seconds": 4.143,
+            "tests": 5
+        },
         "Tests\\Feature\\PHR\\PhrExplore3dPageTest": {
-            "seconds": 0.761,
+            "seconds": 0.221,
             "tests": 3
         },
         "Tests\\Feature\\PHR\\PhrExportTest": {
-            "seconds": 2.227,
+            "seconds": 1.62,
             "tests": 3
         },
         "Tests\\Feature\\PHR\\PhrFillNdcSourceMigrationTest": {
-            "seconds": 0.252,
+            "seconds": 0.075,
             "tests": 1
         },
         "Tests\\Feature\\PHR\\PhrFillNdcTextRenormalizeMigrationTest": {
-            "seconds": 0.252,
+            "seconds": 0.075,
             "tests": 1
         },
         "Tests\\Feature\\PHR\\PhrFillResolveDiscontinuedMigrationTest": {
-            "seconds": 1.866,
+            "seconds": 1.197,
             "tests": 4
         },
         "Tests\\Feature\\PHR\\PhrFillsRenormalizeNdcTextCommandTest": {
-            "seconds": 0.501,
+            "seconds": 0.144,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\PhrFillsResolveDiscontinuedCommandTest": {
-            "seconds": 3.542,
+            "seconds": 2.338,
             "tests": 7
         },
         "Tests\\Feature\\PHR\\PhrHealthLogCommandTest": {
-            "seconds": 1.52,
+            "seconds": 0.435,
             "tests": 6
         },
         "Tests\\Feature\\PHR\\PhrHealthLogTest": {
-            "seconds": 2.113,
-            "tests": 7
+            "seconds": 1.028,
+            "tests": 8
         },
         "Tests\\Feature\\PHR\\PhrImportCommandTest": {
-            "seconds": 0.509,
+            "seconds": 0.184,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\PhrImportSourceDocumentLinkTest": {
-            "seconds": 2.915,
+            "seconds": 1.328,
             "tests": 10
         },
         "Tests\\Feature\\PHR\\PhrLabReferenceBoundInclusiveTest": {
-            "seconds": 1.945,
+            "seconds": 0.856,
             "tests": 6
         },
         "Tests\\Feature\\PHR\\PhrLabReferenceRangeMigrationTest": {
-            "seconds": 0.475,
+            "seconds": 0.113,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\PhrLabReferenceRangeUnitMigrationTest": {
-            "seconds": 0.467,
+            "seconds": 0.106,
             "tests": 2
         },
+        "Tests\\Feature\\PHR\\PhrLinkSuggestionsTest": {
+            "seconds": 5.695,
+            "tests": 13
+        },
         "Tests\\Feature\\PHR\\PhrMedicationFillNdc10BackfillMigrationTest": {
-            "seconds": 0.239,
+            "seconds": 0.063,
             "tests": 1
         },
+        "Tests\\Feature\\PHR\\PhrMedicationSettingMigrationTest": {
+            "seconds": 0.178,
+            "tests": 2
+        },
+        "Tests\\Feature\\PHR\\PhrMedicationSettingTest": {
+            "seconds": 6.556,
+            "tests": 17
+        },
+        "Tests\\Feature\\PHR\\PhrMedicationTransitionsTest": {
+            "seconds": 5.358,
+            "tests": 6
+        },
         "Tests\\Feature\\PHR\\PhrMyChartZipImporterTest": {
-            "seconds": 0.269,
+            "seconds": 0.107,
             "tests": 1
         },
         "Tests\\Feature\\PHR\\PhrNativeBackupCatalogCoverageTest": {
-            "seconds": 0.71,
+            "seconds": 0.189,
             "tests": 3
         },
         "Tests\\Feature\\PHR\\PhrNativeBackupTest": {
-            "seconds": 5.293,
+            "seconds": 2.912,
             "tests": 15
         },
         "Tests\\Feature\\PHR\\PhrNativeResourceLimitsTest": {
-            "seconds": 2.941,
-            "tests": 8
+            "seconds": 2.421,
+            "tests": 11
+        },
+        "Tests\\Feature\\PHR\\PhrNativeRestorePlannerLookupsTest": {
+            "seconds": 3.93,
+            "tests": 5
         },
         "Tests\\Feature\\PHR\\PhrNativeRestoreTest": {
-            "seconds": 15.091,
-            "tests": 37
+            "seconds": 20.554,
+            "tests": 54
         },
         "Tests\\Feature\\PHR\\PhrNavigationTest": {
-            "seconds": 4.058,
+            "seconds": 2.951,
             "tests": 10
         },
+        "Tests\\Feature\\PHR\\PhrOfficeVisitLinksTest": {
+            "seconds": 4.971,
+            "tests": 10
+        },
+        "Tests\\Feature\\PHR\\PhrPatientAccessConcurrencyTest": {
+            "seconds": 0.001,
+            "tests": 3
+        },
+        "Tests\\Feature\\PHR\\PhrPatientAccessEventTest": {
+            "seconds": 2.071,
+            "tests": 16
+        },
         "Tests\\Feature\\PHR\\PhrPatientAccessTest": {
-            "seconds": 1.665,
-            "tests": 6
+            "seconds": 0.989,
+            "tests": 10
         },
         "Tests\\Feature\\PHR\\PhrPatientAllergyAuthorizationCharacterizationTest": {
-            "seconds": 3.012,
+            "seconds": 1.528,
             "tests": 9
         },
         "Tests\\Feature\\PHR\\PhrPatientBootstrapTest": {
-            "seconds": 2.456,
+            "seconds": 1.581,
             "tests": 6
         },
         "Tests\\Feature\\PHR\\PhrPatientCrudTest": {
-            "seconds": 3.049,
-            "tests": 12
+            "seconds": 1.058,
+            "tests": 13
         },
         "Tests\\Feature\\PHR\\PhrPatientDeletionTest": {
-            "seconds": 3.602,
-            "tests": 12
+            "seconds": 1.742,
+            "tests": 13
         },
         "Tests\\Feature\\PHR\\PhrPatientSearchTest": {
-            "seconds": 1.551,
+            "seconds": 0.704,
             "tests": 5
         },
         "Tests\\Feature\\PHR\\PhrPreloadTest": {
-            "seconds": 4.733,
+            "seconds": 4.865,
             "tests": 6
         },
+        "Tests\\Feature\\PHR\\PhrRejectedMedicationsTest": {
+            "seconds": 0.771,
+            "tests": 3
+        },
+        "Tests\\Feature\\PHR\\PhrRemindersTest": {
+            "seconds": 2.689,
+            "tests": 16
+        },
         "Tests\\Feature\\PHR\\PhrRespiratoryEventsTest": {
-            "seconds": 6.286,
+            "seconds": 3.102,
             "tests": 21
         },
         "Tests\\Feature\\PHR\\PhrReviewQueueTest": {
-            "seconds": 4.878,
+            "seconds": 3.636,
             "tests": 8
         },
+        "Tests\\Feature\\PHR\\PhrRowLockSerializationTest": {
+            "seconds": 0.001,
+            "tests": 9
+        },
         "Tests\\Feature\\PHR\\PhrSectionTest": {
-            "seconds": 1.417,
+            "seconds": 0.543,
             "tests": 5
         },
         "Tests\\Feature\\PHR\\PhrShellFooterTest": {
-            "seconds": 0.475,
+            "seconds": 0.117,
             "tests": 2
         },
         "Tests\\Feature\\PHR\\PhrSinusEnrollmentsTest": {
-            "seconds": 3.279,
+            "seconds": 1.342,
             "tests": 11
         },
         "Tests\\Feature\\PHR\\PhrSinusSettingsTest": {
-            "seconds": 3.191,
+            "seconds": 1.253,
             "tests": 11
         },
+        "Tests\\Feature\\PHR\\PhrStaySummaryTest": {
+            "seconds": 5.485,
+            "tests": 7
+        },
         "Tests\\Feature\\PHR\\PhrStructuredImportReviewTest": {
-            "seconds": 1.012,
+            "seconds": 0.32,
             "tests": 4
         },
         "Tests\\Feature\\PHR\\PhrStructuredImportRoutesTest": {
-            "seconds": 2.174,
+            "seconds": 0.797,
             "tests": 8
         },
         "Tests\\Feature\\PHR\\PhrSyntheticChartFixtureTest": {
-            "seconds": 0.339,
+            "seconds": 0.172,
             "tests": 1
         },
+        "Tests\\Feature\\PHR\\PhrVisitParticipantsTest": {
+            "seconds": 4.46,
+            "tests": 9
+        },
+        "Tests\\Feature\\PHR\\UploadUrlSignerTest": {
+            "seconds": 0.196,
+            "tests": 3
+        },
+        "Tests\\Feature\\PHR\\UserDisplayPreferencesTest": {
+            "seconds": 0.612,
+            "tests": 6
+        },
         "Tests\\Feature\\PhrSchemaTest": {
-            "seconds": 0.536,
+            "seconds": 0.194,
             "tests": 2
         },
+        "Tests\\Feature\\ProviderEpochSchemaTest": {
+            "seconds": 0.162,
+            "tests": 3
+        },
         "Tests\\Feature\\ProviderIdentityEnforcementTest": {
-            "seconds": 8.127,
-            "tests": 10
+            "seconds": 8.176,
+            "tests": 13
         },
         "Tests\\Feature\\ReceiptsMigrationTest": {
-            "seconds": 0.225,
+            "seconds": 0.042,
+            "tests": 1
+        },
+        "Tests\\Feature\\RouteCacheTest": {
+            "seconds": 1.893,
+            "tests": 1
+        },
+        "Tests\\Feature\\RouteNamesTest": {
+            "seconds": 0.046,
             "tests": 1
         },
         "Tests\\Feature\\Storage\\BlobReferencesCoverageTest": {
-            "seconds": 0.493,
+            "seconds": 0.126,
             "tests": 2
         },
+        "Tests\\Feature\\Storage\\DicomUploadReservationsTest": {
+            "seconds": 1.41,
+            "tests": 10
+        },
+        "Tests\\Feature\\Storage\\DirectUploadsOffTest": {
+            "seconds": 0.92,
+            "tests": 9
+        },
+        "Tests\\Feature\\Storage\\DirectUploadsTest": {
+            "seconds": 8.832,
+            "tests": 48
+        },
+        "Tests\\Feature\\Storage\\LiveBrowserAccessTest": {
+            "seconds": 0.001,
+            "tests": 3
+        },
+        "Tests\\Feature\\Storage\\LiveSignedUploadRoundTripTest": {
+            "seconds": 0.001,
+            "tests": 7
+        },
+        "Tests\\Feature\\Storage\\ManualStorageMoveTest": {
+            "seconds": 0.188,
+            "tests": 1
+        },
         "Tests\\Feature\\Storage\\PhrBlobCleanupTest": {
-            "seconds": 1.256,
+            "seconds": 0.385,
             "tests": 5
         },
         "Tests\\Feature\\Storage\\PhrBlobMigrationTest": {
-            "seconds": 3.097,
+            "seconds": 0.96,
             "tests": 12
         },
+        "Tests\\Feature\\Storage\\PhrFilesOnObjectStoreTest": {
+            "seconds": 8.967,
+            "tests": 28
+        },
         "Tests\\Feature\\Storage\\PhrSourceReconciliationTest": {
-            "seconds": 0.991,
+            "seconds": 0.262,
             "tests": 4
         },
+        "Tests\\Feature\\Storage\\PhrStorageVerifierTest": {
+            "seconds": 1.052,
+            "tests": 12
+        },
+        "Tests\\Feature\\Storage\\SignedWriteUrlsHoldDeletionTest": {
+            "seconds": 1.822,
+            "tests": 14
+        },
         "Tests\\Feature\\Storage\\StoragePrunerTest": {
-            "seconds": 2.893,
+            "seconds": 0.776,
             "tests": 12
         },
         "Tests\\Feature\\ThemeMetaTest": {
-            "seconds": 0.226,
+            "seconds": 0.054,
             "tests": 1
         },
+        "Tests\\Feature\\TwoFactorRecipientMigrationTest": {
+            "seconds": 0.104,
+            "tests": 2
+        },
         "Tests\\Feature\\UptimeDashboardTest": {
-            "seconds": 3.243,
+            "seconds": 1.685,
             "tests": 9
         },
         "Tests\\Feature\\UserAiConfigurationApiTest": {
-            "seconds": 2.528,
+            "seconds": 0.836,
             "tests": 10
         },
         "Tests\\Feature\\UserConnectedAppsTest": {
-            "seconds": 4.949,
+            "seconds": 3.969,
             "tests": 6
         },
         "Tests\\Feature\\WriteResponseMatchesReadTest": {
-            "seconds": 13.485,
-            "tests": 27
+            "seconds": 11.281,
+            "tests": 31
         },
         "Tests\\Unit\\AtomicDeploymentWorkflowTest": {
-            "seconds": 1.737,
-            "tests": 5
+            "seconds": 0.795,
+            "tests": 6
+        },
+        "Tests\\Unit\\Auth\\ProviderIdentityEnforcementCensusTest": {
+            "seconds": 0.011,
+            "tests": 1
         },
         "Tests\\Unit\\BootstrapConsoleMemoryLimitTest": {
-            "seconds": 0.072,
+            "seconds": 0.077,
             "tests": 1
         },
         "Tests\\Unit\\CodexSetupScriptTest": {
-            "seconds": 0.006,
+            "seconds": 0.01,
             "tests": 4
         },
         "Tests\\Unit\\Database\\AgentExternalIdCollationMigrationTest": {
-            "seconds": 1.146,
+            "seconds": 0.522,
             "tests": 2
         },
         "Tests\\Unit\\Database\\RecordLifecycleColumnsTest": {
-            "seconds": 0.452,
+            "seconds": 0.537,
             "tests": 2
         },
+        "Tests\\Unit\\Database\\SqliteBootstrapSnapshotTest": {
+            "seconds": 0.009,
+            "tests": 8
+        },
+        "Tests\\Unit\\LocalDiskAssumptionsTest": {
+            "seconds": 1.525,
+            "tests": 3
+        },
         "Tests\\Unit\\LocalDiskDeployExcludeTest": {
-            "seconds": 1.551,
+            "seconds": 0.538,
             "tests": 4
         },
         "Tests\\Unit\\MaintenanceResumeWorkflowTest": {
-            "seconds": 0.954,
+            "seconds": 4.555,
             "tests": 2
+        },
+        "Tests\\Unit\\MultipartPlanTest": {
+            "seconds": 0.009,
+            "tests": 13
         },
         "Tests\\Unit\\PHR\\PhrLabReferenceRangeTextTest": {
             "seconds": 0.009,
             "tests": 21
         },
         "Tests\\Unit\\PHR\\VolumeSeriesInspectorTest": {
-            "seconds": 0.042,
+            "seconds": 0.044,
             "tests": 4
         },
         "Tests\\Unit\\PhpunitShardsTest": {
-            "seconds": 0.015,
-            "tests": 9
+            "seconds": 0.024,
+            "tests": 11
         },
         "Tests\\Unit\\PhrDicomDiskRootTest": {
-            "seconds": 1.929,
+            "seconds": 0.824,
             "tests": 9
         },
+        "Tests\\Unit\\PhrStorageChoiceTest": {
+            "seconds": 1.13,
+            "tests": 19
+        },
         "Tests\\Unit\\PhrStorageKeyTest": {
-            "seconds": 3.466,
+            "seconds": 0.646,
             "tests": 16
         },
         "Tests\\Unit\\PhrStorageOptionExceptionTest": {
@@ -758,23 +1106,31 @@
             "tests": 2
         },
         "Tests\\Unit\\PilotDeploymentTest": {
-            "seconds": 3.213,
-            "tests": 36
+            "seconds": 37.344,
+            "tests": 155
         },
         "Tests\\Unit\\Scripts\\BlobsScriptTest": {
-            "seconds": 0.04,
+            "seconds": 0.05,
             "tests": 3
+        },
+        "Tests\\Unit\\Scripts\\MeasurePhrResourcesConnectionTest": {
+            "seconds": 0.001,
+            "tests": 2
         },
         "Tests\\Unit\\Services\\AgentApiReadDaoTest": {
             "seconds": 0.007,
             "tests": 13
         },
         "Tests\\Unit\\Services\\GenAiFileHelperTest": {
-            "seconds": 0.007,
+            "seconds": 0.009,
             "tests": 4
         },
+        "Tests\\Unit\\Services\\PHR\\DeltaDentalClaimAmountsTest": {
+            "seconds": 0.006,
+            "tests": 11
+        },
         "Tests\\Unit\\Services\\PHR\\DeltaDentalEobCsvParserTest": {
-            "seconds": 0.003,
+            "seconds": 0.007,
             "tests": 2
         },
         "Tests\\Unit\\Services\\PHR\\DeltaDentalEobFingerprintTest": {
@@ -786,8 +1142,16 @@
             "tests": 35
         },
         "Tests\\Unit\\Services\\PHR\\Ehi\\EhiDictionaryReaderTest": {
-            "seconds": 0.014,
+            "seconds": 0.015,
             "tests": 15
+        },
+        "Tests\\Unit\\Services\\PHR\\Ehi\\EhiEncounterCategoryTest": {
+            "seconds": 0.011,
+            "tests": 27
+        },
+        "Tests\\Unit\\Services\\PHR\\Ehi\\EhiLabValueTest": {
+            "seconds": 0.01,
+            "tests": 22
         },
         "Tests\\Unit\\Services\\PHR\\Ehi\\EhiMemberClassifierTest": {
             "seconds": 0.001,
@@ -797,68 +1161,80 @@
             "seconds": 0.003,
             "tests": 5
         },
+        "Tests\\Unit\\Services\\PHR\\Ehi\\EhiPreviewChunkTest": {
+            "seconds": 0.385,
+            "tests": 13
+        },
         "Tests\\Unit\\Services\\PHR\\Ehi\\EhiRtfTextTest": {
-            "seconds": 0.048,
+            "seconds": 0.053,
             "tests": 19
         },
         "Tests\\Unit\\Services\\PHR\\Ehi\\EhiTsvReaderTest": {
-            "seconds": 3.858,
+            "seconds": 3.879,
             "tests": 29
         },
+        "Tests\\Unit\\Services\\PHR\\EobPdfTextExtractorTest": {
+            "seconds": 3.819,
+            "tests": 5
+        },
         "Tests\\Unit\\Services\\PHR\\Fills\\PatientNameMatcherTest": {
-            "seconds": 0.014,
-            "tests": 16
+            "seconds": 0.029,
+            "tests": 24
         },
         "Tests\\Unit\\Services\\PHR\\MeritainEobFingerprintTest": {
-            "seconds": 0.001,
-            "tests": 2
-        },
-        "Tests\\Unit\\Services\\PHR\\MeritainEobParserTest": {
-            "seconds": 0.003,
-            "tests": 2
-        },
-        "Tests\\Unit\\Services\\PHR\\Ndc\\FillDisplayCasingTest": {
-            "seconds": 0.017,
-            "tests": 36
-        },
-        "Tests\\Unit\\Services\\PHR\\Ndc\\NdcCandidateUnitNotationTest": {
             "seconds": 0.002,
             "tests": 2
         },
+        "Tests\\Unit\\Services\\PHR\\MeritainEobParserTest": {
+            "seconds": 0.004,
+            "tests": 3
+        },
+        "Tests\\Unit\\Services\\PHR\\Ndc\\FillDisplayCasingTest": {
+            "seconds": 0.021,
+            "tests": 36
+        },
+        "Tests\\Unit\\Services\\PHR\\Ndc\\NdcCandidateUnitNotationTest": {
+            "seconds": 0.003,
+            "tests": 2
+        },
         "Tests\\Unit\\Services\\PHR\\Ndc\\NdcCasingTest": {
-            "seconds": 0.024,
+            "seconds": 0.029,
             "tests": 55
         },
         "Tests\\Unit\\Services\\PHR\\Ndc\\NdcNumberTest": {
-            "seconds": 0.013,
+            "seconds": 0.017,
             "tests": 32
         },
         "Tests\\Unit\\Services\\PHR\\Ndc\\NdcStrengthMatchTest": {
-            "seconds": 0.011,
+            "seconds": 0.013,
             "tests": 24
         },
         "Tests\\Unit\\Services\\PHR\\Ndc\\RxNavListingTest": {
-            "seconds": 0.008,
+            "seconds": 0.009,
             "tests": 15
         },
+        "Tests\\Unit\\Services\\PHR\\PhrCcdaEncounterEntriesTest": {
+            "seconds": 0.282,
+            "tests": 5
+        },
         "Tests\\Unit\\Services\\PHR\\PhrCcdaExporterConformanceTest": {
-            "seconds": 0.221,
+            "seconds": 0.051,
             "tests": 1
         },
         "Tests\\Unit\\Services\\PHR\\PhrCcdaResultEntriesTest": {
-            "seconds": 1.758,
-            "tests": 8
+            "seconds": 0.579,
+            "tests": 9
         },
         "Tests\\Unit\\Services\\PHR\\PhrImmunizationDoseExportTest": {
-            "seconds": 1.983,
+            "seconds": 0.915,
             "tests": 6
         },
         "Tests\\Unit\\Services\\PHR\\PhrLabReferenceRangeExportTest": {
-            "seconds": 0.443,
+            "seconds": 0.11,
             "tests": 2
         },
         "Tests\\Unit\\Services\\PHR\\PhrPdfSummaryRendererTest": {
-            "seconds": 2.647,
+            "seconds": 2.391,
             "tests": 3
         },
         "Tests\\Unit\\Services\\PHR\\PhrSourcePatientsTest": {
@@ -866,11 +1242,19 @@
             "tests": 3
         },
         "Tests\\Unit\\SshAgentActionPinTest": {
-            "seconds": 0.002,
+            "seconds": 0.003,
             "tests": 2
         },
+        "Tests\\Unit\\Support\\AgentApi\\AgentEvidenceCursorTest": {
+            "seconds": 0.59,
+            "tests": 15
+        },
         "Tests\\Unit\\Support\\Logging\\SafeLogTest": {
-            "seconds": 1.743,
+            "seconds": 0.325,
+            "tests": 8
+        },
+        "Tests\\Unit\\Support\\PHR\\PhrHtmlTextTest": {
+            "seconds": 0.004,
             "tests": 8
         }
     }
