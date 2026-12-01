@@ -29,7 +29,7 @@ Route::get('/oauth/callback', [OAuthLoginController::class, 'callback'])
     ->middleware('throttle:20,1')
     ->name('oauth.callback');
 Route::post('/logout', [OAuthLoginController::class, 'logout'])
-    ->middleware('auth')
+    ->middleware('throttle:20,1,logout')
     ->name('logout');
 Route::redirect('/', '/phr');
 

@@ -2,10 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use BWH\Auth\Contracts\AuthUserPolicy;
 use BWH\Auth\Http\Controllers\RelyingPartyLoginController;
+use BWH\Auth\OAuth\OAuthClient;
+use BWH\Auth\OAuth\Session\AuthenticationContext;
+use BWH\Auth\Support\IntendedUrl;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Sign-in and sign-out through the identity provider. The shared controller does the work;
@@ -14,6 +19,21 @@ use Illuminate\View\View;
  */
 class OAuthLoginController extends RelyingPartyLoginController
 {
+    public function redirect(Request $request, OAuthClient $oauth): Response
+    {
+        $account = $this->sessionGuard()->user();
+        if ($account !== null && app(AuthUserPolicy::class)->canLogin($account, $request)
+            && ! $request->session()->has(AuthenticationContext::PENDING_KEY)) {
+            if ($this->returnParameter !== null) {
+                IntendedUrl::remember($request, $this->returnParameter);
+            }
+
+            return redirect()->intended($this->landingUrl($request, $account));
+        }
+
+        return parent::redirect($request, $oauth);
+    }
+
     /**
      * The identity provider is PHR's only sign-in method, so a person sent here
      * to sign in (Passport's authorization endpoint, or any page that needs a

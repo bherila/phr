@@ -4,7 +4,12 @@ namespace Tests\Feature;
 
 use App\Models\PhrPatient;
 use App\Models\User;
+use BWH\Auth\OAuth\AuthenticationRequirement;
 use BWH\Auth\OAuth\ProviderApplications;
+use BWH\Auth\OAuth\Session\AuthenticationContext;
+use Illuminate\Contracts\Encryption\Encrypter;
+use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Auth;
@@ -365,6 +370,143 @@ class OAuthLoginTest extends TestCase
         $this->get('/login')->assertOk()->assertDontSee('https://games.example.test');
     }
 
+    public function test_an_app_launch_completes_its_own_flow_and_opens_the_signed_in_home(): void
+    {
+        $user = $this->boundUser('synthetic-launch-subject');
+        $this->get('/oauth/redirect')->assertRedirect();
+        $state = session('oauth.login.state');
+        $verifier = session('oauth.login.code_verifier');
+        $this->assertIsString($state);
+        $this->assertNotSame('', $state);
+        $this->assertIsString($verifier);
+        $this->fakeProvider('synthetic-launch-subject', 'Synthetic User', 'synthetic-launch@example.test', verifier: $verifier);
+
+        $this->get('/oauth/callback?'.http_build_query(['state' => $state, 'code' => 'authorization-code']))
+            ->assertRedirect('/');
+
+        $this->assertAuthenticatedAs($user);
+        $this->get('/')->assertRedirect('/phr');
+        $this->assertNull(session('oauth.login.state'));
+        Http::assertSentCount(2);
+    }
+
+    public function test_an_already_signed_in_app_launch_opens_home_without_starting_another_flow(): void
+    {
+        Http::fake();
+
+        $this->actingAs($this->boundUser('synthetic-existing-subject'))
+            ->get('/oauth/redirect')->assertRedirect('/');
+
+        $this->get('/')->assertRedirect('/phr');
+        $this->assertNull(session('oauth.login.state'));
+        $this->assertNull(session('oauth.login.code_verifier'));
+        Http::assertNothingSent();
+    }
+
+    public function test_an_explicit_reauthentication_still_starts_a_provider_flow(): void
+    {
+        $requirement = new AuthenticationRequirement(forceLogin: true, maxAge: 0);
+        $response = $this->actingAs($this->boundUser('synthetic-reauth-subject'))
+            ->withSession([AuthenticationContext::PENDING_KEY => $requirement->toArray()])
+            ->get('/oauth/redirect')->assertRedirect();
+        parse_str((string) parse_url((string) $response->headers->get('Location'), PHP_URL_QUERY), $query);
+
+        $this->assertSame('login', $query['prompt'] ?? null);
+        $this->assertSame('0', $query['max_age'] ?? null);
+        $this->assertSame('S256', $query['code_challenge_method'] ?? null);
+        $this->assertNotSame('', session('oauth.login.state'));
+        $this->assertNull(session(AuthenticationContext::PENDING_KEY));
+    }
+
+    public function test_a_signed_in_launch_keeps_only_a_same_site_intended_page(): void
+    {
+        $this->actingAs($this->boundUser('synthetic-intended-subject'))
+            ->get('/oauth/redirect?redirect=/phr/patients')->assertRedirect('/phr/patients');
+
+        $this->get('/oauth/redirect?redirect=https://untrusted.example.test/')->assertRedirect('/');
+        $this->assertNull(session('oauth.login.state'));
+    }
+
+    public function test_a_disabled_account_cannot_use_the_signed_in_shortcut(): void
+    {
+        User::factory()->create();
+        $user = $this->boundUser('synthetic-disabled-launch');
+        $user->forceFill(['user_role' => ''])->save();
+        $this->assertFalse($user->canLogin());
+
+        $this->actingAs($user)->get('/oauth/redirect')
+            ->assertRedirectContains('https://identity.example.test/oauth/authorize?');
+
+        $this->assertNotSame('', session('oauth.login.state'));
+    }
+
+    public function test_a_callback_missing_state_is_rejected_without_contacting_the_provider(): void
+    {
+        Http::fake();
+
+        $this->withSession($this->oauthSession())->get('/oauth/callback?code=authorization-code')
+            ->assertForbidden();
+
+        $this->assertGuest();
+        Http::assertNothingSent();
+    }
+
+    public function test_an_unsolicited_callback_is_rejected_without_contacting_the_provider(): void
+    {
+        Http::fake();
+
+        $this->get('/oauth/callback?state=unsolicited&code=authorization-code')->assertForbidden();
+
+        $this->assertGuest();
+        Http::assertNothingSent();
+    }
+
+    public function test_an_expired_session_still_signs_out_at_the_provider(): void
+    {
+        $this->post('/logout')->assertRedirect(
+            'https://identity.example.test/oauth/end-session?client_id=phr-client&post_logout_redirect_uri='.urlencode(url('/')),
+        );
+
+        $this->assertGuest();
+    }
+
+    public function test_expired_session_logout_keeps_request_forgery_protection(): void
+    {
+        $this->app->bind(PreventRequestForgery::class, static function (Application $app): PreventRequestForgery {
+            return new class($app, $app->make(Encrypter::class)) extends PreventRequestForgery
+            {
+                protected function runningUnitTests(): bool
+                {
+                    return false;
+                }
+            };
+        });
+
+        $this->withHeaders(['Sec-Fetch-Site' => 'same-origin'])->post('/logout')->assertRedirect(
+            'https://identity.example.test/oauth/end-session?client_id=phr-client&post_logout_redirect_uri='.urlencode(url('/')),
+        );
+        $this->withHeaders(['Sec-Fetch-Site' => 'cross-site'])->post('/logout')->assertStatus(419);
+    }
+
+    public function test_expired_session_logout_stays_local_without_a_configured_provider(): void
+    {
+        Config::set('bherila-auth.oauth_client.client_id', '');
+
+        $this->post('/logout')->assertRedirect('/');
+
+        $this->assertGuest();
+    }
+
+    public function test_the_public_logout_handoff_is_rate_limited(): void
+    {
+        for ($attempt = 0; $attempt < 20; $attempt++) {
+            $this->post('/logout')->assertRedirectContains('https://identity.example.test/oauth/end-session?');
+        }
+
+        $this->post('/logout')->assertTooManyRequests();
+        $this->get('/oauth/redirect')->assertRedirectContains('https://identity.example.test/oauth/authorize?');
+    }
+
     private function boundUser(string $subject): User
     {
         $user = User::factory()->create();
@@ -387,13 +529,13 @@ class OAuthLoginTest extends TestCase
     /**
      * @param  list<array<string, string>>  $apps
      */
-    private function fakeProvider(string $subject, string $name, string $email, array $apps = []): void
+    private function fakeProvider(string $subject, string $name, string $email, array $apps = [], ?string $verifier = null): void
     {
-        Http::fake(function (Request $request) use ($subject, $name, $email, $apps) {
+        Http::fake(function (Request $request) use ($subject, $name, $email, $apps, $verifier) {
             if ($request->url() === 'https://identity.example.test/oauth/token') {
                 $this->assertSame('authorization_code', $request['grant_type']);
                 $this->assertSame('authorization-code', $request['code']);
-                $this->assertSame(str_repeat('v', 64), $request['code_verifier']);
+                $this->assertSame($verifier ?? str_repeat('v', 64), $request['code_verifier']);
 
                 return Http::response(['access_token' => 'test-access-token'], 200);
             }
