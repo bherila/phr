@@ -54,6 +54,7 @@ return [
         // merge, so an omitted key is blank rather than inherited, and `endSessionUrl()`
         // aborts 503 on a blank one.
         'end_session_path' => '/oauth/end-session',
+        'application_launcher_path' => '/applications',
     ],
 
     // The agent-API authorization-server profile: every URL derives from APP_URL,
@@ -168,6 +169,8 @@ return [
     // `user` with no patient access. See App\Auth\OAuthAccounts.
     'oauth_login' => [
         'accounts' => OAuthAccounts::class,
+        'reuse_existing_session' => true,
+        'redirect_denied_to_provider' => true,
     ],
 
     'migrations' => [

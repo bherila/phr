@@ -37,6 +37,7 @@ class OAuthLoginTest extends TestCase
             'token_path' => '/oauth/token',
             'identity_path' => '/api/oauth/user',
             'end_session_path' => '/oauth/end-session',
+            'application_launcher_path' => '/applications',
         ]);
     }
 
@@ -197,7 +198,7 @@ class OAuthLoginTest extends TestCase
         $this->fakeProvider('disabled-provider-subject', 'Disabled Account', 'disabled-account@example.test');
 
         $this->withSession($this->oauthSession())
-            ->get('/oauth/callback?state=expected-state&code=authorization-code')
+            ->getJson('/oauth/callback?state=expected-state&code=authorization-code')
             ->assertForbidden();
 
         $this->assertGuest();
@@ -505,6 +506,37 @@ class OAuthLoginTest extends TestCase
 
         $this->post('/logout')->assertTooManyRequests();
         $this->get('/oauth/redirect')->assertRedirectContains('https://identity.example.test/oauth/authorize?');
+    }
+
+    public function test_a_browser_admission_denial_returns_to_the_provider_and_clears_cached_applications(): void
+    {
+        User::factory()->create();
+        $user = $this->boundUser('synthetic-denied-subject');
+        $user->forceFill(['user_role' => ''])->save();
+        $this->assertFalse($user->canLogin());
+        $this->fakeProvider('synthetic-denied-subject', 'Synthetic User', 'synthetic-denied@example.test');
+
+        $this->withSession($this->oauthSession() + [ProviderApplications::SESSION_KEY => [
+            ['key' => 'synthetic-app', 'name' => 'Synthetic Application', 'url' => 'https://app.example.test/oauth/redirect'],
+        ]])->get('/oauth/callback?state=expected-state&code=authorization-code')
+            ->assertRedirect('https://identity.example.test/applications?access_denied=1')
+            ->assertSessionMissing(ProviderApplications::SESSION_KEY);
+
+        $this->assertGuest();
+    }
+
+    public function test_a_json_admission_denial_keeps_its_forbidden_response(): void
+    {
+        User::factory()->create();
+        $user = $this->boundUser('synthetic-json-denied');
+        $user->forceFill(['user_role' => ''])->save();
+        $this->assertFalse($user->canLogin());
+        $this->fakeProvider('synthetic-json-denied', 'Synthetic User', 'synthetic-json-denied@example.test');
+
+        $this->withSession($this->oauthSession())
+            ->getJson('/oauth/callback?state=expected-state&code=authorization-code')->assertForbidden();
+
+        $this->assertGuest();
     }
 
     private function boundUser(string $subject): User
