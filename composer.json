@@ -12,7 +12,7 @@
     "require": {
         "php": "^8.5",
         "barryvdh/laravel-dompdf": "^3.1.2",
-        "bherila/auth-laravel": "dev-fix/provider-access-denials#59cc724e3d8aab9e1d8e69b812ccb11cdd5485cd as 0.32.4",
+        "bherila/auth-laravel": "dev-fix/provider-access-denials#ffc6f1a07f9a2f335683b9763b0e6fc90ebb78f5 as 0.32.4",
         "bherila/genai-laravel": "^0.4.0",
         "bherila/mcp-laravel-bridge": "^0.7.0",
         "helgesverre/toon": "^3.3.0",
