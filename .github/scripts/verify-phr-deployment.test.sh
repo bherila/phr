@@ -135,6 +135,7 @@ elif [[ "${2:-}" == 'if [ -f "$HOME/.config/phr/cron-enabled" ]'* ]]; then
     printf '%s\n' "${PHR_TEST_CRON_GATE:-present}"
 else
     input=$(cat)
+    if [[ "$input" == *phr_grant_web_server_read* ]]; then echo 'web-server-read-grant' >>"$PHR_TEST_SSH_LOG"; fi
     if [[ "$input" == *ohif_artifact=ok* && "${PHR_TEST_ARTIFACT_FAILURE:-false}" == true ]]; then exit 1; fi
 fi
 SCRIPT
@@ -217,6 +218,15 @@ printf '%s\n' \
 
 "$verifier" >/dev/null
 grep -Fq "$DEPLOY_CANDIDATE_DIR" "$ssh_log"
+if grep -Fxq web-server-read-grant "$ssh_log"; then
+    echo 'A cPanel host was sent the plain Linux web server ACL grant.' >&2; exit 1
+fi
+reset_remote_logs
+DEPLOY_HOST_PROFILE=linux "$verifier" >/dev/null
+grep -Fxq web-server-read-grant "$ssh_log"
+if DEPLOY_HOST_PROFILE=other "$verifier" >/dev/null 2>&1; then
+    echo 'Unexpected host profile accepted.' >&2; exit 1
+fi
 
 for status in 500 302; do
     if PHR_TEST_LOGIN_STATUS="$status" "$verifier" >/dev/null 2>&1; then

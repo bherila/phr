@@ -77,6 +77,18 @@ if [[ -n "${OHIF_RUN_ID:-}" ]]; then
     OHIF_LOCK_OWNER="$DEPLOY_RELEASE_ID" bash "$script_dir/publish-ohif-dist.sh"
 fi
 
+# A plain Linux host's web server reads the application only through ACLs, and publication
+# can have created files without them. Grant them before any public asset is checked.
+case "${DEPLOY_HOST_PROFILE:-cpanel}" in
+    cpanel) ;;
+    linux)
+        "$ssh_bin" "$DEPLOY_SSH_TARGET" \
+            "bash -s -- $(printf '%q ' "$DEPLOY_DIR" "$DEPLOY_PHP_BINARY" "$DEPLOY_DIR")" \
+            <"$script_dir/grant-phr-web-server-read.sh"
+        ;;
+    *) echo 'DEPLOY_HOST_PROFILE must be cpanel or linux.' >&2; exit 2 ;;
+esac
+
 request() {
     local name="$1" url="$2"
     shift 2

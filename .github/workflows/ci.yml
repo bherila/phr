@@ -778,7 +778,22 @@ jobs:
           OHIF_SOURCE_COMMIT: ${{ steps.ohif.outputs.source_commit }}
         run: bash .github/scripts/publish-ohif-dist.sh
 
-      - name: Deploy with the shared cPanel action
+      # The action runs each hook as one file, so hooks that must run together are
+      # concatenated, the way the pilot composes its pre-migrate hook.
+      - name: Compose the production hooks
+        if: ${{ steps.app-plan.outputs.proceed == 'true' }}
+        run: |
+          set -euo pipefail
+          # Refuse to migrate unless the candidate's resolved configuration reaches only the
+          # host's local database and Redis, then provision candidate secrets.
+          cat scripts/deploy/linux/assert-local-database.sh .github/scripts/provision-phr-candidate-secrets.sh > "$RUNNER_TEMP/phr-pre-migrate.sh"
+          # Let the host's web server read the activated release, then verify it in maintenance.
+          cat .github/scripts/grant-phr-web-server-read.sh .github/scripts/verify-phr-activation.sh > "$RUNNER_TEMP/phr-post-activate.sh"
+
+      # Production is a dedicated account on a plain Linux host: nginx in front of the
+      # account's own PHP-FPM pool, with the host's crontab running PHR's scheduler and
+      # worker through a wrapper gated by a marker file. See docs/deployment.md.
+      - name: Deploy with the shared deployment action
         if: ${{ steps.app-plan.outputs.proceed == 'true' }}
         uses: bherila/shared-cpanel-deployment@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
         env:
@@ -789,12 +804,19 @@ jobs:
           OHIF_ARTIFACT_DIGEST: ${{ steps.ohif.outputs.artifact_digest }}
           OHIF_SOURCE_COMMIT: ${{ steps.ohif.outputs.source_commit }}
         with:
+          host-profile: linux
           ssh-host: ${{ secrets.SSH_HOST }}
           ssh-username: ${{ secrets.SSH_USERNAME }}
           ssh-private-key: ${{ secrets.PHR_PRODUCTION_SSH_KEY }}
           ssh-known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
           deploy-dir: phr-laravel
           site-url: https://phr.bherila.net
+          # The vhost listens on 443 with a self-signed origin certificate; the action's
+          # health and PHP checks connect to it on loopback under the site's name (Host and
+          # SNI) and, for the host talking to itself only, do not verify that certificate.
+          origin-url: https://127.0.0.1
+          php-version: '8.5'
+          # php-binary defaults to /usr/bin/php for host-profile linux; .htaccess is never touched.
           atomic-layout: stable-directory
           initial-live-commit: ${{ vars.ATOMIC_INITIAL_LIVE_COMMIT }}
           recovery-release-id: ${{ vars.ATOMIC_RECOVERY_RELEASE_ID }}
@@ -803,6 +825,18 @@ jobs:
           operational-audit: true
           runtime-audit: true
           post-finalize-script: .github/scripts/verify-phr-finalized.sh
+          env-source: .config/phr/deployment.env
+          env-values: |
+            DB_URL=
+            DB_SOCKET=
+          env-assert: |
+            DB_URL=
+            DB_SOCKET=
+            DB_CONNECTION=mariadb
+            DB_HOST=127.0.0.1
+            APP_ENV=production
+            APP_DEBUG=false
+            APP_URL=https://phr.bherila.net
           # The pre-migrate hook runs the digest-key installer from the candidate.
           # Keep the shared action's standard application paths plus that helper.
           paths: |
@@ -832,16 +866,20 @@ jobs:
             s3-blobs
             /storage/app/private/oauth/
           passport-key-directory: storage/app/private/oauth
-          artisan-memory-limit: 1G
+          artisan-memory-limit: 2G
           artisan-commands: phr:agent-api:verify-oauth-keys
+          # The vhost passes only index.php to PHP-FPM, so the action's temporary PHP probe
+          # cannot run; the preflight, audits and PHR's verifiers prove the runtime instead.
+          # This limit applies only if verify-web-php is turned on; the pool sets its own.
+          verify-web-php: false
+          web-memory-limit: 2G
+          preflight-script: scripts/deploy/linux/preflight.sh
           quiesce-script: .github/scripts/quiesce-phr-deployment.sh
-          pre-migrate-script: .github/scripts/provision-phr-candidate-secrets.sh
+          pre-migrate-script: ${{ runner.temp }}/phr-pre-migrate.sh
           post-deploy-script: .github/scripts/verify-phr-candidate.sh
-          post-activate-script: .github/scripts/verify-phr-activation.sh
-          install-cron: true
-          cron-memory-limit: 1G
-          cron-lines: |
-            */5 * * * * cd "$HOME/phr-laravel" && PHR_CRON_MEMORY_LIMIT=1G /opt/cpanel/ea-php85/root/usr/bin/php artisan phr:uptime:run-scheduler >> /dev/null 2>&1 # JOB:phr-laravel-scheduler
-          extra-cron-lines: |
-            */5 * * * * cd "$HOME/phr-laravel" && PHR_CRON_MEMORY_LIMIT=1G /usr/bin/flock -n "$HOME/phr-laravel/storage/framework/phr-queue-worker.lock" /opt/cpanel/ea-php85/root/usr/bin/php artisan phr:uptime:run-worker >> /dev/null 2>&1 # JOB:phr-laravel-queue-worker
+          post-activate-script: ${{ runner.temp }}/phr-post-activate.sh
+          # The host's crontab owns the scheduler and worker lines; the action pauses them by
+          # removing this marker and restores it afterwards. It never creates the marker.
+          install-cron: false
+          cron-gate-file: .config/phr/cron-enabled
           verification-script: .github/scripts/verify-phr-deployment.sh
