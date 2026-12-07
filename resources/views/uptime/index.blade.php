@@ -8,7 +8,7 @@
       <p class="text-sm font-medium uppercase tracking-wider text-muted-foreground">Admin operations</p>
       <h1 class="text-3xl font-semibold text-foreground">Uptime</h1>
       <p class="max-w-3xl text-sm text-muted-foreground">
-        Sanitized cPanel cron and Laravel task history. A stale status means an expected heartbeat has not arrived.
+        Sanitized host cron and Laravel task history. A stale status means an expected heartbeat has not arrived.
         Times are shown in UTC.
       </p>
     </header>

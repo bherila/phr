@@ -33,8 +33,8 @@ class UptimeDashboardTest extends TestCase
         $this->actingAs($firstUser)->get('/uptime')
             ->assertOk()
             ->assertViewIs('uptime.index')
-            ->assertSee('cPanel Laravel scheduler')
-            ->assertSee('cPanel queue worker');
+            ->assertSee('Laravel scheduler (host cron)')
+            ->assertSee('Queue worker (host cron)');
 
         $this->actingAs($this->createAdminUser())->get('/uptime')->assertOk();
     }
