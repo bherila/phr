@@ -131,6 +131,8 @@ set -euo pipefail
 printf '%s\n' "$*" >>"$PHR_TEST_SSH_LOG"
 if [[ "${2:-}" == 'crontab -l' ]]; then
     cat "$PHR_TEST_CRONTAB"
+elif [[ "${2:-}" == 'if [ -f "$HOME/.config/phr/cron-enabled" ]'* ]]; then
+    printf '%s\n' "${PHR_TEST_CRON_GATE:-present}"
 else
     input=$(cat)
     if [[ "$input" == *ohif_artifact=ok* && "${PHR_TEST_ARTIFACT_FAILURE:-false}" == true ]]; then exit 1; fi
@@ -471,5 +473,34 @@ if "$verifier" >/dev/null 2>&1; then
     echo 'Expected a missing queue-worker cron to fail.' >&2
     exit 1
 fi
+
+# Host-owned cron (install-cron false): the host's gated wrapper lines and its marker.
+printf '%s\n' \
+    '* * * * * PHR_CRON_MEMORY_LIMIT=1G /usr/local/libexec/example-phr-cron scheduler >> /dev/null 2>&1 # JOB:phr-laravel-scheduler' \
+    '* * * * * PHR_CRON_MEMORY_LIMIT=1G /usr/local/libexec/example-phr-cron worker >> /dev/null 2>&1 # JOB:phr-laravel-worker' \
+    >"$fake_crontab"
+if "$verifier" >/dev/null 2>&1; then
+    echo 'Expected managed cron expectations to refuse the host-owned lines.' >&2
+    exit 1
+fi
+export DEPLOY_INSTALL_CRON=false DEPLOY_CRON_GATE_FILE=.config/phr/cron-enabled
+reset_remote_logs
+"$verifier" >/dev/null
+grep -Fq '.config/phr/cron-enabled' "$ssh_log"
+if PHR_TEST_CRON_GATE=absent "$verifier" >/dev/null 2>&1; then
+    echo 'Expected an absent host cron gate to fail.' >&2
+    exit 1
+fi
+if DEPLOY_CRON_GATE_FILE='../escape' "$verifier" >/dev/null 2>&1; then
+    echo 'Expected an unsafe cron gate path to fail.' >&2
+    exit 1
+fi
+# shellcheck disable=SC2016 # $HOME must remain literal in the cron fixtures.
+printf '%s\n' '*/5 * * * * cd "$HOME/phr-laravel" && /usr/bin/php artisan phr:uptime:run-worker >> /dev/null 2>&1 # JOB:phr-laravel-queue-worker' >>"$fake_crontab"
+if "$verifier" >/dev/null 2>&1; then
+    echo 'Expected a managed worker beside the host-owned lines to fail.' >&2
+    exit 1
+fi
+unset DEPLOY_INSTALL_CRON DEPLOY_CRON_GATE_FILE
 
 echo 'verify PHR deployment tests passed'

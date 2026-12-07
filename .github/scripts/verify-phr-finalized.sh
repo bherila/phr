@@ -55,5 +55,12 @@ if ! timeout --kill-after=5s 60s "$ssh_bin" "$DEPLOY_SSH_TARGET" 'crontab -l' > 
 fi
 # shellcheck source=./verify-phr-cron.sh
 source "$script_dir/verify-phr-cron.sh"
-verify_phr_cron "$scratch/crontab"
+cron_gate=''
+if [[ "${DEPLOY_INSTALL_CRON:-true}" == false ]]; then
+    cron_gate_probe=$(phr_cron_gate_probe)
+    if ! cron_gate=$(timeout --kill-after=5s 60s "$ssh_bin" "$DEPLOY_SSH_TARGET" "$cron_gate_probe" < /dev/null 2> "$scratch/error"); then
+        echo 'Finalized PHR cron gate could not be read; diagnostics redacted.' >&2; exit 1
+    fi
+fi
+verify_phr_cron "$scratch/crontab" "$cron_gate"
 echo 'Finalized PHR release, OAuth key pair and canonical cron proved read-only.'

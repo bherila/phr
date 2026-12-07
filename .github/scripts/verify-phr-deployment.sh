@@ -321,11 +321,15 @@ timeout 60 "$ssh_bin" "$DEPLOY_SSH_TARGET" \
     "bash -s -- $(printf '%q ' "$DEPLOY_DIR" "$DEPLOY_PHP_BINARY" "$DEPLOY_RELEASE_ID" "$DEPLOY_SOURCE_COMMIT" "$DEPLOY_RELEASE_ID")" \
     <"$script_dir/verify-phr-ohif-artifact.sh"
 
-crontab_file="$verify_root/crontab"
-"$ssh_bin" "$DEPLOY_SSH_TARGET" 'crontab -l' >"$crontab_file"
-
 # shellcheck source=./verify-phr-cron.sh
 source "$script_dir/verify-phr-cron.sh"
-verify_phr_cron "$crontab_file"
+crontab_file="$verify_root/crontab"
+"$ssh_bin" "$DEPLOY_SSH_TARGET" 'crontab -l' >"$crontab_file"
+cron_gate=''
+if [[ "${DEPLOY_INSTALL_CRON:-true}" == false ]]; then
+    cron_gate_probe=$(phr_cron_gate_probe)
+    cron_gate=$("$ssh_bin" "$DEPLOY_SSH_TARGET" "$cron_gate_probe" </dev/null)
+fi
+verify_phr_cron "$crontab_file" "$cron_gate"
 
 echo 'Production PHR HTTP, login, assets, OAuth, MCP, OHIF, queue, key, memory, and cron checks passed.'
