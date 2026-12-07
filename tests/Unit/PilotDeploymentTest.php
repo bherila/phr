@@ -381,7 +381,7 @@ JS;
             }
         }
         file_put_contents($candidate.'/.env', $env);
-        $process = new Process(['bash', $script ?? $this->root.'/scripts/deploy/pilot/assert-local-database.sh',
+        $process = new Process(['bash', $script ?? $this->root.'/scripts/deploy/linux/assert-local-database.sh',
             $relative, PHP_BINARY, 'sample-app'], null, $this->isolatedEnvironment(['HOME' => $home] + $processEnv));
         $process->run();
 
@@ -573,7 +573,7 @@ JS;
         // The shared action installs and asserts .env, enters the risk boundary, then runs this
         // hook immediately before config:clear and migrate; the resolved check must come first.
         $this->assertSame(['${{ runner.temp }}/pilot-pre-migrate.sh'], self::block($text, 'pre-migrate-script'));
-        $this->assertSame(['scripts/deploy/pilot/assert-local-database.sh', '.github/scripts/provision-phr-candidate-secrets.sh'],
+        $this->assertSame(['scripts/deploy/linux/assert-local-database.sh', '.github/scripts/provision-phr-candidate-secrets.sh'],
             $this->composedPreMigrateSources($text));
         $compose = strpos($text, '      - name: Compose the pilot pre-migrate hook');
         $publish = strpos($text, '      - name: Publish the isolated native PHP release');
@@ -581,8 +581,8 @@ JS;
         $this->assertNotFalse($publish);
         $this->assertLessThan($publish, $compose);
         $this->assertContains('scripts', self::block($text, 'paths'), 'The resolved check boots the uploaded candidate.');
-        foreach (['prepare-host.sh', 'assert-local-database.sh'] as $script) {
-            $this->assertStringContainsString('$pilot = "mariadb";', file_get_contents($this->root.'/scripts/deploy/pilot/'.$script));
+        foreach (['pilot/prepare-host.sh' => '$pilot = "mariadb";', 'linux/assert-local-database.sh' => '$local = "mariadb";'] as $script => $connection) {
+            $this->assertStringContainsString($connection, file_get_contents($this->root.'/scripts/deploy/'.$script));
         }
     }
 

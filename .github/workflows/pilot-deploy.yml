@@ -92,7 +92,7 @@ jobs:
         run: |
           set -euo pipefail
           # Verify the candidate's resolved database destination before provisioning secrets or migrating.
-          cat scripts/deploy/pilot/assert-local-database.sh .github/scripts/provision-phr-candidate-secrets.sh > "$RUNNER_TEMP/pilot-pre-migrate.sh"
+          cat scripts/deploy/linux/assert-local-database.sh .github/scripts/provision-phr-candidate-secrets.sh > "$RUNNER_TEMP/pilot-pre-migrate.sh"
 
       - name: Configure pilot-only SSH transport
         uses: bherila/shared-cpanel-deployment/configure-ssh@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
@@ -216,7 +216,7 @@ jobs:
           operational-audit: 'true'
           runtime-audit: 'true'
           install-cron: false
-          preflight-script: scripts/deploy/pilot/preflight.sh
+          preflight-script: scripts/deploy/linux/preflight.sh
           quiesce-script: scripts/deploy/pilot/quiesce.sh
           post-activate-script: .github/scripts/grant-phr-web-server-read.sh
           verification-script: scripts/deploy/pilot/verify-live.sh
