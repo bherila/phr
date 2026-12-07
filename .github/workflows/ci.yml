@@ -795,7 +795,7 @@ jobs:
       # worker through a wrapper gated by a marker file. See docs/deployment.md.
       - name: Deploy with the shared deployment action
         if: ${{ steps.app-plan.outputs.proceed == 'true' }}
-        uses: bherila/shared-cpanel-deployment@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
+        uses: bherila/shared-cpanel-deployment@2093f492aa232b61a305f7fd188192d1c5c6117b # v2.8.0
         env:
           OHIF_SSH_TARGET: phr-ohif
           OHIF_BUNDLE_DIR: ohif-desired

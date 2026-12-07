@@ -33,7 +33,7 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
+        uses: bherila/shared-cpanel-deployment/tooling@2093f492aa232b61a305f7fd188192d1c5c6117b # v2.8.0
       - name: Install PHP for actual synthetic filesystem and framework fixtures
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
@@ -64,9 +64,9 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
+        uses: bherila/shared-cpanel-deployment/tooling@2093f492aa232b61a305f7fd188192d1c5c6117b # v2.8.0
       - name: Configure the verified production SSH identity
-        uses: bherila/shared-cpanel-deployment/configure-ssh@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
+        uses: bherila/shared-cpanel-deployment/configure-ssh@2093f492aa232b61a305f7fd188192d1c5c6117b # v2.8.0
         with:
           alias: phr-resume
           host: ${{ secrets.SSH_HOST }}
