@@ -5,13 +5,14 @@ declare(strict_types=1);
 
 try {
     [, $release, $commit, $nonce, $inode, $mode, $maintenance, $cacheHash, $recoveryHash,
-        $markerHash, $markerMtime, $incidentStart, $incidentEnd, $markerGuard] = $argv;
+        $markerHash, $markerMtime, $incidentStart, $incidentEnd, $markerGuard, $recoveryKind] = $argv;
     if (PHP_MAJOR_VERSION !== 8 || PHP_MINOR_VERSION !== 5
         || ! preg_match('/\A[a-f0-9]{12}-[0-9]+-[0-9]+\z/', $release)
         || ! preg_match('/\A[a-f0-9]{40}\z/', $commit)
         || ! preg_match('/\Aresume-[a-f0-9]{32}\z/', $nonce)
         || ! in_array($mode, ['idle', 'owned'], true)
-        || ! in_array($maintenance, ['present', 'absent', 'either'], true)) {
+        || ! in_array($maintenance, ['present', 'absent', 'either'], true)
+        || ! in_array($recoveryKind, ['cron', 'cron-gate'], true)) {
         exit(1);
     }
     $home = getenv('HOME');
@@ -63,7 +64,8 @@ try {
         exit(1);
     }
     $cache = $stable.'/bootstrap/cache/config.php';
-    $recovery = $control.'/recovery/'.$release.'.cron';
+    // Saved paused crontab lines, or the removed cron gate marker of host-owned cron.
+    $recovery = $control.'/recovery/'.$release.'.'.$recoveryKind;
     $regular($cache, 4 * 1024 * 1024);
     $regular($recovery, 1024 * 1024);
     foreach (['private', 'public'] as $kind) {

@@ -77,7 +77,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RESUME_SSH_TARGET: phr-resume
-          RESUME_PHP_BINARY: /opt/cpanel/ea-php85/root/usr/bin/php
+          # Production is a plain Linux host: system PHP, host-owned cron gated by
+          # this marker, and a vhost that passes only index.php to PHP-FPM.
+          RESUME_PHP_BINARY: /usr/bin/php
+          RESUME_HOST_PROFILE: linux
+          RESUME_CRON_GATE_FILE: .config/phr/cron-enabled
           RESUME_EXPECTED_RELEASE: ${{ inputs.expected_release }}
           RESUME_EXPECTED_COMMIT: ${{ inputs.expected_commit }}
           PHR_SHARED_ACTION_DIR: ${{ steps.tooling.outputs.path }}

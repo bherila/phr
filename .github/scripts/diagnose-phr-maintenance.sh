@@ -7,6 +7,15 @@ set -euo pipefail
     && ${DIAG_EXPECTED_COMMIT:-} =~ ^[a-f0-9]{40}$ ]] || {
     echo 'Maintenance diagnostic inputs invalid.' >&2; exit 2;
 }
+# cpanel: deployment-managed cron and a vhost that runs the temporary PHP probe. linux: host-owned
+# cron gated by a marker file, and a vhost that passes only index.php to PHP-FPM, so the probe
+# cannot run there and is reported as not applicable.
+host_profile=${DIAG_HOST_PROFILE:-cpanel}
+case "$host_profile" in
+    cpanel) recovery_kind=cron ;;
+    linux) recovery_kind=cron-gate ;;
+    *) echo 'Maintenance diagnostic inputs invalid.' >&2; exit 2 ;;
+esac
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 shared=${PHR_SHARED_ACTION_DIR:?Verified shared action checkout required}
 [[ -f "$shared/scripts/operational-audit.sh" && -f "$shared/scripts/verify-web-php.sh" && -f "$shared/scripts/origin-fetch.sh" ]] || exit 2
@@ -21,7 +30,7 @@ bounded() {
 }
 state_proof() {
     if ! bounded timeout --kill-after=5s 60s "$ssh_bin" "${ssh_options[@]}" "$DIAG_SSH_TARGET" \
-        "bash -s -- $(printf '%q ' "$DIAG_PHP_BINARY" "$DIAG_EXPECTED_RELEASE" "$DIAG_EXPECTED_COMMIT")" \
+        "bash -s -- $(printf '%q ' "$DIAG_PHP_BINARY" "$DIAG_EXPECTED_RELEASE" "$DIAG_EXPECTED_COMMIT" "$recovery_kind")" \
         <"$script_dir/inspect-phr-maintenance.sh" >"$scratch/state" 2>"$scratch/error"; then
         echo 'PHR identity/state proof failed; diagnostics redacted.' >&2; return 1;
     fi
@@ -63,15 +72,19 @@ done
 # Re-check idle identity immediately before creating the temporary web PHP probe.
 before_web=$(state_proof) || { echo 'PHR diagnostic stopped before web probe.' >&2; exit 1; }
 [[ "$before_web" == "$initial_state" ]] || { echo 'PHR state changed during diagnosis.' >&2; exit 1; }
-web_status=0
-bounded timeout --kill-after=20s 100s bash "$shared/scripts/verify-web-php.sh" \
-    "$DIAG_SSH_TARGET" phr-laravel https://phr.bherila.net 8.5 1024M "${ssh_options[@]}" \
-    >"$scratch/web" 2>&1 || web_status=$?
-if [[ "$web_status" == 0 ]] && ! grep -Fq 'Could not delete' "$scratch/web"; then
-    echo 'phr-web-runtime validated=yes cleanup=confirmed'
+if [[ "$host_profile" == linux ]]; then
+    echo 'phr-web-runtime validated=not-applicable cleanup=none'
 else
-    echo 'phr-web-runtime validated=no cleanup=unconfirmed'
-    failures=$((failures + 1))
+    web_status=0
+    bounded timeout --kill-after=20s 100s bash "$shared/scripts/verify-web-php.sh" \
+        "$DIAG_SSH_TARGET" phr-laravel https://phr.bherila.net 8.5 1024M "${ssh_options[@]}" \
+        >"$scratch/web" 2>&1 || web_status=$?
+    if [[ "$web_status" == 0 ]] && ! grep -Fq 'Could not delete' "$scratch/web"; then
+        echo 'phr-web-runtime validated=yes cleanup=confirmed'
+    else
+        echo 'phr-web-runtime validated=no cleanup=unconfirmed'
+        failures=$((failures + 1))
+    fi
 fi
 final_state=$(state_proof) || { echo 'PHR diagnostic final identity/state proof failed.' >&2; exit 1; }
 [[ "$final_state" == "$initial_state" ]] || { echo 'PHR state changed during diagnosis.' >&2; exit 1; }

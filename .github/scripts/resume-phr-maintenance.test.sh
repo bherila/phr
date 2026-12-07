@@ -64,6 +64,7 @@ case ${!#} in
         elif [[ ${FIXTURE_HTTP_FAIL:-} == 1 ]]; then printf 500
         else printf 302; fi ;;
     https://phr.bherila.net/_deploy-php-check-*.php)
+        printf 'web-probe\n' >>"$FIXTURE_CALLS"
         if [[ ${FIXTURE_WEB_FAIL:-} == 1 && -d $FIXTURE_HOME/.deployments/phr-laravel/deploy.lock ]]; then
             printf '<!DOCTYPE html>PRIVATE_RESPONSE_SECRET' >"$output"; printf '200|text/html'
         else printf '8.5|1024M|litespeed' >"$output"; printf '200|text/plain'; fi ;;
@@ -76,6 +77,7 @@ set -euo pipefail
 if [[ $1 == -l ]]; then
     if [[ ${FIXTURE_CRON_MISSING:-} == 1 && ! -s $FIXTURE_CRON ]]; then echo 'no crontab for fixture-user' >&2; exit "${FIXTURE_CRON_MISSING_STATUS:-1}"; fi
     if [[ ${FIXTURE_CRON_UNKNOWN:-} == 1 ]]; then printf 'permission denied\nPRIVATE_CRON_READ_SECRET' >&2; exit 1; fi
+    if [[ ${FIXTURE_CRON_FAIL_WITH_GATE:-} == 1 && -e $FIXTURE_HOME/.config/phr/cron-enabled ]]; then exit 1; fi
     cat "$FIXTURE_CRON"; exit
 fi
 cp -- "$1" "$FIXTURE_CRON"
@@ -337,4 +339,57 @@ FIXTURE_HANG_UP=1 reject
 grep -q '^down$' "$FIXTURE_CALLS"
 if grep -q '^unsafe-live-up-process$' "$FIXTURE_CALLS"; then exit 1; fi
 grep -Fq 'rollback=maintenance cron=paused lock=released' "$scratch/output"
+# Plain Linux host: the host's crontab owns the scheduler and worker lines, which run only while
+# the cron gate marker exists. The failed deployment removed the marker and saved it as recovery
+# evidence; resuming restores exactly that marker and never writes the crontab or probes web PHP.
+reset_linux_fixture() {
+    reset_fixture
+    printf 'synthetic gate bytes\n' >"$control/recovery/$RESUME_EXPECTED_RELEASE.cron-gate"
+    mkdir -p "$FIXTURE_HOME/.config/phr"
+    printf '%s\n' '# unrelated account entries' \
+        '* * * * * PHR_CRON_MEMORY_LIMIT=1G /usr/local/libexec/example-phr-cron scheduler >> /dev/null 2>&1 # JOB:phr-laravel-scheduler' \
+        '* * * * * PHR_CRON_MEMORY_LIMIT=1G /usr/local/libexec/example-phr-cron worker >> /dev/null 2>&1 # JOB:phr-laravel-worker' >"$FIXTURE_CRON"
+    cp "$FIXTURE_CRON" "$scratch/foreign-cron"
+}
+gate="$scratch/home/.config/phr/cron-enabled"
+export RESUME_HOST_PROFILE=linux RESUME_CRON_GATE_FILE=.config/phr/cron-enabled
+reset_linux_fixture
+run_resume || { cat "$scratch/output" >&2; exit 1; }
+assert_private
+[[ ! -e $shared/storage/framework/down && ! -e $control/deploy.lock ]]
+cmp -s "$gate" "$control/recovery/$RESUME_EXPECTED_RELEASE.cron-gate"
+cmp -s "$FIXTURE_CRON" "$scratch/foreign-cron"
+grep -Fq 'result=serving' "$scratch/output"
+grep -Fq 'web=not-applicable' "$scratch/output"
+if grep -Eq '^(cron-write|web-probe)$' "$FIXTURE_CALLS"; then echo 'Resume wrote host cron or probed web PHP.' >&2; exit 1; fi
+# Rollback after up removes the marker again, so the scheduler and worker stay paused.
+reset_linux_fixture
+FIXTURE_HTTP_FAIL=1 reject
+[[ -f $shared/storage/framework/down && ! -e $control/deploy.lock && ! -e $gate ]]
+grep -q '^down$' "$FIXTURE_CALLS"
+grep -Fq 'rollback=maintenance cron=paused lock=released' "$scratch/output"
+cmp -s "$FIXTURE_CRON" "$scratch/foreign-cron"
+# A failure after the marker is restored removes it again: the rollback must pause cron itself.
+reset_linux_fixture
+FIXTURE_CRON_FAIL_WITH_GATE=1 reject
+[[ -f $shared/storage/framework/down && ! -e $control/deploy.lock && ! -e $gate ]]
+grep -Fq 'rollback=maintenance cron=paused lock=released' "$scratch/output"
+# Refuse before up: cron already running, no saved marker, or a deployment-managed line beside
+# the host's lines (each job would run twice).
+reset_linux_fixture
+touch "$gate"
+reject
+if grep -q '^up$' "$FIXTURE_CALLS"; then exit 1; fi
+rm "$gate"
+rm "$control/recovery/$RESUME_EXPECTED_RELEASE.cron-gate"
+reject
+if grep -q '^up$' "$FIXTURE_CALLS"; then exit 1; fi
+reset_linux_fixture
+# shellcheck disable=SC2016 # Cron expands the literal home on the host.
+printf '%s\n' '*/5 * * * * cd "$HOME/phr-laravel" && /usr/bin/php artisan phr:uptime:run-worker >> /dev/null 2>&1 # JOB:phr-laravel-queue-worker' >>"$FIXTURE_CRON"
+reject
+[[ ! -e $gate ]]
+if grep -q '^up$' "$FIXTURE_CALLS"; then exit 1; fi
+RESUME_CRON_GATE_FILE=../escape reject
+unset RESUME_HOST_PROFILE RESUME_CRON_GATE_FILE
 echo 'Guarded PHR resume: exact CI/identity, busy refusal, schema/web gates, rollback, redaction and foreign cron preservation passed.'

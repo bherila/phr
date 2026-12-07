@@ -20,7 +20,7 @@ fi
     "$RESUME_SCRIPTS/resume-phr-state.php" "$RESUME_RELEASE" "$RESUME_COMMIT" "$RESUME_NONCE" \
     "$RESUME_INODE" owned either "$RESUME_CACHE_HASH" "$RESUME_RECOVERY_HASH" \
     "$RESUME_MARKER_HASH" "$RESUME_MARKER_MTIME" "$RESUME_INCIDENT_START" "$RESUME_INCIDENT_END" "$RESUME_MARKER_GUARD" \
-    >"$RESUME_SCRATCH/probe-state" 2>"$RESUME_SCRATCH/probe-error"
+    "$RESUME_RECOVERY_KIND" >"$RESUME_SCRATCH/probe-state" 2>"$RESUME_SCRATCH/probe-error"
 [[ $(wc -c <"$RESUME_SCRATCH/probe-state") == 27 ]] \
     && printf 'phr-resume state=validated\n' | cmp -s -- "$RESUME_SCRATCH/probe-state" - || exit 1
 path="$HOME/phr-laravel/public/$name"
