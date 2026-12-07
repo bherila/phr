@@ -17,7 +17,11 @@ class MaintenanceResumeWorkflowTest extends TestCase
         $this->assertMatchesRegularExpression('/group: phr-production-files\R\s+cancel-in-progress: false\R\s+queue: max/', $workflow);
         $this->assertStringContainsString('secrets.PHR_PRODUCTION_SSH_KEY', $workflow);
         $this->assertStringNotContainsString('secrets.SSH_PRIVATE_KEY', $workflow);
-        $this->assertSame(3, substr_count($workflow, 'e81bac68533ea7def6e7a37a50ea13f9d4cf764a'));
+        // The resume helpers must be the exact revision production deploys with.
+        $this->assertSame(1, preg_match('/bherila\/shared-cpanel-deployment@([a-f0-9]{40})(?:\s|$)/',
+            (string) file_get_contents(dirname(__DIR__, 2).'/.github/workflows/ci.yml'), $deployPin));
+        $this->assertSame(3, preg_match_all('/bherila\/shared-cpanel-deployment\/[a-z-]+@([a-f0-9]{40})(?:\s|$)/', $workflow, $helperPins));
+        $this->assertSame([$deployPin[1]], array_values(array_unique($helperPins[1])));
         $this->assertStringContainsString('actions: read', $workflow);
         foreach (['diagnose-phr-maintenance*.sh', 'inspect-phr-maintenance.sh', 'verify-phr-cron.sh'] as $consumed) {
             $this->assertStringContainsString('.github/scripts/'.$consumed, $workflow);

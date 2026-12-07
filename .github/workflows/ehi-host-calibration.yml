@@ -128,7 +128,7 @@ jobs:
           python3 scripts/calibrate/materialize-host-bundle.py bundle/bundle.tar.gz "$RUNNER_TEMP/ehi-host-payload" "$CANDIDATE"
           cmp "$RUNNER_TEMP/ehi-host-payload/tree-manifest.json" bundle/tree-manifest.json
       - name: Configure the approved production-host SSH identity
-        uses: bherila/shared-cpanel-deployment/configure-ssh@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/configure-ssh@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
         with:
           alias: phr-calibration
           host: ${{ secrets.SSH_HOST }}

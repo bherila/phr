@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/tooling@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
       - name: Shell and synthetic read-only diagnostics
         env:
           PHR_SHARED_ACTION_DIR: ${{ steps.tooling.outputs.path }}
@@ -56,9 +56,9 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/tooling@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
       - name: Configure the diagnostic SSH identity
-        uses: bherila/shared-cpanel-deployment/configure-ssh@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/configure-ssh@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
         with:
           alias: phr-diagnostic
           host: ${{ secrets.SSH_HOST }}

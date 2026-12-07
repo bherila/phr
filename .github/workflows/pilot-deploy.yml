@@ -31,7 +31,7 @@ jobs:
       PILOT_DEPLOY: ${{ inputs.deploy }}
       PILOT_OPERATOR_SHA: ${{ inputs.expected_sha }}
       PILOT_APPLICATION_SHA: ${{ github.sha }}
-      PILOT_TOOLING_SHA: e81bac68533ea7def6e7a37a50ea13f9d4cf764a
+      PILOT_TOOLING_SHA: 664c1dcd934450df5ab0df80b1d8e7001f6544c1 # TODO re-pin to the merged release SHA
       PILOT_CI_WORKFLOW: ci.yml
       PILOT_CI_GATE: Run Tests
       PILOT_DEPLOY_DIR: ${{ vars.PILOT_DEPLOY_DIR }}
@@ -95,7 +95,7 @@ jobs:
           cat scripts/deploy/pilot/assert-local-database.sh .github/scripts/provision-phr-candidate-secrets.sh > "$RUNNER_TEMP/pilot-pre-migrate.sh"
 
       - name: Configure pilot-only SSH transport
-        uses: bherila/shared-cpanel-deployment/configure-ssh@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/configure-ssh@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
         with:
           alias: pilot-bootstrap
           host: ${{ secrets.PILOT_SSH_HOST }}
@@ -152,7 +152,7 @@ jobs:
           OHIF_ARTIFACT_ID: ${{ steps.ohif.outputs.artifact_id }}
           OHIF_ARTIFACT_DIGEST: ${{ steps.ohif.outputs.artifact_digest }}
           OHIF_SOURCE_COMMIT: ${{ steps.ohif.outputs.source_commit }}
-        uses: bherila/shared-cpanel-deployment@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment@664c1dcd934450df5ab0df80b1d8e7001f6544c1 # shared-cpanel-deployment#61 head; TODO re-pin to the merged release SHA
         with:
           ssh-host: ${{ secrets.PILOT_SSH_HOST }}
           ssh-username: ${{ secrets.PILOT_SSH_USERNAME }}
