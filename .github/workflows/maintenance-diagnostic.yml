@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/tooling@2093f492aa232b61a305f7fd188192d1c5c6117b # v2.8.0
       - name: Shell and synthetic read-only diagnostics
         env:
           PHR_SHARED_ACTION_DIR: ${{ steps.tooling.outputs.path }}
@@ -56,9 +56,9 @@ jobs:
           persist-credentials: false
       - name: Locate the reviewed shared helpers
         id: tooling
-        uses: bherila/shared-cpanel-deployment/tooling@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/tooling@2093f492aa232b61a305f7fd188192d1c5c6117b # v2.8.0
       - name: Configure the diagnostic SSH identity
-        uses: bherila/shared-cpanel-deployment/configure-ssh@e81bac68533ea7def6e7a37a50ea13f9d4cf764a # v2.7.0
+        uses: bherila/shared-cpanel-deployment/configure-ssh@2093f492aa232b61a305f7fd188192d1c5c6117b # v2.8.0
         with:
           alias: phr-diagnostic
           host: ${{ secrets.SSH_HOST }}
@@ -68,7 +68,10 @@ jobs:
       - name: Inspect the exact selected PHR release without resuming it
         env:
           DIAG_SSH_TARGET: phr-diagnostic
-          DIAG_PHP_BINARY: /opt/cpanel/ea-php85/root/usr/bin/php
+          # Production is a plain Linux host: system PHP, host-owned cron gated by
+          # a marker file, and a vhost that passes only index.php to PHP-FPM.
+          DIAG_PHP_BINARY: /usr/bin/php
+          DIAG_HOST_PROFILE: linux
           DIAG_EXPECTED_RELEASE: ${{ inputs.expected_release }}
           DIAG_EXPECTED_COMMIT: ${{ inputs.expected_commit }}
           PHR_SHARED_ACTION_DIR: ${{ steps.tooling.outputs.path }}

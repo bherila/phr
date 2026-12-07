@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Remote read-only identity/state proof. Raw PHP output is validated by the runner.
 set -euo pipefail
-[[ $# == 3 && $1 =~ ^/[A-Za-z0-9/._-]+$ && -x $1 \
-    && $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ && $3 =~ ^[a-f0-9]{40}$ ]] || exit 2
+# The saved recovery evidence is the paused crontab lines (`cron`, deployment-managed cron) or the
+# removed cron gate marker (`cron-gate`, host-owned cron); it defaults to `cron`.
+[[ ($# == 3 || $# == 4) && $1 =~ ^/[A-Za-z0-9/._-]+$ && -x $1 \
+    && $2 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ && $3 =~ ^[a-f0-9]{40}$ \
+    && ${4:-cron} =~ ^(cron|cron-gate)$ ]] || exit 2
 ulimit -f 1024
-timeout --kill-after=2s 30s "$1" -d memory_limit=1G -d display_errors=0 -d log_errors=0 /dev/stdin "$HOME" "$2" "$3" <<'PHP'
+timeout --kill-after=2s 30s "$1" -d memory_limit=1G -d display_errors=0 -d log_errors=0 /dev/stdin "$HOME" "$2" "$3" "${4:-cron}" <<'PHP'
 <?php
 try {
-    [, $home, $release, $commit] = $argv;
+    [, $home, $release, $commit, $recoveryKind] = $argv;
     $stable = $home.'/phr-laravel';
     $control = $home.'/.deployments/phr-laravel';
     $storage = $control.'/shared/storage';
@@ -30,7 +33,7 @@ try {
     $assertState();
     $recovery = $control.'/recovery';
     if (!is_dir($recovery) || is_link($recovery) || realpath($recovery) !== $recovery) { exit(1); }
-    $cron = $recovery.'/'.$release.'.cron';
+    $cron = $recovery.'/'.$release.'.'.$recoveryKind;
     if (is_link($cron) || (file_exists($cron) && (!is_file($cron) || realpath($cron) !== $cron))) { exit(1); }
     $cronPresent = is_file($cron);
     // Do not bootstrap the framework before the shared scalar-only config audit.

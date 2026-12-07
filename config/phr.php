@@ -12,7 +12,7 @@ return [
     // copy of source artifacts for a month.
     'native_backup_retention_days' => max(1, (int) env('PHR_NATIVE_BACKUP_RETENTION_DAYS', 7)),
     // R6: Zip64 supports multi-gigabyte studies, while this source-byte ceiling
-    // fails closed before one request can exhaust shared cPanel storage.
+    // fails closed before one request can exhaust the host's shared storage.
     'native_backup_max_uncompressed_bytes' => max(1, (int) env('PHR_NATIVE_BACKUP_MAX_UNCOMPRESSED_BYTES', 20 * 1024 * 1024 * 1024)),
     // Rows read per keyset page while a native backup (or restore preview) streams
     // a patient's tables. Memory is bounded by this, not by the patient's row count.

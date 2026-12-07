@@ -9,7 +9,7 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Support\Facades\Artisan;
 
 #[Signature('phr:uptime:run-worker')]
-#[Description('Drain the managed PHR queues with sanitized cPanel cron history')]
+#[Description('Drain the managed PHR queues with sanitized host cron history')]
 class UptimeRunWorkerCommand extends BasePhrCommand
 {
     public const int MEMORY_LIMIT_MEGABYTES = 256;

@@ -560,27 +560,31 @@ The cache checks file contents and the formatter/PHP/rules signature; the full
 source set remains checked. For the same local parallel check, run
 `./vendor/bin/pint --test --parallel --max-processes=2`.
 
+Production runs on a plain Linux host (nginx, the account's own PHP-FPM pool, host-owned
+cron gated by a marker file); [docs/deployment.md](docs/deployment.md) describes the
+deployment, its GitHub secrets and variables, and the cron gate.
+
 Production deployments opt into the shared action's canonical runtime audit after
 final-path cache refresh and again after finalization. Missing or escaped cached
 runtime paths fail without provisioning directories. The post-finalizer PHR hook
 checks exact serving identity, lock absence, an empty transaction inventory, the
-persistent OAuth key pair, and the two canonical scheduler/worker entries with 1G
-limits. The shared audit additionally checks persistent database configuration,
+persistent OAuth key pair, and the host's one scheduler and one worker cron entry
+with their gate marker present. The shared audit additionally checks persistent database configuration,
 pending migrations and aggregate queue counts. Diagnostics consume no queued work
 and emit no patient data or key contents. A newer deployment generation supersedes
 post-unlock diagnostics rather than falsely failing an earlier healthy release.
 
-Configured hook paths, managed cron and audit memory settings are validated before
+Configured hook paths, cron settings and audit memory settings are validated before
 remote deployment state changes.
 
 Atomic deployments verify the exact serving release and PHR's HTTP, assets, OAuth,
-MCP, OHIF, queue, key and cron contracts before probing web PHP. An inconclusive
-PHP probe can leave that verified release serving and uncommitted while the run
-fails. HTTP 200 alone cannot grant this exception; failed application checks and
-definitive PHP or memory mismatches restore the retained prior application release
-and its scheduler entries through `failure-policy: rollback`. Shared data and applied
+MCP, OHIF, queue, key and cron contracts. Production's vhost executes only
+`index.php`, so the shared action's temporary web PHP probe is off there; the
+preflight, audits and these verifiers establish the runtime. Failed application
+checks restore the retained prior application release and its cron gate marker
+through `failure-policy: rollback`. Shared data and applied
 migrations are retained, so migrations must remain compatible with that prior code.
-The shared health and PHP probes run on the host against its own web server,
+The shared health checks run on the host against its own web server,
 while PHR's application verifier checks the public HTTPS endpoints, including
 their OAuth, MCP and OHIF access boundaries. HTTP failures report the check name, status,
 MIME type, curl exit code and allowlisted Cloudflare indicators. Bodies, cookies,
@@ -608,9 +612,11 @@ unexpected live identity or noncanonical control directory prevents probing.
 The diagnostic reports only validated aggregate evidence: canonical maintenance-file presence,
 saved application cron presence, selected runtime paths and database persistence,
 pending migration and queue counts, `/up` and `/login` HTTP statuses, and web PHP
-requirements. `/up` can return 200 while `/login` returns 503 in maintenance; both are
+requirements where the host can run the probe. On the plain Linux host the saved
+evidence is the removed cron gate marker (`recovery/<release>.cron-gate`) and the web
+PHP probe is reported as not applicable. `/up` can return 200 while `/login` returns 503 in maintenance; both are
 checked. Maintenance-file presence does not infer the state of an alternative cache
-maintenance driver. The web PHP helper creates a random temporary file in `public/` and attempts
+maintenance driver. Where it runs, the web PHP helper creates a random temporary file in `public/` and attempts
 cleanup on every exit. No service state, cron, migrations, keys or patient data are
 changed. A failed web proof reports cleanup as unconfirmed and requires operator
 inspection before recovery.
@@ -651,10 +657,13 @@ at most one minute of clock skew); its captured timestamp and content hash must
 remain unchanged until `up`. A later operator-created marker is refused.
 
 Before any service change, the workflow requires all read-only diagnostic proofs,
-a maintenance file, a saved recovery cron file, no active host lock and no pending
+a maintenance file, saved recovery cron evidence (the removed cron gate marker on the
+plain Linux host), no active host lock and no pending
 transaction. It then acquires the host lock with a unique ownership nonce and repeats
-identity, canonical path, persistent database, zero pending migration and web PHP
-proofs under that lock. Service state changes use Laravel's existing maintenance
+identity, canonical path, persistent database, zero pending migration and (where the
+host can run it) web PHP proofs under that lock. On the plain Linux host it also
+requires the cron gate still absent and the host's own scheduler and worker lines
+intact, with no deployment-managed line beside them. Service state changes use Laravel's existing maintenance
 commands, with PHP 8.5 and a 1G limit. Bootstrap caches and facade generation use private temporary paths;
 the cached application encryption key is validated and the existing read-only OAuth
 key command verifies the canonical persistent signing pair before `up` and before
@@ -662,11 +671,14 @@ unlocking. Key file hashes must remain unchanged throughout the operation.
 No migrations, application cache refreshes, source, environment, key or patient data
 changes are performed. Only file-backed maintenance is supported.
 
-The exact release must serve `/up` with 200 and `/login` with 200 or 302 before the
-reviewed shared cron helpers restore the two canonical PHR entries. Other applications'
-entries and the saved recovery file are preserved. The recovery file is never installed
-as a whole account crontab. Failure after attempting `up` tries `down` and an application-only
-cron pause while exact identity, safe config and lock ownership are still provable.
+The exact release must serve `/up` with 200 and `/login` with 200 or 302 before cron
+is restored. On the plain Linux host that puts back exactly the saved gate marker,
+under the account cron lock, and never writes the crontab; on a cPanel host the
+reviewed shared cron helpers restore the two canonical PHR entries, preserving other
+applications' entries, and never install the recovery file as a whole account crontab.
+The saved recovery evidence is kept either way. Failure after attempting `up` tries
+`down` and an application-only cron pause (removing the gate marker again on the
+Linux host) while exact identity, safe config and lock ownership are still provable.
 Uncertain ownership or rollback retains the lock and reports unconfirmed recovery;
 there is no automatic takeover or claim of successful cleanup. Logs contain fixed
 aggregate labels only. A retained lock needs reviewed operator inspection before
@@ -685,6 +697,7 @@ use synthetic data.
 
 ## Additional documentation
 
+- [Production deployment: host, steps, secrets and the cron gate](docs/deployment.md)
 - [C-CDA conformance notes](docs/ccda-conformance.md)
 - [C-CDA import: structured entries, fallback, re-import](docs/ccda-import.md)
 - [Agent API security model](docs/agent-api-security.md)

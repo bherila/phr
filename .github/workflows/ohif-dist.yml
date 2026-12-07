@@ -162,3 +162,9 @@ jobs:
           OHIF_ARTIFACT_DIGEST: ${{ steps.ohif.outputs.artifact_digest }}
           OHIF_SOURCE_COMMIT: ${{ steps.ohif.outputs.source_commit }}
         run: bash .github/scripts/publish-ohif-dist.sh
+
+      # Production's plain Linux host serves these files from nginx, which reads the
+      # account's files only through ACLs that newly published files may lack.
+      - name: Let the web server read the published files
+        if: ${{ steps.ohif.outputs.run_id != '' }}
+        run: timeout --kill-after=5s 300s ssh -o BatchMode=yes phr-ohif 'bash -s -- phr-laravel /usr/bin/php phr-laravel' < .github/scripts/grant-phr-web-server-read.sh

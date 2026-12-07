@@ -20,11 +20,11 @@ final class UptimeJobCatalog
     {
         return [
             self::SCHEDULER => [
-                'label' => 'cPanel Laravel scheduler',
+                'label' => 'Laravel scheduler (host cron)',
                 'stale_after_seconds' => 15 * 60,
             ],
             self::QUEUE_WORKER => [
-                'label' => 'cPanel queue worker',
+                'label' => 'Queue worker (host cron)',
                 'stale_after_seconds' => 15 * 60,
             ],
             'genai:requeue-stale' => [

@@ -461,7 +461,7 @@ symlinks must resolve within the candidate checkout and cannot name environment,
 Git metadata, storage or compiled-cache paths.
 
 Host execution uses a fresh private `/tmp/phr-calibration.*` root and the actual
-cPanel PHP 8.5 binary. A cleared process environment and entirely synthetic
+production host PHP 8.5 binary (`/usr/bin/php`). A cleared process environment and entirely synthetic
 SQLite/cache/session/queue/storage settings apply **before** framework bootstrap.
 PHP has a 1 GiB ceiling, `open_basedir` and temporary-file directories restricted
 to the owned root, plus only the verified canonical non-symlink `/dev/null`

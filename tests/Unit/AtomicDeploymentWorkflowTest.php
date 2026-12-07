@@ -50,13 +50,14 @@ class AtomicDeploymentWorkflowTest extends TestCase
         $this->assertStringContainsString("vars.ATOMIC_DEPLOY_ENABLED != 'false'", $workflow);
         $this->assertMatchesRegularExpression('/persistent-paths:\s*\|\R\s+storage\R\s+public\/ohif/', $workflow);
         $this->assertStringContainsString('quiesce-script: .github/scripts/quiesce-phr-deployment.sh', $workflow);
-        $this->assertStringContainsString('pre-migrate-script: .github/scripts/provision-phr-candidate-secrets.sh', $workflow);
+        $this->assertStringContainsString('pre-migrate-script: ${{ runner.temp }}/phr-pre-migrate.sh', $workflow);
         $this->assertStringContainsString('post-deploy-script: .github/scripts/verify-phr-candidate.sh', $workflow);
-        $this->assertStringContainsString('post-activate-script: .github/scripts/verify-phr-activation.sh', $workflow);
+        $this->assertStringContainsString('post-activate-script: ${{ runner.temp }}/phr-post-activate.sh', $workflow);
         $this->assertStringContainsString('verification-script: .github/scripts/verify-phr-deployment.sh', $workflow);
-        $this->assertStringContainsString('install-cron: true', $workflow);
-        $this->assertStringContainsString('# JOB:phr-laravel-scheduler', $workflow);
-        $this->assertStringContainsString('# JOB:phr-laravel-queue-worker', $workflow);
+        // The host's crontab owns the scheduler and worker, gated by a marker the action pauses.
+        $this->assertStringContainsString('install-cron: false', $workflow);
+        $this->assertStringContainsString('cron-gate-file: .config/phr/cron-enabled', $workflow);
+        $this->assertStringNotContainsString('# JOB:phr-laravel-', $workflow);
         $this->assertStringNotContainsString('post-deploy-script: .github/scripts/configure-phr-scheduler.sh', $workflow);
         $this->assertStringNotContainsString('PHR_ENV_FILE=\$HOME/phr-laravel/.env', $workflow);
         $this->assertStringNotContainsString('Create or verify persistent agent mutation digest key', $workflow);
@@ -88,7 +89,8 @@ class AtomicDeploymentWorkflowTest extends TestCase
         $workflow = $this->workflow('ci.yml');
         $this->assertStringContainsString('failure-policy: rollback', $workflow);
         $this->assertStringContainsString('post-deploy-script: .github/scripts/verify-phr-candidate.sh', $workflow);
-        $this->assertStringContainsString('post-activate-script: .github/scripts/verify-phr-activation.sh', $workflow);
+        $this->assertStringContainsString('post-activate-script: ${{ runner.temp }}/phr-post-activate.sh', $workflow);
+        $this->assertStringContainsString(' .github/scripts/verify-phr-activation.sh > "$RUNNER_TEMP/phr-post-activate.sh"', $workflow);
     }
 
     public function test_production_writers_gate_sources_and_publish_exact_artifact_identities(): void

@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 # One host session owns the complete, bounded resume and rollback operation.
 set -euo pipefail
-[[ $# == 7 && $1 =~ ^/[A-Za-z0-9/._-]+$ && -x $1 \
+# <host-profile> is cpanel (deployment-managed cron lines, web PHP probe) or linux (host-owned cron
+# lines gated by the <cron-gate> marker, a vhost that runs only index.php); cpanel passes '-'.
+[[ $# == 9 && $1 =~ ^/[A-Za-z0-9/._-]+$ && -x $1 \
     && $2 =~ ^[a-f0-9]{12}-[0-9]+-[0-9]+$ && $3 =~ ^[a-f0-9]{40}$ \
-    && $4 =~ ^resume-[a-f0-9]{32}$ && $5 =~ ^[0-9]{1,12}$ && $6 =~ ^[0-9]{1,12}$ && -d $7 && ! -L $7 ]] || exit 2
+    && $4 =~ ^resume-[a-f0-9]{32}$ && $5 =~ ^[0-9]{1,12}$ && $6 =~ ^[0-9]{1,12}$ && -d $7 && ! -L $7 \
+    && ( ( $8 == cpanel && $9 == - ) \
+        || ( $8 == linux && $9 =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && /$9/ != */./* && /$9/ != */../* \
+            && $9 != phr-laravel && $9 != phr-laravel/* && $9 != .deployments && $9 != .deployments/* ) ) ]] || exit 2
 export RESUME_PHP=$1 RESUME_RELEASE=$2 RESUME_COMMIT=$3 RESUME_NONCE=$4 RESUME_INCIDENT_START=$5 RESUME_INCIDENT_END=$6 RESUME_SCRATCH=$7
+export RESUME_HOST_PROFILE=$8 RESUME_CRON_GATE=$9
+# The saved recovery evidence: paused crontab lines, or the removed cron gate marker.
+if [[ $RESUME_HOST_PROFILE == linux ]]; then RESUME_RECOVERY_KIND=cron-gate; else RESUME_RECOVERY_KIND=cron; fi
+export RESUME_RECOVERY_KIND
 export PHR_CRON_MEMORY_LIMIT=1G
 RESUME_SCRIPTS=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 export RESUME_SCRIPTS
@@ -27,7 +36,7 @@ state() {
         "$RESUME_SCRIPTS/resume-phr-state.php" "$RESUME_RELEASE" "$RESUME_COMMIT" "$RESUME_NONCE" \
         "$RESUME_INODE" "$mode" "$maintenance" "$RESUME_CACHE_HASH" "$RESUME_RECOVERY_HASH" \
         "$RESUME_MARKER_HASH" "$RESUME_MARKER_MTIME" "$RESUME_INCIDENT_START" "$RESUME_INCIDENT_END" "$RESUME_MARKER_GUARD" \
-        >"$RESUME_SCRATCH/state" 2>"$RESUME_SCRATCH/error" \
+        "$RESUME_RECOVERY_KIND" >"$RESUME_SCRATCH/state" 2>"$RESUME_SCRATCH/error" \
         && one_record "$RESUME_SCRATCH/state" 'phr-resume state=validated'
 }
 framework() {
@@ -57,6 +66,8 @@ audit() {
 }
 web() {
     state owned either || return 1
+    # The vhost passes only index.php to PHP-FPM; the temporary probe cannot run there.
+    [[ $RESUME_HOST_PROFILE == cpanel ]] || return 0
     PATH="$RESUME_SCRATCH/bin:$PATH" timeout --kill-after=15s 100s bash "$shared/verify-web-php.sh" \
         phr-local-probe phr-laravel https://phr.bherila.net 8.5 1024M \
         >"$RESUME_SCRATCH/web" 2>&1 || return 1
@@ -84,7 +95,36 @@ filter_foreign() {
           if (!owned) print }
     ' "$1" >"$2"
 }
+cron_gate_state() {
+    local gate="$HOME/$RESUME_CRON_GATE"
+    if [[ -f $gate && ! -L $gate ]]; then echo present
+    elif [[ ! -e $gate && ! -L $gate ]]; then echo absent
+    else echo unsafe; fi
+}
+# Host-owned cron runs only while the gate marker exists: pausing removes it, restoring puts the
+# saved original back. Both hold the account cron lock the deployment action uses.
+pause_cron_gate() (
+    state owned either || exit 1
+    exec 9>"$HOME/.crontab-deploy.lock"
+    timeout --kill-after=2s 65s flock -w 60 9 || exit 1
+    state owned either || exit 1
+    [[ $(cron_gate_state) != unsafe ]] || exit 1
+    rm -f -- "$HOME/$RESUME_CRON_GATE"
+    [[ $(cron_gate_state) == absent ]]
+)
+restore_cron_gate() (
+    local gate="$HOME/$RESUME_CRON_GATE" saved="$HOME/.deployments/phr-laravel/recovery/$RESUME_RELEASE.cron-gate" temporary
+    state owned absent || exit 1
+    exec 9>"$HOME/.crontab-deploy.lock"
+    timeout --kill-after=2s 65s flock -w 60 9 || exit 1
+    state owned absent || exit 1
+    [[ $(cron_gate_state) == absent && -d ${gate%/*} && ! -L ${gate%/*} ]] || exit 1
+    temporary=$(mktemp "${gate%/*}/.cron-gate.XXXXXXXX") || exit 1
+    if ! cp -- "$saved" "$temporary" || ! mv -f -- "$temporary" "$gate"; then rm -f -- "$temporary"; exit 1; fi
+    cmp -s -- "$saved" "$gate"
+)
 pause_app_cron() (
+    if [[ $RESUME_HOST_PROFILE == linux ]]; then pause_cron_gate; exit; fi
     state owned either || exit 1
     exec 9>"$HOME/.crontab-deploy.lock"
     timeout --kill-after=2s 65s flock -w 60 9 || exit 1
@@ -152,7 +192,7 @@ RESUME_INODE=$(stat -Lc '%d:%i' "$lock")
 published=true
 state owned present || exit 1
 RESUME_CACHE_HASH=$(sha256sum "$HOME/phr-laravel/bootstrap/cache/config.php"); RESUME_CACHE_HASH=${RESUME_CACHE_HASH%% *}
-RESUME_RECOVERY_HASH=$(sha256sum "$HOME/.deployments/phr-laravel/recovery/$RESUME_RELEASE.cron"); RESUME_RECOVERY_HASH=${RESUME_RECOVERY_HASH%% *}
+RESUME_RECOVERY_HASH=$(sha256sum "$HOME/.deployments/phr-laravel/recovery/$RESUME_RELEASE.$RESUME_RECOVERY_KIND"); RESUME_RECOVERY_HASH=${RESUME_RECOVERY_HASH%% *}
 state owned present && audit && state owned present || exit 1
 mkdir "$RESUME_SCRATCH/framework" "$RESUME_SCRATCH/bin"
 cp -- "$HOME/phr-laravel/bootstrap/cache/config.php" "$RESUME_SCRATCH/framework/config.php"
@@ -160,9 +200,22 @@ cp -- "$HOME/phr-laravel/bootstrap/cache/config.php" "$RESUME_SCRATCH/framework/
 ln -s "$RESUME_SCRIPTS/resume-phr-web-ssh.sh" "$RESUME_SCRATCH/bin/ssh"
 framework prove-down maintenance && web && state owned present || exit 1
 read_cron "$RESUME_SCRATCH/before-cron" || exit 1
-filter_foreign "$RESUME_SCRATCH/before-cron" "$RESUME_SCRATCH/before-foreign"
-cmp -s "$RESUME_SCRATCH/before-cron" "$RESUME_SCRATCH/before-foreign" || exit 1
-echo 'phr-resume preflight=validated identity=exact runtime=valid pending_migrations=0 web=valid lock=owned'
+# shellcheck source=/dev/null
+source "$RESUME_SCRIPTS/verify-phr-cron.sh"
+export DEPLOY_DIR=phr-laravel DEPLOY_PHP_BINARY=$RESUME_PHP
+if [[ $RESUME_HOST_PROFILE == linux ]]; then
+    # Cron must still be paused (gate absent) and the host's own lines intact, with no
+    # deployment-managed line beside them.
+    [[ $(cron_gate_state) == absent ]] || exit 1
+    (DEPLOY_INSTALL_CRON=false verify_phr_cron "$RESUME_SCRATCH/before-cron" present) \
+        >"$RESUME_SCRATCH/cron-proof" 2>"$RESUME_SCRATCH/error" || exit 1
+    web_label=not-applicable
+else
+    filter_foreign "$RESUME_SCRATCH/before-cron" "$RESUME_SCRATCH/before-foreign"
+    cmp -s "$RESUME_SCRATCH/before-cron" "$RESUME_SCRATCH/before-foreign" || exit 1
+    web_label=valid
+fi
+echo "phr-resume preflight=validated identity=exact runtime=valid pending_migrations=0 web=$web_label lock=owned"
 framework up serving && state owned absent && audit && framework prove-up serving && web || exit 1
 for endpoint in up login; do
     state owned absent || exit 1
@@ -172,6 +225,12 @@ for endpoint in up login; do
     else [[ $status == 200 || $status == 302 ]] || exit 1; fi
 done
 state owned absent || exit 1
+if [[ $RESUME_HOST_PROFILE == linux ]]; then
+    restore_cron_gate || exit 1
+    state owned absent && read_cron "$RESUME_SCRATCH/after-cron" || exit 1
+    (DEPLOY_INSTALL_CRON=false verify_phr_cron "$RESUME_SCRATCH/after-cron" "$(cron_gate_state)") \
+        >"$RESUME_SCRATCH/cron-proof" 2>"$RESUME_SCRATCH/error" || exit 1
+else
 scheduler="*/5 * * * * cd \"\$HOME/phr-laravel\" && PHR_CRON_MEMORY_LIMIT=1G $RESUME_PHP artisan phr:uptime:run-scheduler >> /dev/null 2>&1 # JOB:phr-laravel-scheduler"
 worker="*/5 * * * * cd \"\$HOME/phr-laravel\" && PHR_CRON_MEMORY_LIMIT=1G /usr/bin/flock -n \"\$HOME/phr-laravel/storage/framework/phr-queue-worker.lock\" $RESUME_PHP artisan phr:uptime:run-worker >> /dev/null 2>&1 # JOB:phr-laravel-queue-worker"
 bash "$shared/prepare-cron-lines.sh" phr-laravel "$RESUME_PHP" 1G /dev/null "$scheduler" "$worker" \
@@ -181,11 +240,9 @@ mapfile -t desired <"$RESUME_SCRATCH/desired"
 timeout --kill-after=5s 145s bash "$shared/install-cron.sh" phr-laravel "${desired[@]}" \
     >"$RESUME_SCRATCH/cron-output" 2>"$RESUME_SCRATCH/error" || exit 1
 state owned absent && read_cron "$RESUME_SCRATCH/after-cron" || exit 1
-export DEPLOY_DIR=phr-laravel DEPLOY_PHP_BINARY=$RESUME_PHP
-# shellcheck source=/dev/null
-source "$RESUME_SCRIPTS/verify-phr-cron.sh"
 (verify_phr_cron "$RESUME_SCRATCH/after-cron") >"$RESUME_SCRATCH/cron-proof" 2>"$RESUME_SCRATCH/error" || exit 1
 # install-cron preserves foreign rows from its own fresh locked snapshot, not a stale global backup.
+fi
 state owned absent && framework prove-up serving && release_lock || exit 1
 completed=true
-echo 'phr-resume result=serving identity=exact runtime=valid pending_migrations=0 web=valid http_up=200 http_login=healthy cron=canonical lock=released recovery_cron=preserved'
+echo "phr-resume result=serving identity=exact runtime=valid pending_migrations=0 web=$web_label http_up=200 http_login=healthy cron=canonical lock=released recovery_cron=preserved"

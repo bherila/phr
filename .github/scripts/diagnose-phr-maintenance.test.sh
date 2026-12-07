@@ -154,4 +154,26 @@ grep -Fxq 'phr-web-runtime validated=no cleanup=unconfirmed' "$scratch/output"
 # Remove the synthetic fixture's deliberately retained probe, never production files.
 find "$stable/public" -maxdepth 1 -name '_deploy-php-check-*.php' -delete
 [[ $(find "$fixture_home" -type f -exec sha256sum {} + | sort) == "$before" ]]
+
+# Plain Linux host: host-owned cron saves its removed gate marker instead of crontab lines, and the
+# vhost passes only index.php to PHP-FPM, so the temporary probe is never created.
+export DIAG_HOST_PROFILE=linux
+: >"$FIXTURE_CURL_LOG"
+diagnose >"$scratch/output"
+grep -Fxq 'phr-maintenance identity=exact roots=canonical maintenance_file=present lock=absent transactions=0 recovery_cron=absent' "$scratch/output"
+: >"$control/recovery/$DIAG_EXPECTED_RELEASE.cron-gate"
+before=$(find "$fixture_home" -type f -exec sha256sum {} + | sort)
+diagnose >"$scratch/output"
+grep -Fxq 'phr-maintenance identity=exact roots=canonical maintenance_file=present lock=absent transactions=0 recovery_cron=present' "$scratch/output"
+grep -Fxq 'phr-web-runtime validated=not-applicable cleanup=none' "$scratch/output"
+grep -Fxq 'phr-diagnostic service_and_cron_mutations=none' "$scratch/output"
+if grep -Fq _deploy-php-check "$FIXTURE_CURL_LOG"; then echo 'probe fetched on a plain Linux host' >&2; exit 1; fi
+[[ $(find "$fixture_home" -type f -exec sha256sum {} + | sort) == "$before" ]]
+mv "$control/recovery/$DIAG_EXPECTED_RELEASE.cron-gate" "$scratch/gate"
+ln -s "$scratch/gate" "$control/recovery/$DIAG_EXPECTED_RELEASE.cron-gate"
+reject
+rm "$control/recovery/$DIAG_EXPECTED_RELEASE.cron-gate"
+mv "$scratch/gate" "$control/recovery/$DIAG_EXPECTED_RELEASE.cron-gate"
+DIAG_HOST_PROFILE=other reject
+unset DIAG_HOST_PROFILE
 echo 'Read-only PHR maintenance diagnostics, active writer refusal, redaction and probe cleanup passed.'

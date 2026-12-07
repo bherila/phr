@@ -9,7 +9,7 @@ use Illuminate\Console\Attributes\Signature;
 use Illuminate\Support\Facades\Artisan;
 
 #[Signature('phr:uptime:run-scheduler')]
-#[Description('Run the Laravel scheduler with sanitized cPanel cron history')]
+#[Description('Run the Laravel scheduler with sanitized host cron history')]
 class UptimeRunSchedulerCommand extends BasePhrCommand
 {
     public function handle(UptimeMonitor $monitor): int
