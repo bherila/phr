@@ -13,7 +13,7 @@ OHIF_LOCK_OWNER="$DEPLOY_RELEASE_ID" bash .github/scripts/publish-ohif-dist.sh
 # public trees' read/traversal ACLs before verifying the HTTP representation.
 # shellcheck disable=SC2029 # Each remote argument is escaped with printf %q.
 ssh "$DEPLOY_SSH_TARGET" "bash -s -- $(printf '%q ' "$DEPLOY_DIR" "$DEPLOY_PHP_BINARY" "$DEPLOY_DIR")" \
-    < scripts/deploy/pilot/post-activate.sh
+    < .github/scripts/grant-phr-web-server-read.sh
 # shellcheck disable=SC2029 # Each remote argument is escaped with printf %q.
 ssh "$DEPLOY_SSH_TARGET" "bash -s -- $(printf '%q ' "$DEPLOY_DIR" "$DEPLOY_PHP_BINARY" "$DEPLOY_RELEASE_ID" "$DEPLOY_SOURCE_COMMIT" "$DEPLOY_RELEASE_ID")" \
     < .github/scripts/verify-phr-ohif-artifact.sh

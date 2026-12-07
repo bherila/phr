@@ -218,5 +218,5 @@ jobs:
           install-cron: false
           preflight-script: scripts/deploy/pilot/preflight.sh
           quiesce-script: scripts/deploy/pilot/quiesce.sh
-          post-activate-script: scripts/deploy/pilot/post-activate.sh
+          post-activate-script: .github/scripts/grant-phr-web-server-read.sh
           verification-script: scripts/deploy/pilot/verify-live.sh

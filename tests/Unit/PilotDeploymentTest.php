@@ -456,7 +456,7 @@ JS;
         file_put_contents($bin.'/setfacl', "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> \"\$PILOT_ACL_LOG\"\n");
         chmod($bin.'/setfacl', 0700);
         $env = ['HOME' => $home, 'PATH' => $bin.':'.getenv('PATH'), 'PILOT_ACL_LOG' => $log];
-        $command = ['bash', $this->root.'/scripts/deploy/pilot/post-activate.sh',
+        $command = ['bash', $this->root.'/.github/scripts/grant-phr-web-server-read.sh',
             'sample-app', PHP_BINARY, '.deployments/sample-app/releases/release'];
         $private = $home.'/.deployments/sample-app/shared/storage/app/private';
         mkdir($private, 0700, true);
@@ -537,7 +537,7 @@ JS;
         $verify = file_get_contents($this->root.'/scripts/deploy/pilot/verify-live.sh');
         $this->assertStringContainsString('OHIF_LOCK_OWNER="$DEPLOY_RELEASE_ID"', $verify);
         $this->assertStringContainsString('verify-phr-ohif-artifact.sh', $verify);
-        $this->assertStringContainsString('post-activate.sh', $verify);
+        $this->assertStringContainsString('.github/scripts/grant-phr-web-server-read.sh', $verify);
         $this->assertStringNotContainsString('verify-phr-finalized.sh', $verify);
     }
 
