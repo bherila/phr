@@ -147,4 +147,24 @@ class LinuxHostDeploymentTest extends TestCase
         $this->assertFalse($refused->isSuccessful());
         $this->assertStringNotContainsString('next ', $refused->getOutput(), 'A failed grant must stop the composed hook.');
     }
+
+    public function test_maintenance_workflows_use_the_same_host_profile_and_cron_gate_as_the_deploy(): void
+    {
+        $gate = self::input($this->deployStep(), 'cron-gate-file')[0];
+        $diagnostic = $this->file('.github/workflows/maintenance-diagnostic.yml');
+        $this->assertStringContainsString('DIAG_HOST_PROFILE: linux', $diagnostic);
+        $this->assertStringContainsString('DIAG_PHP_BINARY: /usr/bin/php', $diagnostic);
+        $resume = $this->file('.github/workflows/maintenance-resume.yml');
+        $this->assertStringContainsString('RESUME_HOST_PROFILE: linux', $resume);
+        $this->assertStringContainsString('RESUME_PHP_BINARY: /usr/bin/php', $resume);
+        $this->assertStringContainsString('RESUME_CRON_GATE_FILE: '.$gate, $resume);
+    }
+
+    public function test_nothing_that_reaches_production_assumes_a_cpanel_php(): void
+    {
+        foreach (['.github/workflows/ci.yml', '.github/workflows/maintenance-diagnostic.yml', '.github/workflows/maintenance-resume.yml',
+            '.github/workflows/ohif-dist.yml', '.github/workflows/ehi-host-calibration.yml', 'scripts/calibrate/run-host-calibration.sh'] as $path) {
+            $this->assertStringNotContainsString('/opt/cpanel', $this->file($path), "{$path} reaches the plain Linux host.");
+        }
+    }
 }

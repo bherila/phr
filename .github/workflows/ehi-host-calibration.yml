@@ -135,7 +135,7 @@ jobs:
           username: ${{ secrets.SSH_USERNAME }}
           private-key: ${{ secrets.PHR_PRODUCTION_SSH_KEY }}
           known-hosts: ${{ secrets.SSH_KNOWN_HOSTS }}
-      - name: Measure isolated synthetic SQLite using the actual cPanel PHP binary
+      - name: Measure isolated synthetic SQLite using the production host PHP binary
         env:
           CANDIDATE: ${{ github.sha }}
         run: |

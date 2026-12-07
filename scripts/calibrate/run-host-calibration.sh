@@ -7,7 +7,8 @@ mkdir -p build/ehi-host
 ssh_options=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2)
 ssh_bin=${EHI_HOST_SSH_BIN:-ssh}
 rsync_bin=${EHI_HOST_RSYNC_BIN:-rsync}
-php_binary=/opt/cpanel/ea-php85/root/usr/bin/php
+# Production is a plain Linux host whose system PHP is the one the web pool and cron run.
+php_binary=/usr/bin/php
 capture_stage() {
     local stage=$1 script=$2 status=0
     shift 2
