@@ -328,8 +328,8 @@ importers:
         specifier: ^10.7.1
         version: 10.7.1(postcss@8.5.34)
       cda-schematron-validator:
-        specifier: 2.0.0
-        version: 2.0.0
+        specifier: 2.0.1
+        version: 2.0.1
       concurrently:
         specifier: ^10.1.0
         version: 10.1.0
@@ -2177,8 +2177,8 @@ packages:
   caniuse-lite@1.0.30001832:
     resolution: {integrity: sha512-0KbDOsXFf/+Ix/qEevRwpAiXFlsOzDcLU0dJsM9uc8G4q+6lzuJ60mz0qZoRPmdXD4lrd6Vl5iC1fn1zw8Qgvw==}
 
-  cda-schematron-validator@2.0.0:
-    resolution: {integrity: sha512-MTggFc3Rmnpq7wWb39RpdIAUToWjFxJlZlk6oXfELfdwhKw1/tTcwI8Z73K26p2jYg4Ydc7Nrwcr+RXpVb3nWw==}
+  cda-schematron-validator@2.0.1:
+    resolution: {integrity: sha512-ckYnZrX54u/yAwuvo/sszQGkfFhqAqcDOk+1+1hBGV5s0ZTALV5ouQt+WAG8vjvJvLWIHyxZlPpD3pfagazi+A==}
     engines: {node: '>=22.12.0'}
     hasBin: true
 
@@ -5237,9 +5237,10 @@ snapshots:
 
   caniuse-lite@1.0.30001832: {}
 
-  cda-schematron-validator@2.0.0:
+  cda-schematron-validator@2.0.1:
     dependencies:
       '@xmldom/xmldom': 0.8.15
+      saxes: 6.0.0
       xpath: 0.0.36
 
   chalk@4.1.2:
