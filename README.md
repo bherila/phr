@@ -296,7 +296,7 @@ are valid initial data. Both HTML and the list API use private, no-store respons
 ## Running locally
 
 Requirements are PHP 8.5, Composer, Node.js 24 (24.11 or later), and the pnpm
-version pinned in `package.json` (currently 12.23.0). Type checking uses TypeScript 7.
+version pinned in `package.json` (currently 12.29.0). Type checking uses TypeScript 7.
 
 ```bash
 composer install
