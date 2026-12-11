@@ -120,7 +120,7 @@ final class PhrHtmlText
                 if ($name === 'pre') {
                     $preDepth++;
                 }
-                if ($name !== null && in_array($name, self::BLOCKS, true)) {
+                if (in_array($name, self::BLOCKS, true)) {
                     $out = self::endLine($out);
                 }
                 if ($name === 'li') {
