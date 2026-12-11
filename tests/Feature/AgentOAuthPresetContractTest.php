@@ -45,4 +45,11 @@ final class AgentOAuthPresetContractTest extends TestCase
 
         $this->assertNotEmpty($tokens['access_token'] ?? null);
     }
+
+    public function test_reusing_a_rotated_refresh_token_revokes_the_whole_grant(): void
+    {
+        $user = $this->createUser(['email' => 'refresh-reuse@example.test']);
+
+        $this->assertRefreshTokenReuseRevokesGrant($user, AgentApiScopes::IDENTITY_READ, 'GET', '/api/v1/me');
+    }
 }

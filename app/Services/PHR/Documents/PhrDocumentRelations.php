@@ -111,7 +111,7 @@ final class PhrDocumentRelations
         $reference = mb_substr($reference, 0, 255);
         $current = self::currentRelation((int) $document->id);
         if ($current !== null && $current->relation === $relation && $current->related_reference === $reference
-            && ($current->related_document_id === $targetId || ($targetId === null && $current->related_document_id !== null))) {
+            && ($targetId === null || $current->related_document_id === $targetId)) {
             // Unchanged, or resolved earlier and not contradicted now.
             return false;
         }
