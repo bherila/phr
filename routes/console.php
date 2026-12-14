@@ -39,3 +39,6 @@ Schedule::command('bherila-auth:prune-audit-log')->daily()->withoutOverlapping(1
 
 // Expired delegated access nonces (bherila/auth-laravel). Never deletes one still replayable.
 Schedule::command('bherila-auth:prune-delegated-nonces')->daily()->withoutOverlapping(10);
+
+// Keep rotation history through each token's expiry, even after Passport cleanup.
+Schedule::command('bherila-auth:prune-refresh-token-families')->daily()->withoutOverlapping(10);

@@ -5,6 +5,7 @@ namespace App\Support\AgentApi;
 use App\Models\User;
 use BWH\Auth\OAuth\Server\OAuthResourceIndicator;
 use BWH\Auth\OAuth\Server\ProviderIdentityTokens;
+use BWH\Auth\OAuth\Server\RefreshTokenFamilies;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Support\Facades\DB;
 use Laravel\Passport\Bridge\RefreshTokenRepository;
@@ -18,15 +19,26 @@ class AccountAwareRefreshTokenRepository extends RefreshTokenRepository
         Dispatcher $events,
         private OAuthExchangeAccountGuard $accountGuard,
         private OAuthClientConsents $consents,
+        private RefreshTokenFamilies $families,
     ) {
         parent::__construct($events);
+    }
+
+    public function persistNewRefreshToken(RefreshTokenEntityInterface $refreshTokenEntity): void
+    {
+        $this->families->persistRefresh($refreshTokenEntity, fn () => $this->saveRefreshToken($refreshTokenEntity));
+    }
+
+    public function revokeRefreshToken(string $tokenId): void
+    {
+        $this->families->consume($tokenId);
     }
 
     /**
      * Passport's persistence, plus the owner record the auth package keeps on a
      * refresh token, so OAuthCredentialOwners::revokeAll() finds it by owner.
      */
-    public function persistNewRefreshToken(RefreshTokenEntityInterface $refreshTokenEntity): void
+    private function saveRefreshToken(RefreshTokenEntityInterface $refreshTokenEntity): void
     {
         $model = Passport::refreshToken();
         $accessToken = $refreshTokenEntity->getAccessToken();
@@ -57,8 +69,18 @@ class AccountAwareRefreshTokenRepository extends RefreshTokenRepository
     {
         $connection = config('passport.connection');
 
-        return DB::connection(is_string($connection) ? $connection : null)
+        $refused = DB::connection(is_string($connection) ? $connection : null)
             ->transaction(fn (): bool => $this->refreshTokenIsRevoked($tokenId), 1);
+
+        // PHR checks the account and consent while Passport rows exist. The
+        // package also remembers consumed tokens after those rows are pruned.
+        if ($refused) {
+            $this->families->refused($tokenId);
+        } else {
+            $this->families->validated($tokenId);
+        }
+
+        return $refused;
     }
 
     private function refreshTokenIsRevoked(string $tokenId): bool
