@@ -7,6 +7,7 @@ use App\Models\OAuthTokenFamily;
 use App\Models\User;
 use App\Support\AgentApi\AgentApiScopes;
 use App\Support\AgentApi\OAuthCredentialRevoker;
+use BWH\Auth\OAuth\Server\RefreshTokenFamilies;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -171,6 +172,37 @@ final class AgentApiOAuthConsentTest extends TestCase
         $this->bearer($renewed['access_token'])->assertOk();
         $this->refresh($client, $renewed['refresh_token'])->assertOk();
         $this->refresh($client, $second['refresh_token'])->assertBadRequest();
+    }
+
+    public function test_rotation_history_survives_passport_cleanup_and_revocation_is_confined_to_one_grant(): void
+    {
+        $client = $this->firstPartyClient();
+        $owner = $this->createUser(['email' => 'grant-owner@example.test']);
+        $other = $this->createUser(['email' => 'other-account@example.test']);
+        $this->authorize($owner, $client, [AgentApiScopes::IDENTITY_READ])->assertOk();
+        $original = $this->exchange($client, $this->approve())->assertOk()->json();
+        $parent = RefreshToken::query()->sole();
+        $this->assertDatabaseHas(RefreshTokenFamilies::MEMBERS, [
+            'kind' => 'refresh', 'token_id' => $parent->id, 'consumed_at' => null,
+        ]);
+
+        // Resolve a fresh controller and its web guard for the second account.
+        app('router')->getRoutes()->getByName('passport.authorizations.authorize')?->flushController();
+        $this->authorize($other, $client, [AgentApiScopes::IDENTITY_READ])->assertOk();
+        $independent = $this->exchange($client, $this->approve())->assertOk()->json();
+        $successor = $this->refresh($client, $original['refresh_token'])->assertOk()->json();
+        $this->bearer($successor['access_token'])->assertOk();
+
+        // Passport may remove its revoked rows before the grant expires.
+        $parent->delete();
+        Token::query()->whereKey($parent->access_token_id)->delete();
+        $this->artisan('bherila-auth:prune-refresh-token-families')->assertSuccessful();
+
+        $this->refresh($client, $original['refresh_token'])->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
+        $this->bearer($successor['access_token'])->assertUnauthorized();
+        $this->refresh($client, $successor['refresh_token'])->assertBadRequest()->assertJsonPath('error', 'invalid_grant');
+        $this->bearer($independent['access_token'])->assertOk()->assertJsonPath('identity.email', $other->email);
+        $this->refresh($client, $independent['refresh_token'])->assertOk();
     }
 
     public function test_a_code_or_refresh_token_from_before_a_revoke_and_regrant_is_refused(): void
