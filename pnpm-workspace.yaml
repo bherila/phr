@@ -1,7 +1,7 @@
 # pnpm 11 reads `allowBuilds`; `onlyBuiltDependencies` is retained because older
 # pnpm versions ignore `allowBuilds`. Both list the same packages deliberately.
 # Keep per-worktree node_modules as links into pnpm's shared virtual store.
-enableGlobalVirtualStore: true
+virtualStoreType: global
 
 allowBuilds:
   '@parcel/watcher': true
