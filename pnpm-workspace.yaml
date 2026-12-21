@@ -31,6 +31,9 @@ onlyBuiltDependencies:
   - unrs-resolver
 
 overrides:
+  # GHSA-wp8c-jm64-5g84 is fixed only in 8.1.1. jest-environment-jsdom still
+  # pins jsdom 26, which asks for parse5 7; test tooling only.
+  'parse5@<8.1.1': 8.1.1
   # GHSA-g3hv-75wg-m249: glob 14 supports minimatch 11's Matcher objects.
   # Older glob walkers assume RegExp entries, so migrate their parent too.
   'glob@10.5.0': 14.0.6
