@@ -17,7 +17,8 @@ labs print, the unit PHR compares it in, and the factors from the other units it
    punctuation, and the unit must be one the test is reported in. "Neutrophils" in % and in
    10\*3/uL are two tests, and with no unit it is neither.
 3. **Nothing may name another specimen or another kind of test**: urine, CSF, a tolerance test,
-   ionized calcium. The panel's name counts, because a urinalysis prints a bare "Glucose".
+   ionized calcium, or a time after a dose ("Glucose, 2 hour"). The panel's name counts, because
+   a urinalysis prints a bare "Glucose".
 
 An uncertain result is left unrecognized, never guessed: a wrong match would draw one line
 through two different measurements. Unrecognized results are still trended with those of exactly
@@ -29,7 +30,9 @@ change applies to every result at once, and no record's version moves.
 ## Correcting it
 
 - **In the browser**, an unrecognized test's trend page offers the tests it could be and sets the
-  LOINC code on all of its results. A lab result's own panel shows its code, to change or clear.
+  LOINC code on all of the results shown, or on none: if one has since become another test, was
+  rejected or was deleted, the page says so and nothing is changed. A lab result's own panel
+  shows its code, to change or clear.
 - **Through the API or MCP**, set `loinc_code` with `lab_results.upsert` or `.update`. As with any
   agent write, the result goes back to review.
 
@@ -41,13 +44,16 @@ own stays cleared: importing the source again does not put it back.
 | Source | LOINC code |
 |---|---|
 | C-CDA | the observation code or a translation in the LOINC code system |
-| FHIR | a `code.coding` whose system is LOINC |
+| FHIR | a `code.coding` whose system is exactly `http://loinc.org` or `urn:oid:2.16.840.1.113883.6.1` |
 | MyChart EHI export | none: Epic exports its own component id, kept as `analyte_code` |
 | AI extraction, or an agent | only when the document prints one |
 
 Importing a document again adds codes to results read before codes were kept, without reopening
-their review. A FHIR result's panel is now the name of the `DiagnosticReport` (or the grouping
-Observation) that lists it; a result imported before that keeps the name it has.
+their review, unless the code names another test than the result's own name does (an ordinary
+glucose, on a result from a tolerance test). A FHIR result's
+panel is now the name of the `DiagnosticReport` (or the grouping Observation) that lists it; a
+result imported before that keeps the name it has, and so does one imported again from a bundle
+that leaves the report out.
 
 ## Trends and panels
 
@@ -58,12 +64,16 @@ Observation) that lists it; a result imported before that keeps the name it has.
   waiting for review are included and marked.
 - A reading is dated by collection, or by result time where collection is unknown.
 - "<5" is a limit, not a measurement: it is drawn as an open circle and never compared, and the
-  result after it has no arrow. A FHIR value's `comparator` is kept in the value's
+  result after it has no arrow, even where the limit's unit is unknown. A FHIR value's `comparator` is kept in the value's
   text, and an export states it again with the number and unit.
 - A comma is read only where it groups thousands. "5,4" is listed as not a number, never as 54.
 - A result with no unit, an unknown unit, words or no date is listed beside the chart with the
-  reason. The one exception is a test that has no unit, such as an INR.
-- The same test, time and value from two sources is one reading that names both records.
+  reason. The one exception is a test known to have no unit, such as an INR.
+- The same test, time and value from two sources is one reading that names both records. Values are
+  compared before a conversion rounds them.
+- A point says whether its range includes each bound, so "<5" and "<=5" are told apart; null means
+  the source did not say.
+- `limit` keeps the newest points and the newest of `not_comparable`, and a total counts each.
 - A panel (CBC, BMP, CMP, lipids) is its tests, not its order: a CMP's sodium is in the BMP grid.
   Two different values at one time show the later record and say there is another.
 - eGFR is one test whichever equation the lab used, and its trend says so.

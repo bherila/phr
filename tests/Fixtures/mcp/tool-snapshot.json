@@ -1292,7 +1292,7 @@
             "description": "Get a CBC, BMP, CMP or lipid panel across dates: its tests in report order and, for each draw, newest first, each test's result in one unit. A test is in the panel whichever order it was drawn under, so a CMP's sodium is in the BMP too.",
             "inputSchema": "sha256:9a57bfb08442e04bc921c4b2dc9e57f747fef1f085452b439143b0af1fe48901",
             "name": "lab_panels.get",
-            "outputSchema": "sha256:d54c0b4923ade6c77cb52ef92d3f30b61ba2877c40fe31934dd668b1c1cf8078",
+            "outputSchema": "sha256:715b39406c3736b6f6c4543f8361dd02a3486bf0cb08284978b43037179259e7",
             "title": "Get a lab panel over time"
         },
         "lab_results.update": {
@@ -1328,10 +1328,10 @@
                 "idempotentHint": true,
                 "openWorldHint": false
             },
-            "description": "Get one lab test over time, oldest first, with every value and range in one unit whichever lab reported it. source_value and source_unit are what the lab wrote; quote those when a value was converted. A comparator (\"<\") marks a bound, not a measurement. not_comparable lists results that could not be placed on the scale, and why. This shows what was measured, not what it means.",
-            "inputSchema": "sha256:1db56bb2588d958d21a77290565c61389d7333c60bff93c9445ced77087fbe17",
+            "description": "Get one lab test over time, oldest first, with every value and range in one unit whichever lab reported it. source_value and source_unit are what the lab wrote; quote those when a value was converted. A comparator (\"<\") marks a bound, not a measurement. not_comparable lists results that could not be placed on the scale, and why. limit keeps the newest of each; total_points and total_not_comparable count them all. This shows what was measured, not what it means.",
+            "inputSchema": "sha256:7577b9af87ca38400f845981141c5f9e1df7d3ebfffb5997db0a9ca60b9ae74d",
             "name": "lab_trends.get",
-            "outputSchema": "sha256:ae443e98ac7d7bcabf676614c2b45fd27e390a18247bca06733ba09225f5b4df",
+            "outputSchema": "sha256:98710920347517148cabde4b7e77366dd5ef67bfbf523794b2b1f9932a3d09bb",
             "title": "Get a lab trend"
         },
         "lab_trends.list": {
@@ -1344,7 +1344,7 @@
             "description": "List the lab tests a patient has results for, with the same test from every lab as one entry: its key, unit, number of results and latest reading. Common blood tests are recognized by LOINC code, else by the name and unit labs print; unmatched lists the names PHR does not recognize. Start here to see what can be trended. Rejected, retracted and canceled results are left out.",
             "inputSchema": "sha256:2e286a5215cdbe324d46ca789bb5fb63023e8a87c11602fe62dfbc2315347ccb",
             "name": "lab_trends.list",
-            "outputSchema": "sha256:64e4bc00b9e0a710279b63dd2fc6fda7a10fd55e46a3b4694502509e87c0c87e",
+            "outputSchema": "sha256:7ee9acc9435f5a5683c312e1abfd17f25626cf63a219f61e4a0e49a6198c5418",
             "title": "List lab tests"
         },
         "medication_fills.answer_eob_link": {

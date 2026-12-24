@@ -266,6 +266,9 @@ export const PhrLabTrendPointSchema = z.object({
   converted: z.boolean(),
   range_min: z.number().nullable(),
   range_max: z.number().nullable(),
+  /** Whether each bound is itself in range; null when the source did not say. */
+  range_min_inclusive: z.boolean().nullable(),
+  range_max_inclusive: z.boolean().nullable(),
   loinc_code: nullableString,
   source_name: nullableString,
   source_value: nullableString,
@@ -302,10 +305,13 @@ export const PhrLabTrendResponseSchema = z.object({
     panels: z.array(z.string()),
     total_points: z.number(),
     points: z.array(PhrLabTrendPointSchema),
+    total_not_comparable: z.number(),
     not_comparable: z.array(PhrLabNotComparableSchema),
   }),
   /** The tests a person may say an unrecognized one is. */
   choices: z.array(z.object({ loinc_code: z.string(), name: z.string(), unit: z.string() })),
+  /** Names the unrecognized test these results are, to send back with a choice. */
+  series: nullableString,
   can_manage: z.boolean(),
 })
 export type PhrLabTrendResponse = z.infer<typeof PhrLabTrendResponseSchema>

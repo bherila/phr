@@ -176,6 +176,10 @@ final class PhrGenAiFillExtractionTest extends TestCase
             $this->assertArrayNotHasKey($fdaField, $fill['properties']);
         }
         $this->assertStringContainsString('"medication_fills"', (new PhrPromptTemplate('phr_document'))->build([]));
+        // The prompt asks for a printed LOINC code, so the schema, which allows nothing else, takes one.
+        $lab = $records['properties']['lab_results']['items'];
+        $this->assertSame(['type' => ['string', 'null'], 'maxLength' => 20], $lab['properties']['loinc_code'] ?? null);
+        $this->assertNotContains('loinc_code', $lab['required']);
     }
 
     public function test_an_old_format_result_without_fills_still_maps(): void

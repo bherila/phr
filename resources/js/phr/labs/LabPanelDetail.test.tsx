@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom'
 
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
+import { fetchWrapper } from '@/fetchWrapper'
 import LabPanelDetail from '@/phr/labs/LabPanelDetail'
 
 const mockFetch = jest.fn()
@@ -134,6 +135,25 @@ describe('LabPanelDetail', () => {
     render(<LabPanelDetail patientId={42} recordId="5" onDrill={jest.fn()} />)
     const table = await screen.findByRole('table')
     expect(within(table).getAllByRole('button', { name: /over time/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Potassium over time'])
+  })
+
+  it('keeps a typed LOINC code when saving it fails', async () => {
+    const lab = { ...Object.fromEntries(['test_name', 'collection_datetime', 'result_datetime', 'result_status', 'ordering_provider', 'resulting_lab', 'value', 'value_numeric', 'unit', 'range_min', 'range_max', 'range_unit', 'reference_range_text', 'normal_value', 'abnormal_flag', 'message_from_provider', 'result_comment', 'lab_director', 'source', 'notes', 'created_at', 'updated_at'].map((key) => [key, null])), id: 5, patient_id: 42, user_id: 7, analyte: 'Natrium' }
+    const panel = { id: 5, panel_name: 'Synthetic Panel', collection_datetime: null, ordering_provider: null, resulting_lab: null, source: null, source_document_id: null, source_document_url: null, rows: [] }
+    globalThis.fetch = ((input: string) => Promise.resolve({ ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(input.endsWith('/lab-results/5') ? { lab_result: lab, can_manage: true } : { panel, count: 0 }) } as Response)) as typeof fetch
+    const patch = jest.spyOn(fetchWrapper, 'patch').mockRejectedValueOnce('Server unavailable').mockResolvedValue({})
+
+    render(<LabPanelDetail patientId={42} recordId="5" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'LOINC code' }), { target: { value: '2951-2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Server unavailable')
+    expect(screen.getByRole('textbox', { name: 'LOINC code' })).toHaveValue('2951-2')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'LOINC code' })).not.toBeInTheDocument())
+    expect(patch).toHaveBeenCalledTimes(2)
+    patch.mockRestore()
   })
 
   it('shows a panel-shaped skeleton while the panel loads', () => {

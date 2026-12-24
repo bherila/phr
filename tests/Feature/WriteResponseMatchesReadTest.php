@@ -67,6 +67,7 @@ final class WriteResponseMatchesReadTest extends TestCase
         'agent-api.v1.office-visits.link-records' => 'returns per-record link outcomes, not a record; PhrLinkSuggestionsTest reads the links back through office_visits.get_stay',
         'agent-api.v1.episodes.link-encounter' => 'returns the link outcome, not a record; PhrEpisodesTest reads the link back as encounter_ids',
         'agent-api.v1.medication-fills.resolve-duplicate' => 'returns the decision (outcome, merged_into_fill_id); a merged fill is retracted and leaves every read. MedicationFillDuplicateResolutionTest pins it',
+        'phr.patients.lab-results.loinc-code' => 'sets the code on several results and returns none of them; PhrLabTrendsTest reads them back',
         'phr.patients.medication-fills.resolve-duplicate' => 'returns the decision and the fill as the browser reads it; MedicationFillDuplicateResolutionTest pins it',
         'phr.patients.medication-fills.eob-link' => 'returns the decision and the fill as the browser reads it; FillEobLinkerTest pins it',
         'agent-api.v1.exports.download-access' => 'returns a signed URL',

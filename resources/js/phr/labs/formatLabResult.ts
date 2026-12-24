@@ -77,7 +77,7 @@ const STATED_COMPARATOR = /^\s*(<=|>=|≤|≥|<|>)/
  * ("≥60", ">=60") is kept, and the bound reads as exclusive, as labs usually
  * print it ("<200").
  */
-function singleBoundComparator(side: 'low' | 'high', inclusive: boolean | null | undefined, text: string | null): string {
+export function singleBoundComparator(side: 'low' | 'high', inclusive: boolean | null | undefined, text: string | null): string {
   const stated = text === null ? null : (STATED_COMPARATOR.exec(text)?.[1] ?? null)
   if (side === 'low') {
     return (inclusive ?? (stated === '>=' || stated === '≥')) ? '≥' : '>'

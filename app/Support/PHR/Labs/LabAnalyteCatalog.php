@@ -205,7 +205,7 @@ final class LabAnalyteCatalog
         'creatinine' => [
             'name' => 'Creatinine',
             'unit' => 'mg/dL',
-            'units' => ['mg/dl' => 1.0, 'umol/l' => 0.0113122],
+            'units' => ['mg/dl' => 1.0, 'umol/l' => 1 / 88.4],
             'loinc' => ['2160-0', '14682-9'],
             'aliases' => ['Creatinine', 'Creatinine level', 'Creat'],
         ],
@@ -769,16 +769,22 @@ final class LabAnalyteCatalog
      */
     public static function convert(string $analyte, float $value, ?string $unit): ?float
     {
+        $exact = self::convertExactly($analyte, $value, $unit);
+
+        // Unchanged only where it is already in the unit (or is nought).
+        return $exact === null || $exact === $value ? $exact : self::significant($exact);
+    }
+
+    /** As convert(), before rounding: two values it rounds to one number still differ here. */
+    public static function convertExactly(string $analyte, float $value, ?string $unit): ?float
+    {
         $factor = self::ANALYTES[$analyte]['units'][LabUnits::fold($unit)] ?? null;
         if ($factor === null) {
             return null;
         }
-        if ($factor === 1.0) {
-            return $value;
-        }
         [$scale, $offset] = is_array($factor) ? $factor : [$factor, 0.0];
 
-        return self::significant($value * $scale + $offset);
+        return $value * $scale + $offset;
     }
 
     private static function significant(float $value): float

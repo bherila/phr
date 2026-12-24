@@ -2419,7 +2419,7 @@ final class AgentRestDocumentation
                 'method' => 'GET',
                 'path' => '/patients/{patient}/lab-trends/{test}',
                 'summary' => 'Read one lab test over time, in one unit',
-                'description' => 'Read-only. The readings of one test, oldest first, dated by collection where it is known. value and the range are in the test\'s unit; converted says a value was converted, and source_value and source_unit are always what the lab reported. A comparator marks a bound such as "<5", which is not a measurement. The same measurement imported from two sources is one point naming both records in result_ids. not_comparable lists results of the test that have no place on the scale, with the reason: not_numeric, no_unit, other_unit or no_date. For a test PHR does not recognize, name one of its results by ID to read the results with the same name and unit. limit keeps the newest points; total_points counts them all.',
+                'description' => 'Read-only. The readings of one test, oldest first, dated by collection where it is known. value and the range are in the test\'s unit; converted says a value was converted, and source_value and source_unit are always what the lab reported. A comparator marks a bound such as "<5", which is not a measurement. The same measurement imported from two sources is one point naming both records in result_ids. not_comparable lists results of the test that have no place on the scale, with the reason: not_numeric, no_unit, other_unit or no_date. For a test PHR does not recognize, name one of its results by ID to read the results with the same name and unit. limit keeps the newest points and the newest of not_comparable; total_points and total_not_comparable count them all.',
                 'scopes' => ['clinical:read'],
                 'parameters' => [
                     'PatientId',
@@ -2434,7 +2434,7 @@ final class AgentRestDocumentation
                         'name' => 'limit',
                         'in' => 'query',
                         'required' => false,
-                        'description' => 'The most points to return, newest kept.',
+                        'description' => 'The most points, and the most of not_comparable, to return, newest kept.',
                         'schema' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'default' => 100],
                     ],
                 ],

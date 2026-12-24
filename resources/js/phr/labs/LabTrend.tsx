@@ -4,10 +4,9 @@ import { CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, Respo
 import { Button } from '@/components/ui/button'
 import { fetchWrapper } from '@/fetchWrapper'
 import { formatDate, formatDateTime } from '@/lib/dateFormat'
-import { displayUnits } from '@/lib/measureUnits'
 import { recordChanged } from '@/phr/clinical/recordChanges'
 import { reviewStatusBadge } from '@/phr/clinical/ui'
-import { flagClass, reportedAs, trendRange, trendUnit, trendValue } from '@/phr/labs/labTrendFormat'
+import { flagClass, reportedAs, sourceReading, trendRange, trendUnit, trendValue } from '@/phr/labs/labTrendFormat'
 import { reviewStateChanged } from '@/phr/review/reviewSummary'
 import { errorMessage, fetchPhrDetail } from '@/phr/shared'
 import type { PhrDetailPageProps } from '@/phr/shell/phrPages'
@@ -119,8 +118,9 @@ function ChooseTest({ patientId, data, onChosen }: ChooseTestProps) {
     setBusy(true)
     setError(null)
     try {
+      // All of them or none: one that changed since the page loaded refuses the choice.
+      await fetchWrapper.patch(`/api/phr/patients/${patientId}/lab-results/loinc-code`, { loinc_code: code, series: data.series, result_ids: ids })
       for (const id of ids) {
-        await fetchWrapper.patch(`/api/phr/patients/${patientId}/lab-results/${id}`, { loinc_code: code })
         recordChanged({ resource: 'lab-results', patientId, recordId: id, origin: 'detail' })
       }
       void reviewStateChanged(patientId)
@@ -268,7 +268,7 @@ export default function LabTrend({ patientId, recordId, onDrill }: PhrDetailPage
           <ul className="divide-y divide-border rounded-lg border border-border">
             {trend.not_comparable.map((point) => (
               <li key={point.result_id} className="flex flex-wrap items-baseline justify-between gap-2 px-3 py-2">
-                <span className="text-foreground">{dateOf(point)}: {point.source_value ?? '—'} {displayUnits(point.source_unit)}</span>
+                <span className="text-foreground">{dateOf(point)}: {sourceReading(point)}</span>
                 <span className="text-xs text-muted-foreground">{REASONS[point.reason]}</span>
               </li>
             ))}

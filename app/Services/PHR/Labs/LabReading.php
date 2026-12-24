@@ -34,6 +34,7 @@ final readonly class LabReading
     /**
      * @param  string  $series  the catalog key, or a key of the result's own name and unit
      * @param  LabAnalyteMatcher::BY_*|null  $matchedBy  null when the catalog does not know the test
+     * @param  float|null  $exact  `value` before a conversion rounded it, to tell two measurements apart
      * @param  self::NOT_NUMERIC|self::NO_UNIT|self::OTHER_UNIT|null  $problem
      */
     private function __construct(
@@ -43,6 +44,7 @@ final readonly class LabReading
         public ?string $matchedBy,
         public ?CarbonInterface $at,
         public ?float $value,
+        public ?float $exact,
         public ?string $comparator,
         public ?string $problem,
         public ?float $rangeMin,
@@ -55,8 +57,13 @@ final readonly class LabReading
         $match = LabAnalyteMatcher::match($result->loinc_code, $result->analyte ?? $result->test_name, $result->test_name, $result->unit);
         $analyte = $match['analyte'] ?? null;
         [$number, $comparator] = self::number($result);
-        // A test the catalog does not know is only ever compared in the very unit it states.
-        $convert = static fn (?float $value, ?string $unit): ?float => $value === null || $analyte === null ? $value : LabAnalyteCatalog::convert($analyte, $value, $unit);
+        // A test the catalog does not know is only ever compared in the very unit it states. With
+        // none stated its numbers could be in any, a percentage in one and a count in the next.
+        $convert = static fn (?float $value, ?string $unit): ?float => match (true) {
+            $value === null => null,
+            $analyte !== null => LabAnalyteCatalog::convert($analyte, $value, $unit),
+            default => trim((string) $unit) === '' ? null : $value,
+        };
         $value = $convert($number, $result->unit);
         $folded = LabUnits::fold($result->unit);
         $rangeUnit = $result->range_unit ?? $result->unit;
@@ -64,12 +71,13 @@ final readonly class LabReading
 
         return new self(
             result: $result,
-            series: $analyte ?? self::ownSeries($result, $folded),
+            series: $analyte ?? self::ownSeries($result->loinc_code, $result->analyte ?? $result->test_name, $result->test_name, $result->unit),
             analyte: $analyte,
             matchedBy: $match['by'] ?? null,
             // When the sample was taken is when the body held this much of it.
             at: $result->collection_datetime ?? $result->result_datetime,
             value: $value,
+            exact: $value === null || $number === null || $analyte === null ? $value : LabAnalyteCatalog::convertExactly($analyte, $number, $result->unit),
             comparator: $comparator,
             problem: match (true) {
                 $value !== null => null,
@@ -93,13 +101,13 @@ final readonly class LabReading
      * The series of a test the catalog does not know: results with the same code, name and unit,
      * and never a blood test with one of another specimen.
      */
-    private static function ownSeries(PhrLabResult $result, string $unit): string
+    public static function ownSeries(?string $loinc, ?string $name, ?string $panel, ?string $unit): string
     {
         return 'own:'.implode('|', [
-            trim((string) $result->loinc_code),
-            LabAnalyteMatcher::fold($result->analyte ?? $result->test_name),
-            $unit,
-            LabAnalyteMatcher::isAnotherTest($result->analyte, $result->test_name) ? LabAnalyteMatcher::fold($result->test_name) : '',
+            trim((string) $loinc),
+            LabAnalyteMatcher::fold($name),
+            LabUnits::fold($unit),
+            LabAnalyteMatcher::isAnotherTest($name, $panel) ? LabAnalyteMatcher::fold($panel) : '',
         ]);
     }
 
@@ -115,13 +123,13 @@ final readonly class LabReading
     {
         $text = trim((string) $result->value);
         $stated = null;
-        if (preg_match('/^(<|>|≤|≥)\s*(=|or\s*=|or\s+equal\s+to)?\s*(?=[\d.])/u', $text, $parts) === 1) {
+        if (preg_match('/^(<|>|≤|≥)\s*(=|or\s*=|or\s+equal\s+to)?\s*(?=[+-]?[\d.])/u', $text, $parts) === 1) {
             $stated = strtr($parts[1], ['≤' => '<=', '≥' => '>=']);
             $stated .= isset($parts[2]) && strlen($stated) === 1 ? '=' : '';
             // The number the limit is, up to its unit. "1.0E+01" is all number; the "E3" of a
             // "5E3/uL" is the unit's.
             $text = substr($text, strlen($parts[0]));
-            $text = preg_match('/^[\d.,]*\d(?:e(?:[+-]\d+|\d+(?![\w\/])))?/i', $text, $literal) === 1 ? $literal[0] : $text;
+            $text = preg_match('/^[+-]?[\d.,]*\d(?:e(?:[+-]\d+|\d+(?![\w\/])))?/i', $text, $literal) === 1 ? $literal[0] : $text;
         }
         $read = self::decimal(ValueCoercion::numeric($text));
         $number = self::decimal($result->value_numeric);

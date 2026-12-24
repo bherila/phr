@@ -511,7 +511,7 @@ final class AgentMcpReadTools
     public function labTrendsGet(
         #[Schema(minimum: 1)] int $patient_id,
         #[Schema(pattern: '^([a-z][a-z0-9_]{0,63}|[0-9]{1,18})$', description: 'A test\'s key from lab_trends_list ("sodium"), or the ID of any of the patient\'s lab results.')] string $test,
-        #[Schema(minimum: 1, maximum: 200, description: 'The most points to return, newest kept.')] int $limit = 100,
+        #[Schema(minimum: 1, maximum: 200, description: 'The most points, and the most of not_comparable, to return, newest kept.')] int $limit = 100,
     ): array {
         return $this->api->labTrend($patient_id, $test, $limit)->toArray();
     }

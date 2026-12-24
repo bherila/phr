@@ -71,3 +71,20 @@ test('One lab test from several labs is one trend, and a panel is a grid of date
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0)
   }
 })
+
+test('A person says which test an unrecognized one is, on all of its results', async ({ page }, testInfo) => {
+  await signIn(page)
+  const created = await post(page, '/api/phr/patients', { display_name: `Synthetic Lab Choice ${testInfo.retry}` })
+  const patientId = (created.patient as { id: number }).id
+  let labId = 0
+  for (const [value, date] of [['139', '2024-03-02'], ['141', '2025-03-02']]) {
+    const saved = await post(page, `/api/phr/patients/${patientId}/lab-results`, { analyte: 'Natrium', value, value_numeric: Number(value), unit: 'mmol/L', result_datetime: `${date} 08:00:00` })
+    labId = (saved.lab_result as { id: number }).id
+  }
+
+  await page.goto(`/phr/patient/${patientId}/labs/trend/${labId}`)
+  await page.getByLabel(/It is the same test as/).selectOption({ label: 'Sodium (mmol/L)' })
+  await page.getByRole('button', { name: 'Apply to 2 results' }).click()
+  await expect(page.getByRole('heading', { name: 'Sodium' })).toBeVisible()
+  await expect(page.getByRole('table', { name: 'Sodium readings' }).getByRole('row')).toHaveCount(3)
+})

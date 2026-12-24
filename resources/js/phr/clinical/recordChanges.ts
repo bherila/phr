@@ -11,7 +11,7 @@ export interface RecordChange {
   origin: RecordChangeOrigin
 }
 
-const RECORD_CHANGED_EVENT = 'phr:record-changed'
+export const RECORD_CHANGED_EVENT = 'phr:record-changed'
 
 export function recordChanged(change: RecordChange): void {
   window.dispatchEvent(new CustomEvent<RecordChange>(RECORD_CHANGED_EVENT, { detail: change }))

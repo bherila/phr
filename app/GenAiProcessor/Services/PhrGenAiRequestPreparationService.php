@@ -125,7 +125,7 @@ final class PhrGenAiRequestPreparationService
         ];
         [$fields, $required] = match ($jobType) {
             'phr_lab_result' => [[
-                'test_name' => $this->nullableString(), 'analyte' => $this->nullableString(),
+                'test_name' => $this->nullableString(), 'analyte' => $this->nullableString(), 'loinc_code' => $this->nullableString(20),
                 'value' => $this->nullableString(), 'value_numeric' => $this->nullableNumber(),
                 'unit' => $this->nullableString(), 'range_min' => $this->nullableNumber(),
                 'range_max' => $this->nullableNumber(), 'reference_range_text' => $this->nullableString(),

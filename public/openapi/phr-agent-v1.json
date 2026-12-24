@@ -4478,7 +4478,7 @@
             "get": {
                 "operationId": "lab_trends.get",
                 "summary": "Read one lab test over time, in one unit",
-                "description": "Read-only. The readings of one test, oldest first, dated by collection where it is known. value and the range are in the test's unit; converted says a value was converted, and source_value and source_unit are always what the lab reported. A comparator marks a bound such as \"<5\", which is not a measurement. The same measurement imported from two sources is one point naming both records in result_ids. not_comparable lists results of the test that have no place on the scale, with the reason: not_numeric, no_unit, other_unit or no_date. For a test PHR does not recognize, name one of its results by ID to read the results with the same name and unit. limit keeps the newest points; total_points counts them all.",
+                "description": "Read-only. The readings of one test, oldest first, dated by collection where it is known. value and the range are in the test's unit; converted says a value was converted, and source_value and source_unit are always what the lab reported. A comparator marks a bound such as \"<5\", which is not a measurement. The same measurement imported from two sources is one point naming both records in result_ids. not_comparable lists results of the test that have no place on the scale, with the reason: not_numeric, no_unit, other_unit or no_date. For a test PHR does not recognize, name one of its results by ID to read the results with the same name and unit. limit keeps the newest points and the newest of not_comparable; total_points and total_not_comparable count them all.",
                 "security": [
                     {
                         "oauth2": [
@@ -4507,7 +4507,7 @@
                         "name": "limit",
                         "in": "query",
                         "required": false,
-                        "description": "The most points to return, newest kept.",
+                        "description": "The most points, and the most of not_comparable, to return, newest kept.",
                         "schema": {
                             "type": "integer",
                             "minimum": 1,
@@ -14433,6 +14433,8 @@
                                                     "converted",
                                                     "range_min",
                                                     "range_max",
+                                                    "range_min_inclusive",
+                                                    "range_max_inclusive",
                                                     "loinc_code",
                                                     "source_name",
                                                     "source_value",
@@ -14497,6 +14499,20 @@
                                                             "number",
                                                             "null"
                                                         ]
+                                                    },
+                                                    "range_min_inclusive": {
+                                                        "type": [
+                                                            "boolean",
+                                                            "null"
+                                                        ],
+                                                        "description": "Whether range_min itself is within the range; null when the source did not say."
+                                                    },
+                                                    "range_max_inclusive": {
+                                                        "type": [
+                                                            "boolean",
+                                                            "null"
+                                                        ],
+                                                        "description": "Whether range_max itself is within the range; null when the source did not say."
                                                     },
                                                     "loinc_code": {
                                                         "type": [
@@ -14930,6 +14946,8 @@
                     "converted",
                     "range_min",
                     "range_max",
+                    "range_min_inclusive",
+                    "range_max_inclusive",
                     "loinc_code",
                     "source_name",
                     "source_value",
@@ -14993,6 +15011,20 @@
                             "number",
                             "null"
                         ]
+                    },
+                    "range_min_inclusive": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ],
+                        "description": "Whether range_min itself is within the range; null when the source did not say."
+                    },
+                    "range_max_inclusive": {
+                        "type": [
+                            "boolean",
+                            "null"
+                        ],
+                        "description": "Whether range_max itself is within the range; null when the source did not say."
                     },
                     "loinc_code": {
                         "type": [
@@ -15093,6 +15125,7 @@
                             "panels",
                             "total_points",
                             "points",
+                            "total_not_comparable",
                             "not_comparable"
                         ],
                         "properties": {
@@ -15135,6 +15168,10 @@
                                 },
                                 "description": "Oldest first."
                             },
+                            "total_not_comparable": {
+                                "type": "integer",
+                                "description": "How many results have no place on the scale; not_comparable holds the newest of them when limit is lower."
+                            },
                             "not_comparable": {
                                 "type": "array",
                                 "items": {
@@ -15150,6 +15187,8 @@
                                         "converted",
                                         "range_min",
                                         "range_max",
+                                        "range_min_inclusive",
+                                        "range_max_inclusive",
                                         "loinc_code",
                                         "source_name",
                                         "source_value",
@@ -15214,6 +15253,20 @@
                                                 "number",
                                                 "null"
                                             ]
+                                        },
+                                        "range_min_inclusive": {
+                                            "type": [
+                                                "boolean",
+                                                "null"
+                                            ],
+                                            "description": "Whether range_min itself is within the range; null when the source did not say."
+                                        },
+                                        "range_max_inclusive": {
+                                            "type": [
+                                                "boolean",
+                                                "null"
+                                            ],
+                                            "description": "Whether range_max itself is within the range; null when the source did not say."
                                         },
                                         "loinc_code": {
                                             "type": [
