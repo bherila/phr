@@ -353,22 +353,25 @@ final class PhrSinusEventFeedbackService
         $corrected = PhrSinusEventFeedback::STATE_CORRECTED;
         $maxDim = intdiv(PhrSinusEnrollment::MAX_EMBEDDING_BYTES, PhrSinusEnrollment::BYTES_PER_DIM);
         $level = ['nullable', 'numeric', 'between:-120,20'];
+        // JSON can carry a null byte, which the date parser and PostgreSQL text both refuse by
+        // throwing: that would fail the whole batch instead of the one document.
+        $noNullByte = 'not_regex:/\x00/';
 
         return [
-            'source_event_uuid' => ['required', 'string', 'max:64'],
+            'source_event_uuid' => ['required', 'string', 'max:64', $noNullByte],
             'state' => ['required', 'string', 'in:'.implode(',', PhrSinusEventFeedback::STATES)],
             'target_class' => ['nullable', 'required_if:state,'.$corrected, 'prohibited_unless:state,'.$corrected, 'string', $classes],
             'embedding' => ['nullable', 'string'],
             'embedding_dim' => ['nullable', 'integer', 'between:1,'.$maxDim],
-            'model_version' => ['nullable', 'string', 'max:64'],
+            'model_version' => ['nullable', 'string', 'max:64', $noNullByte],
             'peak_dbfs' => $level,
             'mean_dbfs' => $level,
             'noise_floor_dbfs' => $level,
-            'capture_device_id' => ['nullable', 'string', 'max:64'],
+            'capture_device_id' => ['nullable', 'string', 'max:64', $noNullByte],
             // Breaks ties byte for byte on devices and here, so no byte of it may be open to
             // trimming or Unicode normalization on the way.
             'actor_device_id' => ['required', 'string', 'regex:/^[\x21-\x7E]{1,64}$/D'],
-            'feedback_updated_at' => ['required', 'string'],
+            'feedback_updated_at' => ['required', 'string', $noNullByte],
         ];
     }
 }
