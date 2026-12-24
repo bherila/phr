@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { fetchWrapper } from '@/fetchWrapper'
 import { formatDate } from '@/lib/dateFormat'
-import { displayUnits } from '@/lib/measureUnits'
+import { displayUnits, valueWithoutUnit } from '@/lib/measureUnits'
 import { type FieldErrors, fieldErrorsFrom, focusFirstInvalid } from '@/phr/clinical/fieldErrors'
 import { recordChanged, useRecordChanges } from '@/phr/clinical/recordChanges'
 import { RecordFormDialog } from '@/phr/clinical/RecordFormDialog'
@@ -162,7 +162,7 @@ function displayValue(v: PhrVital): string {
     return `${trimNumeric(v.value_numeric)}/${trimNumeric(v.value_numeric_secondary)}`
   }
   if (v.vital_value) {
-    return v.vital_value
+    return valueWithoutUnit(v.vital_value, v.unit) ?? v.vital_value
   }
   if (v.value_numeric !== null) {
     return trimNumeric(v.value_numeric)

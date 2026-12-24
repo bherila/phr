@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\SoftDeletesWithIdentity;
+use App\Support\PHR\MeasuredValue;
 use App\Traits\SerializesDatesAsLocal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -212,12 +213,13 @@ class PhrLabResult extends Model
      * The result as a reader should see it: every place that shows a lab value as text
      * reads this, so an inequality never reads as an exact measurement. A result with a
      * number and no text reads as that number, without the zeros its column pads it with.
+     * The unit is shown beside it, so one the source wrote in the value as well is left out.
      */
     public function displayValue(): ?string
     {
         $number = $this->value_numeric;
 
-        return $this->valueWithComparator() ?? ($number !== null && str_contains($number, '.') ? rtrim(rtrim($number, '0'), '.') : $number);
+        return MeasuredValue::withoutUnit($this->valueWithComparator(), $this->unit) ?? ($number !== null && str_contains($number, '.') ? rtrim(rtrim($number, '0'), '.') : $number);
     }
 
     /**

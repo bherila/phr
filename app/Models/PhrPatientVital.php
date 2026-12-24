@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\SoftDeletesWithIdentity;
+use App\Support\PHR\MeasuredValue;
 use App\Traits\SerializesDatesAsLocal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -88,6 +89,28 @@ class PhrPatientVital extends Model
     public function sourceDocument(): BelongsTo
     {
         return $this->belongsTo(PhrDocument::class, 'source_document_id');
+    }
+
+    /**
+     * The reading as a person should see it, to go beside its unit: a two-part one (blood
+     * pressure) as systolic/diastolic, else the recorded text without the unit a source wrote in
+     * it as well, else the number, without the zeros its column pads it with.
+     */
+    public function displayValue(): ?string
+    {
+        $number = static fn (mixed $value): ?string => match (true) {
+            $value === null || $value === '' => null,
+            str_contains((string) $value, '.') => rtrim(rtrim((string) $value, '0'), '.'),
+            default => (string) $value,
+        };
+        $primary = $number($this->value_numeric);
+        $secondary = $number($this->value_numeric_secondary);
+        if ($primary !== null && $secondary !== null) {
+            return $primary.'/'.$secondary;
+        }
+        $text = trim((string) $this->vital_value);
+
+        return $text === '' ? $primary : MeasuredValue::withoutUnit($text, $this->unit);
     }
 
     /**

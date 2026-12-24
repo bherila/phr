@@ -66,6 +66,15 @@ describe('LabsPage', () => {
     expect(await screen.findByTestId('ehi-pending')).toHaveAttribute('data-mapping', 'lab_result')
   })
 
+  it('shows a unit the source wrote in the value once', async () => {
+    mockGet.mockResolvedValue({ lab_results: [makeLabResult({ value: '111 mg/dL', abnormal_flag: null })], can_manage: false })
+    const { container } = render(<LabsPage patientId={42} onDrill={jest.fn()} />)
+
+    expect(await screen.findByText('70–∞ mg/dL')).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(/mg\/dL\s*mg\/dL/)
+    expect(container).toHaveTextContent('111')
+  })
+
   it('drills to lab panel detail when a row is clicked', async () => {
     const onDrill = jest.fn()
 

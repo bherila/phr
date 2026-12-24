@@ -179,7 +179,7 @@ class OfficeVisitResource extends JsonResource
             'lab_results' => $summaries('linkedLabResults', static fn (PhrLabResult $lab): array => [
                 'id' => $lab->id,
                 'name' => $lab->analyte ?? $lab->test_name,
-                'value' => $lab->value,
+                'value' => $lab->displayValue(),
                 'unit' => $lab->unit,
                 'abnormal_flag' => $lab->abnormal_flag,
                 'observed_at' => ($lab->collection_datetime ?? $lab->result_datetime)?->toDateTimeString(),
@@ -188,7 +188,7 @@ class OfficeVisitResource extends JsonResource
             'vitals' => $summaries('linkedVitals', static fn (PhrPatientVital $vital): array => [
                 'id' => $vital->id,
                 'name' => $vital->vital_name,
-                'value' => $vital->vital_value,
+                'value' => $vital->displayValue(),
                 'unit' => $vital->unit,
                 'observed_at' => $vital->observed_at?->toDateTimeString() ?? $vital->vital_date?->toDateString(),
                 'review_status' => $vital->review_status,

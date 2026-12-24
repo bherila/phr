@@ -1,4 +1,4 @@
-import { displayUnits } from '@/lib/measureUnits'
+import { displayUnits, valueWithoutUnit } from '@/lib/measureUnits'
 import { formatLabReferenceBound, singleBoundComparator } from '@/phr/labs/formatLabResult'
 import type { PhrLabTrendPoint } from '@/phr/types'
 
@@ -23,14 +23,7 @@ export function trendUnit(unit: string | null): string {
 
 /** What the lab wrote, without the unit some sources write after the number: it is shown beside it. */
 function sourceValue(point: PhrLabTrendPoint): string | null {
-  const value = point.source_value?.trim() ?? ''
-  const unit = point.source_unit?.trim() ?? ''
-  if (unit === '' || !value.toLowerCase().endsWith(unit.toLowerCase())) return value || null
-  const rest = value.slice(0, -unit.length)
-  const number = rest.trimEnd()
-  // A unit of "1" is not the last digit of "2.31": one that starts with a digit is a word of its own.
-  if (/^\d/.test(unit) && number === rest) return value
-  return /\d$/.test(number) ? number : value
+  return valueWithoutUnit(point.source_value, point.source_unit)?.trim() || null
 }
 
 /** What the lab wrote, in its own unit. */

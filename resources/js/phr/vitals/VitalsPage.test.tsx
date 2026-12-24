@@ -60,6 +60,16 @@ describe('VitalsPage', () => {
     expect(onDrill).toHaveBeenCalledWith({ id: 'vitals-reading-detail', instance: '12' })
   })
 
+  it('shows a unit the source wrote in the value once', async () => {
+    const { vitals: [reading] } = await mockGet() as { vitals: Record<string, unknown>[] }
+    mockGet.mockResolvedValue({ vitals: [{ ...reading, vital_name: 'Weight', vital_value: '70.5 kg', value_numeric: '70.5', value_numeric_secondary: null, unit: 'kg', secondary_unit: null }], can_manage: false })
+    const { container } = render(<VitalsPage patientId={42} onDrill={jest.fn()} />)
+
+    expect(await screen.findByText('Weight')).toBeInTheDocument()
+    expect(container).toHaveTextContent('70.5 kg')
+    expect(container).not.toHaveTextContent(/kg\s*kg/)
+  })
+
   it('drills into trend pane with derived metric keys', async () => {
     const onDrill = jest.fn()
 

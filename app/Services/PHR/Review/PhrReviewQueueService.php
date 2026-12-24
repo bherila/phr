@@ -739,7 +739,7 @@ final readonly class PhrReviewQueueService
                 (string) ($a('analyte') ?: $a('test_name') ?: 'Lab result'),
                 $this->join([$this->measure($record instanceof PhrLabResult ? $record->displayValue() : $a('value'), $a('unit')), $a('test_name') !== $a('analyte') ? $a('test_name') : null, $this->date($a('result_datetime') ?? $a('collection_datetime'))]),
             ],
-            'vitals' => [(string) ($a('vital_name') ?: 'Vital'), $this->join([$this->measure($a('vital_value'), $a('unit')), $this->date($a('observed_at') ?? $a('vital_date'))])],
+            'vitals' => [(string) ($a('vital_name') ?: 'Vital'), $this->join([$this->measure($record instanceof PhrPatientVital ? $record->displayValue() : $a('vital_value'), $a('unit')), $this->date($a('observed_at') ?? $a('vital_date'))])],
             'office-visits' => [
                 (string) ($a('visit_type') ?: $a('chief_complaint') ?: 'Visit'),
                 $this->join([$this->date($a('visit_started_at') ?? $a('visit_date')), $a('provider_name'), $a('facility_name')]),

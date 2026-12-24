@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Export;
 
 use App\Models\PhrLabResult;
+use App\Support\PHR\MeasuredValue;
 use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrLabReferenceRangeNotation;
 use Carbon\CarbonInterface;
@@ -230,10 +231,10 @@ final class PhrCcdaResultEntries
         return $moment->equalTo($moment->copy()->startOfDay()) ? $moment->format('Ymd') : $moment->format('YmdHisO');
     }
 
-    /** The value with its inequality, for the structured entry and the narrative alike. */
+    /** The value with its inequality and apart from its unit, for the structured entry and the narrative alike. */
     public static function statedValue(object $lab): mixed
     {
-        return $lab instanceof PhrLabResult ? $lab->valueWithComparator() : ($lab->value ?? null);
+        return $lab instanceof PhrLabResult ? MeasuredValue::withoutUnit($lab->valueWithComparator(), $lab->unit) : ($lab->value ?? null);
     }
 
     private function value(XMLWriter $xml, object $lab): void
