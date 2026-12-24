@@ -309,6 +309,25 @@ final class PhrConcurrentWriteTest extends TestCase
         $this->assertSame(['BMP', 'Sodium, serum'], array_values($lab->refresh()->only(['test_name', 'analyte'])));
     }
 
+    public function test_a_source_withdrawing_a_record_adds_to_the_notes_as_they_now_stand_and_restores_no_deleted_one(): void
+    {
+        $identity = ['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'import_source' => 'fhir', 'review_status' => PhrReviewStatus::CONFIRMED];
+        [$noted, $rejected, $deleted] = array_map(static fn (string $id): PhrAllergy => PhrAllergy::query()->create([...$identity, 'external_id' => 'AllergyIntolerance/'.$id, 'substance' => 'Synthetic pollen']), ['noted', 'rejected', 'deleted']);
+        // What a person does to each after the import first reads it.
+        $this->afterFirstRead(PhrAllergy::class, $noted->id, static fn () => PhrAllergy::query()->whereKey($noted->id)->update(['notes' => 'A person wrote this.']));
+        $this->afterFirstRead(PhrAllergy::class, $rejected->id, static fn () => PhrAllergy::query()->whereKey($rejected->id)->update(['review_status' => PhrReviewStatus::REJECTED]));
+        $this->afterFirstRead(PhrAllergy::class, $deleted->id, static fn () => PhrAllergy::query()->whereKey($deleted->id)->update(['deleted_at' => now()]));
+
+        $result = app(PhrFhirImporter::class)->importBundle(['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => array_map(static fn (string $id): array => ['resource' => [
+            'resourceType' => 'AllergyIntolerance', 'id' => $id, 'code' => ['text' => 'Synthetic pollen'], 'verificationStatus' => ['coding' => [['code' => 'entered-in-error']]],
+        ]], ['noted', 'rejected', 'deleted'])], $this->patient, $this->owner->id);
+
+        $this->assertSame([1, 2], [$result->updated, $result->skipped]);
+        $this->assertSame(["The source says this was entered in error.\nA person wrote this.", PhrReviewStatus::PENDING], [$noted->refresh()->notes, $noted->review_status]);
+        $this->assertSame([null, PhrReviewStatus::REJECTED], [$rejected->refresh()->notes, $rejected->review_status]);
+        $this->assertSame([null, PhrReviewStatus::CONFIRMED], [DB::table('phr_allergies')->where('id', $deleted->id)->value('notes'), DB::table('phr_allergies')->where('id', $deleted->id)->value('review_status')]);
+    }
+
     public function test_choosing_a_lab_test_reaches_no_result_changed_while_the_others_are_read(): void
     {
         [$first, $second] = array_map(fn (string $value): PhrLabResult => PhrLabResult::query()->create([

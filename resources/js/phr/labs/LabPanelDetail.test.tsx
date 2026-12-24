@@ -153,6 +153,16 @@ describe('LabPanelDetail', () => {
     expect(within(table).getAllByRole('button', { name: /over time/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Potassium over time'])
   })
 
+  it('shows the notes of the selected result, which may say its source withdrew it', async () => {
+    const lab = { ...Object.fromEntries(['test_name', 'collection_datetime', 'result_datetime', 'result_status', 'ordering_provider', 'resulting_lab', 'value', 'value_numeric', 'unit', 'range_min', 'range_max', 'range_unit', 'reference_range_text', 'normal_value', 'abnormal_flag', 'message_from_provider', 'result_comment', 'lab_director', 'source', 'created_at', 'updated_at'].map((key) => [key, null])), id: 5, patient_id: 42, user_id: 7, analyte: 'Sodium', notes: 'The source says this was entered in error.' }
+    const panel = { id: 5, panel_name: 'Synthetic Panel', collection_datetime: null, ordering_provider: null, resulting_lab: null, source: null, source_document_id: null, source_document_url: null, rows: [] }
+    globalThis.fetch = ((input: string) => Promise.resolve({ ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(input.endsWith('/lab-results/5') ? { lab_result: lab, can_manage: true } : { panel, count: 0 }) } as Response)) as typeof fetch
+
+    render(<LabPanelDetail patientId={42} recordId="5" />)
+
+    expect(within(await screen.findByRole('region', { name: 'Selected result review' })).getByText('The source says this was entered in error.')).toBeInTheDocument()
+  })
+
   it('keeps a typed LOINC code when saving it fails', async () => {
     const lab = { ...Object.fromEntries(['test_name', 'collection_datetime', 'result_datetime', 'result_status', 'ordering_provider', 'resulting_lab', 'value', 'value_numeric', 'unit', 'range_min', 'range_max', 'range_unit', 'reference_range_text', 'normal_value', 'abnormal_flag', 'message_from_provider', 'result_comment', 'lab_director', 'source', 'notes', 'created_at', 'updated_at'].map((key) => [key, null])), id: 5, patient_id: 42, user_id: 7, analyte: 'Natrium' }
     const panel = { id: 5, panel_name: 'Synthetic Panel', collection_datetime: null, ordering_provider: null, resulting_lab: null, source: null, source_document_id: null, source_document_url: null, rows: [] }

@@ -37,6 +37,7 @@ use App\Support\PHR\DisplayPreferences;
 use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrSourceWithdrawal;
 use App\Support\PHR\Validation\EpisodeDataRules;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -579,7 +580,8 @@ final readonly class PhrReviewQueueService
             );
         }
         if ($page !== 'medication-fills') {
-            return [];
+            // A record whose source has since withdrawn it says so in its notes.
+            return PhrSourceWithdrawal::flags($record->getAttributes()['notes'] ?? null);
         }
         $printed = $record->getAttribute('patient_name_as_printed');
         if (! is_string($printed) || ! $this->names->mismatches($patient, $printed)) {

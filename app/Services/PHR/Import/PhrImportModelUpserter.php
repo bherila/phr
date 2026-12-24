@@ -2,9 +2,11 @@
 
 namespace App\Services\PHR\Import;
 
+use App\Support\PHR\PhrReviewStatus;
 use App\Support\PHR\PhrRowLock;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 
 class PhrImportModelUpserter
@@ -91,6 +93,44 @@ class PhrImportModelUpserter
 
             return $existing;
         });
+    }
+
+    /**
+     * Changes the row an earlier import wrote, where one stands, for a source that has
+     * withdrawn it. `$changes` is given the row under its lock, and returns what to write;
+     * a change reopens the review, as any other the source makes does. Null when no row
+     * stands, when a person rejected it, or when one deleted it meanwhile: a withdrawn
+     * record is never created.
+     *
+     * @param  class-string<Model>  $modelClass
+     * @param  list<string>  $externalIds
+     * @param  Closure(Model): array<string, mixed>  $changes
+     */
+    public function amendStored(string $modelClass, int $patientId, string $importSource, array $externalIds, Closure $changes): ?Model
+    {
+        $existing = $modelClass::query()->where(['patient_id' => $patientId, 'import_source' => $importSource])
+            ->whereIn('external_id', $externalIds)->whereNull('retracted_at')->first();
+        if ($existing === null) {
+            return null;
+        }
+
+        try {
+            return DB::transaction(static function () use ($existing, $changes): ?Model {
+                $existing = PhrRowLock::refresh($existing);
+                if ($existing->getAttribute('review_status') === PhrReviewStatus::REJECTED) {
+                    return null;
+                }
+                $existing->fill($changes($existing));
+                if ($existing->isDirty()) {
+                    $existing->setAttribute('review_status', PhrReviewStatus::PENDING);
+                }
+                $existing->save();
+
+                return $existing;
+            });
+        } catch (ModelNotFoundException) {
+            return null;
+        }
     }
 
     private static function isBlank(mixed $value): bool

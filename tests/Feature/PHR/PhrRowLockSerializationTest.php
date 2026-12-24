@@ -235,6 +235,33 @@ final class PhrRowLockSerializationTest extends TestCase
     }
 
     /**
+     * An import told that its source withdrew a record holds the record while it says so, so a
+     * person's review of the version they saw waits, and is then refused.
+     */
+    public function test_a_withdrawal_holds_the_record_so_a_review_waits_and_is_then_refused(): void
+    {
+        [$allergy, $identity] = $this->allergy();
+        $version = app(AgentClinicalRecordVersion::class)->for(PhrAllergy::query()->findOrFail($allergy));
+        $review = fn () => app(ClinicalReviewDecisions::class)->batch(PhrPatient::query()->findOrFail($this->patient->id), [
+            ['segment' => 'allergies', 'id' => $allergy, 'version' => $version],
+        ], PhrReviewStatus::REJECTED);
+
+        $waiting = null;
+        $pause = $this->pauseAfter(self::reads('phr_allergies'), function () use ($review, &$waiting): void {
+            $waiting = $this->runOnSecondConnection($review);
+        });
+
+        app(PhrImportModelUpserter::class)->amendStored(PhrAllergy::class, $this->patient->id, $identity['import_source'], [$identity['external_id']], static fn (): array => ['notes' => 'Synthetic withdrawal']);
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($waiting, 'A review cannot pass a withdrawal that holds the record.');
+        $retry = $this->runOnSecondConnection($review);
+        $this->assertNull($retry->error);
+        $this->assertCount(1, $retry->result['failed'], 'The review was of the record before the withdrawal.');
+        $this->assertSame(['notes' => 'Synthetic withdrawal', 'review_status' => PhrReviewStatus::PENDING], PhrAllergy::query()->findOrFail($allergy)->only(['notes', 'review_status']));
+    }
+
+    /**
      * Saying which test a lab series is holds each result from when it is checked, so an edit
      * that makes one another test waits rather than taking the code meant for the old one, and
      * once the choice commits that edit clears the code with the name it replaces.
