@@ -186,7 +186,7 @@ class PhrLabResult extends Model
         return $this;
     }
 
-    /** @return Attribute<string|null, string|null> */
+    /** @return Attribute<non-empty-string|null, never> */
     protected function loincCode(): Attribute
     {
         return Attribute::get(static fn (?string $code): ?string => $code === '' ? null : $code);
