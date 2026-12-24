@@ -6,6 +6,7 @@ use App\Models\PhrAllergy;
 use App\Models\PhrDocument;
 use App\Models\PhrDocumentRelation;
 use App\Models\PhrEob;
+use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
 use App\Models\PhrNativeRestoreAttempt;
@@ -231,6 +232,35 @@ final class PhrRowLockSerializationTest extends TestCase
         $this->assertSame([], $retry->result['done']);
         $this->assertCount(1, $retry->result['failed'], 'The review was of the content before the edit.');
         $this->assertSame(['substance' => 'Synthetic tree pollen', 'review_status' => PhrReviewStatus::PENDING], PhrAllergy::query()->findOrFail($allergy)->only(['substance', 'review_status']));
+    }
+
+    /**
+     * Saying which test a lab series is holds each result from when it is checked, so an edit
+     * that makes one another test waits rather than taking the code meant for the old one, and
+     * once the choice commits that edit clears the code with the name it replaces.
+     */
+    public function test_choosing_a_lab_test_holds_the_results_so_an_edit_of_one_waits(): void
+    {
+        [$first, $second] = array_map(fn (string $value): int => (int) PhrLabResult::query()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'review_status' => PhrReviewStatus::CONFIRMED,
+            'analyte' => 'Natrium', 'value' => $value, 'unit' => 'mmol/L', 'result_datetime' => '2026-01-01 08:00:00',
+        ])->id, ['140', '141']);
+        $edit = static fn () => PhrLabResult::query()->findOrFail($first)->update(['analyte' => 'Kalium']);
+        $url = "/api/phr/patients/{$this->patient->id}";
+        $seen = $this->actingAs($this->owner)->getJson("{$url}/lab-trends/{$first}")->assertOk()->json('series');
+
+        $waiting = null;
+        $pause = $this->pauseAfter(self::reads('phr_lab_results'), function () use ($edit, &$waiting): void {
+            $waiting = $this->runOnSecondConnection($edit);
+        });
+        $this->patchJson("{$url}/lab-results/loinc-code", ['loinc_code' => '2951-2', 'series' => $seen, 'result_ids' => [$first, $second]])->assertNoContent();
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($waiting, 'An edit cannot pass a choice that holds the result.');
+        $codes = static fn (): array => PhrLabResult::query()->whereKey([$first, $second])->orderBy('id')->get()->map(static fn (PhrLabResult $lab): array => [$lab->analyte, $lab->loinc_code])->all();
+        $this->assertSame([['Natrium', '2951-2'], ['Natrium', '2951-2']], $codes());
+        $this->assertNull($this->runOnSecondConnection($edit)->error);
+        $this->assertSame([['Kalium', null], ['Natrium', '2951-2']], $codes());
     }
 
     /**

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 import { formatDate, formatDateTime } from '@/lib/dateFormat'
 import { ReviewDot } from '@/phr/clinical/ReviewDot'
-import { flagClass, reportedAs, trendRange, trendUnit, trendValue } from '@/phr/labs/labTrendFormat'
+import { flagClass, reportedAs, sourceReading, trendRange, trendUnit, trendValue } from '@/phr/labs/labTrendFormat'
 import { errorMessage, fetchPhrDetail } from '@/phr/shared'
 import type { PhrDetailPageProps } from '@/phr/shell/phrPages'
 import { PhrRecordNotFound } from '@/phr/shell/PhrRecordNotFound'
@@ -14,7 +14,7 @@ type Cell = PhrLabPanelHistory['draws'][number]['results'][string]
 function cellDetail(cell: Cell, unit: string): string {
   const reported = reportedAs(cell)
   return [
-    `${trendValue(cell)} ${unit}`.trim(),
+    cell.value === null ? sourceReading(cell) : `${trendValue(cell)} ${unit}`.trim(),
     trendRange(cell) && `Range ${trendRange(cell)}`,
     reported && `Reported as ${reported}`,
     cell.other_result_ids.length > 0 && 'Another result for this test and time has a different value',
@@ -91,7 +91,7 @@ export default function LabPanelHistoryPage({ patientId, recordId, onDrill }: Ph
                   {panel.draws.map((draw) => {
                     const cell = draw.results[test.key]
                     if (!cell) return <td key={draw.at} className="border-b border-border px-3 py-2 text-right text-muted-foreground group-last:border-b-0">—</td>
-                    const text = `${trendValue(cell)}${cell.value === null && cell.source_unit ? ` ${cell.source_unit}` : ''}${cell.abnormal_flag && cell.abnormal_flag !== 'N' ? ` ${cell.abnormal_flag}` : ''}`
+                    const text = `${cell.value === null ? sourceReading(cell) : trendValue(cell)}${cell.abnormal_flag && cell.abnormal_flag !== 'N' ? ` ${cell.abnormal_flag}` : ''}`
                     return (
                       <td key={draw.at} title={cellDetail(cell, trendUnit(test.unit))} className={`whitespace-nowrap border-b border-border px-3 py-2 text-right tabular-nums group-last:border-b-0 ${flagClass(cell.abnormal_flag)}`}>
                         <span className="inline-flex items-center gap-1.5">

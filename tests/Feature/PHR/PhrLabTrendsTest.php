@@ -13,6 +13,7 @@ use App\Services\PHR\Export\PhrFhirExporter;
 use App\Services\PHR\Import\Ehi\Mapping\EhiTargetDigest;
 use App\Services\PHR\Import\PhrCcdaImporter;
 use App\Services\PHR\Import\PhrFhirImporter;
+use App\Services\PHR\Import\PhrStructuredDataImporter;
 use App\Services\PHR\Labs\LabReading;
 use App\Support\AgentApi\AgentApiResponseSchemaCatalog;
 use App\Support\AgentApi\AgentApiScopes;
@@ -93,6 +94,9 @@ final class PhrLabTrendsTest extends TestCase
         $this->assertSame(['down', 'down'], [$this->arrow($first), $this->arrow($second)]);
         $this->assertNull($this->arrow($this->lab(['analyte' => 'Sodium', 'value' => 'Hemolyzed', 'collection_datetime' => '2026-01-08'])));
         $this->assertSame('up', $this->arrow($this->sodium('139', '2026-01-09')), 'Words are passed over');
+        $this->sodium('<130', '2026-01-10', ['unit' => null]);
+        $this->assertNull($this->arrow($this->sodium('137', '2026-01-11')), 'A bound that cannot be converted still ends the comparison');
+        $this->assertSame('up', $this->arrow($this->sodium('138', '2026-01-12')));
     }
 
     public function test_only_a_result_that_stands_has_a_trend_to_open(): void
@@ -115,6 +119,8 @@ final class PhrLabTrendsTest extends TestCase
         yield 'a limit in scientific notation' => ['<1.0E+01 IU/mL', null, 10.0, '<'];
         yield 'a small limit in scientific notation' => ['<=1.2e-3', null, 0.0012, '<='];
         yield 'a limit whose unit starts with E' => ['<5E3/uL', null, 5.0, '<'];
+        yield 'a negative limit' => ['<-1.2 mmol/L', null, -1.2, '<'];
+        yield 'a signed limit with its number' => ['>= +3', 3.0, 3.0, '>='];
         yield 'a number past what can be held' => ['1e999', null, null, null];
         yield 'thousands' => ['1,234', null, 1234.0, null];
         yield 'a decimal comma an import misread' => ['5,4', 54.0, null, null];
@@ -166,6 +172,54 @@ final class PhrLabTrendsTest extends TestCase
             [[$noDate->id, 'no_date'], [$noUnit->id, 'no_unit'], [$words->id, 'not_numeric'], [$otherUnit->id, 'other_unit']],
             array_map(static fn (array $point): array => [$point['result_id'], $point['reason']], $trend['not_comparable']),
         );
+    }
+
+    public function test_values_a_conversion_rounds_to_one_number_are_not_one_measurement(): void
+    {
+        $wbc = fn (string $value, string $unit): PhrLabResult => $this->lab(['analyte' => 'WBC', 'value' => $value, 'unit' => $unit, 'collection_datetime' => '2026-01-01 08:00:00']);
+        $first = $wbc('10001', 'cells/uL');
+        $second = $wbc('10002', 'cells/uL');
+        $again = $wbc('10.002', 'K/uL');
+
+        $this->assertSame([[$first->id], [$second->id, $again->id]], array_column($this->trend('wbc')['points'], 'result_ids'));
+        $cell = $this->panel('cbc')['draws'][0]['results']['wbc'];
+        $this->assertSame([$again->id, [$first->id]], [$cell['result_id'], $cell['other_result_ids']]);
+
+        // 1400 * 0.001 is not quite the float 1.4, but it is one value in two units.
+        $eosinophils = array_map(fn (array $written): int => $this->lab(['analyte' => 'Eosinophils', 'value' => $written[0], 'unit' => $written[1], 'collection_datetime' => '2026-01-01 08:00:00'])->id, [['1400', 'cells/uL'], ['1.4', 'K/uL']]);
+        $this->assertSame([$eosinophils], array_column($this->trend((string) $eosinophils[0])['points'], 'result_ids'));
+    }
+
+    public function test_an_unknown_test_with_no_unit_is_listed_and_one_that_has_none_is_charted(): void
+    {
+        $percent = $this->lab(['analyte' => 'Neutrophils', 'value' => '60', 'collection_datetime' => '2026-01-01']);
+        $count = $this->lab(['analyte' => 'Neutrophils', 'value' => '4.2', 'unit' => ' ', 'collection_datetime' => '2026-01-02']);
+        $trend = $this->trend((string) $count->id);
+        $this->assertSame([[], [[$percent->id, 'no_unit'], [$count->id, 'no_unit']]], [
+            $trend['points'],
+            array_map(static fn (array $point): array => [$point['result_id'], $point['reason']], $trend['not_comparable']),
+        ]);
+        $this->assertNull($this->arrow($count));
+
+        $this->lab(['analyte' => 'INR', 'value' => '1.1', 'collection_datetime' => '2026-01-01']);
+        $this->assertEquals([1.1], array_column($this->trend('inr')['points'], 'value'));
+        $stated = $this->lab(['analyte' => 'Hepatitis B surface antigen', 'value' => '0.2', 'unit' => 'index', 'collection_datetime' => '2026-01-01']);
+        $this->assertEquals([0.2], array_column($this->trend((string) $stated->id)['points'], 'value'), 'An index says what it is');
+    }
+
+    public function test_a_point_says_whether_its_range_includes_its_bounds(): void
+    {
+        $this->sodium('139', '2026-01-01', ['range_min' => 135, 'range_max' => 145, 'range_min_inclusive' => true, 'range_max_inclusive' => false]);
+        $this->sodium('139', '2026-01-02', ['range_max' => 145]);
+        $points = $this->trend('sodium')['points'];
+        $this->assertSame([[true, false], [null, null]], array_map(static fn (array $point): array => [$point['range_min_inclusive'], $point['range_max_inclusive']], $points));
+    }
+
+    public function test_a_number_with_no_text_reads_without_its_columns_zeros(): void
+    {
+        $this->lab(['analyte' => 'Potassium', 'value_numeric' => '4.1', 'unit' => 'mmol/L', 'collection_datetime' => '2026-01-01']);
+        $this->lab(['analyte' => 'Potassium', 'value_numeric' => '10', 'unit' => 'mmol/L', 'collection_datetime' => '2026-01-02']);
+        $this->assertSame(['4.1', '10'], array_column($this->trend('potassium')['points'], 'source_value'));
     }
 
     public function test_the_summary_lists_tests_in_catalog_order_and_names_what_it_does_not_know(): void
@@ -259,6 +313,100 @@ final class PhrLabTrendsTest extends TestCase
         $this->actingAs($viewer)->getJson($this->url("lab-trends/{$unknown->id}"))->assertOk()->assertJsonPath('choices', [])->assertJsonPath('can_manage', false);
     }
 
+    public function test_choosing_a_test_sets_all_the_results_shown_or_none(): void
+    {
+        $natrium = fn (string $value, string $at, array $more = []): PhrLabResult => $this->lab(['analyte' => 'Natrium', 'value' => $value, 'unit' => 'mmol/L', 'collection_datetime' => $at, ...$more]);
+        $first = $natrium('140', '2026-01-01');
+        $second = $natrium('141', '2026-01-02');
+        $third = $natrium('Hemolyzed', '2026-01-03');
+        $ids = [$third->id, $first->id, $second->id];
+        $seen = $this->actingAs($this->owner)->getJson($this->url("lab-trends/{$first->id}"))->assertOk()->json('series');
+        $codes = fn (): array => PhrLabResult::withTrashed()->whereKey($ids)->orderBy('id')->pluck('loinc_code')->all();
+        $choose = fn (array $with = []): TestResponse => $this->patchJson($this->url('lab-results/loinc-code'), ['loinc_code' => '2951-2', 'series' => $seen, 'result_ids' => $ids, ...$with]);
+
+        // Any one of them no longer the test the person saw refuses them all.
+        foreach ([
+            'renamed' => ['analyte' => 'Kalium'], 'given another unit' => ['unit' => 'g/L'], 'given a code' => ['loinc_code' => '2823-3'],
+            'rejected' => ['review_status' => 'rejected'], 'canceled' => ['result_status' => 'canceled'], 'deleted' => ['deleted_at' => now()],
+            'another patient\'s' => ['patient_id' => $this->patientOf($this->owner)->id],
+        ] as $change => $attributes) {
+            $before = array_intersect_key($second->getAttributes(), $attributes) + array_fill_keys(array_keys($attributes), null);
+            PhrLabResult::withTrashed()->whereKey($second->id)->update($attributes);
+            $choose()->assertConflict();
+            $this->assertSame([null, $attributes['loinc_code'] ?? null, null], $codes(), "One was {$change}");
+            PhrLabResult::withTrashed()->whereKey($second->id)->update($before);
+        }
+        $choose(['loinc_code' => '718-7'])->assertUnprocessable()->assertJsonValidationErrors('loinc_code');
+        $choose(['result_ids' => [$first->id, $first->id]])->assertUnprocessable();
+        $this->assertSame([null, null, null], $codes(), 'Hemoglobin is not reported in mmol/L here');
+
+        $viewer = $this->createUser();
+        $this->grant($this->patient, $viewer, PhrPatientUserAccess::LEVEL_VIEWER);
+        $this->actingAs($viewer)->getJson($this->url("lab-trends/{$first->id}"))->assertOk()->assertJsonPath('series', null);
+        $choose()->assertForbidden();
+        $this->actingAs($this->createUser());
+        $choose()->assertNotFound();
+
+        $this->actingAs($this->owner);
+        $choose()->assertNoContent();
+        $this->assertSame(['2951-2', '2951-2', '2951-2'], $codes());
+        $this->assertSame('sodium', $this->trend((string) $third->id)['key']);
+        $choose()->assertConflict();
+        $this->getJson($this->url('lab-trends/sodium'))->assertOk()->assertJsonPath('series', null);
+    }
+
+    public function test_a_code_filled_on_import_reopens_review_only_where_it_names_another_test(): void
+    {
+        $import = function (?string $loinc, string $analyte): PhrLabResult {
+            app(PhrStructuredDataImporter::class)->importUnreviewed($this->patient, $this->owner->id, 'phr_lab_result', [[
+                'external_id' => "result-{$analyte}", 'test_name' => 'BMP', 'analyte' => $analyte, 'loinc_code' => $loinc, 'value' => '90', 'unit' => 'mg/dL',
+            ]], ['import_source' => 'synthetic']);
+
+            return PhrLabResult::query()->where(['patient_id' => $this->patient->id, 'external_id' => "result-{$analyte}"])->sole();
+        };
+        foreach ([
+            ['Glucose', '2345-7', 'confirmed'],
+            ['Glucose, Serum', '3094-0', 'pending_review'],
+            ['GLUCOSE', '2339-0', 'pending_review'],
+            ['Glukose', '2345-7', 'confirmed'],
+        ] as [$analyte, $loinc, $status]) {
+            $import(null, $analyte)->update(['review_status' => 'confirmed']);
+            $this->assertSame([$loinc, $status], array_values($import($loinc, $analyte)->only(['loinc_code', 'review_status'])), "{$analyte} {$loinc}");
+        }
+    }
+
+    public function test_a_fhir_result_without_its_report_keeps_its_panel_and_only_a_loinc_system_gives_a_code(): void
+    {
+        $coding = static fn (string $system, string $code): array => ['system' => $system, 'code' => $code, 'display' => 'Natrium'];
+        $observation = static fn (string $id, array $code): array => ['fullUrl' => "urn:uuid:{$id}", 'resource' => [
+            'resourceType' => 'Observation', 'id' => $id, 'status' => 'final', 'category' => [['coding' => [['code' => 'laboratory']]]],
+            'code' => $code, 'effectiveDateTime' => '2026-01-01T08:00:00Z', 'valueQuantity' => ['value' => 140, 'unit' => 'mmol/L'],
+        ]];
+        $results = [
+            $observation('na', ['text' => 'Natrium', 'coding' => [$coding('https://lab.example.test/loinc-local', '2823-3'), $coding('urn:oid:2.16.840.1.113883.6.1', '2951-2')]]),
+            $observation('untexted', ['coding' => [$coding('https://lab.example.test/loinc-local', '2823-3')]]),
+        ];
+        $report = ['fullUrl' => 'urn:uuid:report', 'resource' => ['resourceType' => 'DiagnosticReport', 'id' => 'report', 'status' => 'final', 'code' => ['text' => 'BMP'], 'result' => [['reference' => 'urn:uuid:na'], ['reference' => 'urn:uuid:untexted']]]];
+        $import = function (array $entries): array {
+            app(PhrFhirImporter::class)->importBundle(['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => $entries], $this->patient, $this->owner->id);
+
+            return PhrLabResult::query()->where('patient_id', $this->patient->id)->orderBy('id')->get()->map(static fn (PhrLabResult $lab): array => [$lab->test_name, $lab->loinc_code, $lab->review_status])->all();
+        };
+
+        $this->assertSame([['BMP', '2951-2', 'pending_review'], ['BMP', null, 'pending_review']], $import([...$results, $report]));
+        PhrLabResult::query()->where('patient_id', $this->patient->id)->update(['review_status' => 'confirmed']);
+        $kept = [['BMP', '2951-2', 'confirmed'], ['BMP', null, 'confirmed']];
+        $this->assertSame($kept, $import($results), 'The bundle says nothing of the panel');
+        $this->assertSame($kept, $import([...$results, $report]));
+
+        // A bundle that does name the panel is still followed, and a result's own name follows its source.
+        $report['resource']['code']['text'] = 'Metabolic panel';
+        $this->assertSame([['Metabolic panel', '2951-2', 'pending_review'], ['Metabolic panel', null, 'pending_review']], $import([...$results, $report]));
+        PhrLabResult::query()->where('patient_id', $this->patient->id)->update(['test_name' => 'Natrium']);
+        $results[0]['resource']['code']['text'] = 'Sodium';
+        $this->assertSame('Sodium', $import($results)[0][0]);
+    }
+
     public function test_fhir_keeps_the_code_and_the_reports_name_and_round_trips(): void
     {
         $observation = static fn (string $id, string $text, ?string $loinc, array $more = []): array => ['fullUrl' => "urn:uuid:{$id}", 'resource' => [
@@ -331,13 +479,17 @@ final class PhrLabTrendsTest extends TestCase
         // It goes out as a limit in its unit, and reads back as the same result.
         $lab->update(['review_status' => 'confirmed']);
         $this->lab(['analyte' => 'Ferritin', 'value' => '<5 (diluted sample)', 'unit' => 'ng/mL']);
+        $this->lab(['analyte' => 'Base excess', 'value' => '<-1.2 mmol/L', 'unit' => 'mmol/L']);
         $export = json_decode(app(PhrFhirExporter::class)->bundleJson(app(PhrExportDataService::class)->load($this->patient)), true, flags: JSON_THROW_ON_ERROR);
         $stated = array_column(array_filter(array_column($export['entry'], 'resource'), static fn (array $resource): bool => $resource['resourceType'] === 'Observation'), null, 'id');
         $this->assertEquals(['value' => 5, 'comparator' => '<', 'unit' => 'mg/L'], $stated["phr-lab-{$lab->id}"]['valueQuantity']);
         $this->assertContains('<5 (diluted sample)', array_column($stated, 'valueString'));
+        $this->assertContainsEquals(['value' => -1.2, 'comparator' => '<', 'unit' => 'mmol/L'], array_column($stated, 'valueQuantity'));
         $copy = $this->patientOf($this->owner);
         app(PhrFhirImporter::class)->importBundle($export, $copy, $this->owner->id);
         $this->assertSame(['value' => '<5 mg/L', 'unit' => 'mg/L'], PhrLabResult::query()->where(['patient_id' => $copy->id, 'analyte' => 'CRP'])->sole()->only(['value', 'unit']));
+        $signed = PhrLabResult::query()->where(['patient_id' => $copy->id, 'analyte' => 'Base excess'])->sole();
+        $this->assertSame(['<-1.2 mmol/L', [-1.2, '<']], [$signed->value, LabReading::number($signed)]);
     }
 
     public function test_an_agent_reads_the_same_trends_over_rest_and_mcp(): void
@@ -346,6 +498,7 @@ final class PhrLabTrendsTest extends TestCase
         $this->sodium('138', '2026-01-01', ['range_min' => 135, 'range_max' => 145]);
         $this->sodium('140', '2026-01-02', ['loinc_code' => '2951-2']);
         $this->sodium('Hemolyzed', '2026-01-03');
+        $this->sodium('Clotted', '2026-01-04');
         $zinc = $this->lab(['analyte' => 'Zinc', 'value' => '80', 'unit' => 'ug/dL', 'collection_datetime' => '2026-01-01']);
         $browser = [
             'lab_trends.list' => $this->actingAs($this->owner)->getJson($this->url('lab-trends'))->json(),
@@ -369,7 +522,8 @@ final class PhrLabTrendsTest extends TestCase
         // The newest are kept, and the total still counts the rest.
         $limited = $this->getJson("{$paths['lab_trends.get']}?limit=1")->assertOk()->json('data');
         $this->assertSame([2, ['140']], [$limited['total_points'], array_column($limited['points'], 'source_value')]);
-        $this->getJson("{$paths['lab_panels.get']}?limit=1")->assertOk()->assertJsonCount(1, 'data.draws')->assertJsonPath('data.total_draws', 3);
+        $this->assertSame([2, ['Clotted']], [$limited['total_not_comparable'], array_column($limited['not_comparable'], 'source_value')]);
+        $this->getJson("{$paths['lab_panels.get']}?limit=1")->assertOk()->assertJsonCount(1, 'data.draws')->assertJsonPath('data.total_draws', 4);
         $this->getJson("{$paths['lab_panels.get']}?limit=201")->assertUnprocessable();
         $this->getJson("{$v1}/lab-trends/{$zinc->id}")->assertOk()->assertJsonPath('data.key', null)->assertJsonPath('data.name', 'Zinc');
         $this->getJson("{$v1}/lab-trends/unobtainium")->assertNotFound();

@@ -6,6 +6,7 @@ use App\Models\PhrAllergy;
 use App\Models\PhrDocument;
 use App\Models\PhrHealthLog;
 use App\Models\PhrHealthLogEntry;
+use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
 use App\Models\PhrPatient;
@@ -13,6 +14,7 @@ use App\Models\PhrPatientUserAccess;
 use App\Models\User;
 use App\Services\PHR\Documents\PhrDocumentRelations;
 use App\Services\PHR\HealthLog\PhrHealthLogService;
+use App\Services\PHR\Import\PhrFhirImporter;
 use App\Services\PHR\Import\PhrImportModelUpserter;
 use App\Support\PHR\PhrReviewStatus;
 use App\Support\PHR\PhrRowLock;
@@ -285,6 +287,42 @@ final class PhrConcurrentWriteTest extends TestCase
         $this->actingAs($this->owner)->patchJson("/api/phr/patients/{$this->patient->id}", ['display_name' => 'Synthetic Patient', 'relationship' => 'self'])
             ->assertOk()->assertJsonPath('patient.relationship', 'self');
         $this->assertSame('self', $this->patient->refresh()->relationship);
+    }
+
+    public function test_a_fhir_import_names_a_result_by_its_panel_as_the_row_now_stands(): void
+    {
+        $bundle = ['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => [['fullUrl' => 'urn:uuid:na', 'resource' => [
+            'resourceType' => 'Observation', 'id' => 'na', 'status' => 'final', 'category' => [['coding' => [['code' => 'laboratory']]]],
+            'code' => ['text' => 'Sodium'], 'effectiveDateTime' => '2026-01-01T08:00:00Z', 'valueQuantity' => ['value' => 140, 'unit' => 'mmol/L'],
+        ]]]];
+        app(PhrFhirImporter::class)->importBundle($bundle, $this->patient, $this->owner->id);
+        $lab = PhrLabResult::query()->where('patient_id', $this->patient->id)->sole();
+        $this->assertSame('Sodium', $lab->test_name, 'Its own name: the bundle has no panel for it');
+        // A person says which panel it was in after the import reads the result. The source, which
+        // has renamed the result, still says nothing of a panel.
+        $this->afterFirstRead(PhrLabResult::class, $lab->id, static function () use ($lab): void {
+            PhrLabResult::query()->whereKey($lab->id)->update(['test_name' => 'BMP']);
+        });
+        $bundle['entry'][0]['resource']['code']['text'] = 'Sodium, serum';
+
+        app(PhrFhirImporter::class)->importBundle($bundle, $this->patient, $this->owner->id);
+        $this->assertSame(['BMP', 'Sodium, serum'], array_values($lab->refresh()->only(['test_name', 'analyte'])));
+    }
+
+    public function test_choosing_a_lab_test_reaches_no_result_changed_while_the_others_are_read(): void
+    {
+        [$first, $second] = array_map(fn (string $value): PhrLabResult => PhrLabResult::query()->create([
+            'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'review_status' => PhrReviewStatus::CONFIRMED,
+            'analyte' => 'Natrium', 'value' => $value, 'unit' => 'mmol/L', 'result_datetime' => '2026-01-01 08:00:00',
+        ]), ['140', '141']);
+        $url = "/api/phr/patients/{$this->patient->id}";
+        $seen = $this->actingAs($this->owner)->getJson("{$url}/lab-trends/{$first->id}")->assertOk()->json('series');
+        $this->afterFirstRead(PhrLabResult::class, $first->id, static function () use ($second): void {
+            PhrLabResult::query()->whereKey($second->id)->update(['analyte' => 'Kalium']);
+        });
+
+        $this->patchJson("{$url}/lab-results/loinc-code", ['loinc_code' => '2951-2', 'series' => $seen, 'result_ids' => [$first->id, $second->id]])->assertConflict();
+        $this->assertSame([null, null], [$first->refresh()->loinc_code, $second->refresh()->loinc_code]);
     }
 
     /**

@@ -29,6 +29,15 @@ final class LabAnalyteMatcher
      */
     private const string ANOTHER_TEST = '/\b(?:urine|urinary|urinalysis|ua|u a|ur|u(?= \||$)|uacr|upcr|uds|upep|spep|microalbumin|microalb|albumin creatinine|albumin creat|prot(?:ein)? creat(?:inine|u)?|creatu|creatinine clearance|csf|cerebrospinal|spinal|fluid|pleural|peritoneal|dialysate|ascites|synovial|stool|fecal|faecal|semen|saliva|sweat|24 ?h(?:r|rs|our|ours)?|drug|electro(?:phoresis)?|tolerance|tol test|post ?prandial|pp|gtt|ogtt|gestational|ionized|ionised|blood gas(?:es)?|abg|vbg|poc|point of care|fingerstick|meter|cord)\b/';
 
+    /**
+     * A time after a dose or a meal ("Glucose, 2 hour"): the sample is one of a timed test. How
+     * long the person fasted is not that.
+     */
+    private const string TIMED = '/(?<!fast )(?<!fasting )(?<!fasted )\b(?:\d{1,3}|half|one|two|three|four|five|six) ?(?:h|hr|hrs|hour|hours|min|mins|minute|minutes)\b(?! fast)/';
+
+    /** A sedimentation rate is read at one hour, so an hour in its name says nothing more. */
+    private const string SEDIMENTATION = '/\b(?:esr|sed rate|sedimentation|westergren)\b/';
+
     /** Said of the blood test itself, and so no part of its name. */
     private const string SPECIMEN = '/ (?:serum|plasma|blood|serum plasma|serum or plasma|s|p)$/';
 
@@ -62,7 +71,21 @@ final class LabAnalyteMatcher
 
     public static function isAnotherTest(?string $analyte, ?string $testName): bool
     {
-        return preg_match(self::ANOTHER_TEST, self::fold($analyte).' | '.self::fold($testName)) === 1;
+        $names = self::fold($analyte).' | '.self::fold($testName);
+
+        return preg_match(self::ANOTHER_TEST, $names) === 1
+            || (preg_match(self::TIMED, $names) === 1 && preg_match(self::SEDIMENTATION, $names) !== 1);
+    }
+
+    /**
+     * Whether a LOINC code would make a result another test than its own name does. A name the
+     * catalog does not know says nothing to disagree with.
+     */
+    public static function codeContradictsName(string $loinc, ?string $analyte, ?string $testName, ?string $unit): bool
+    {
+        $named = self::match(null, $analyte, $testName, $unit);
+
+        return $named !== null && $named['analyte'] !== (self::match($loinc, $analyte, $testName, $unit)['analyte'] ?? null);
     }
 
     /** Lower case, with "%" as a word and every other mark a space, so spellings compare equal. */

@@ -52,7 +52,7 @@ function TrendArrow({ row, onDrill }: { row: PhrLabPanelResultRow, onDrill: PhrD
 }
 
 /** The code that says which test a result is, for a person to set, correct or clear. */
-function LoincCode({ result, onSave }: { result: PhrLabResult, onSave: (code: string | null) => Promise<void> }) {
+function LoincCode({ result, onSave }: { result: PhrLabResult, onSave: (code: string | null) => Promise<boolean> }) {
   const [code, setCode] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -68,9 +68,10 @@ function LoincCode({ result, onSave }: { result: PhrLabResult, onSave: (code: st
   async function save(event: FormEvent): Promise<void> {
     event.preventDefault()
     setBusy(true)
-    await onSave((code ?? '').trim() || null)
+    // A code that was not saved stays, to try again.
+    const saved = await onSave((code ?? '').trim() || null)
     setBusy(false)
-    setCode(null)
+    if (saved) setCode(null)
   }
 
   return (
@@ -150,18 +151,20 @@ export default function LabPanelDetail({ patientId, recordId, onDrill }: PhrDeta
     }
   }
 
-  async function saveLoinc(code: string | null): Promise<void> {
-    if (!anchor) return
+  async function saveLoinc(code: string | null): Promise<boolean> {
+    if (!anchor) return false
     const id = anchor.id
     setError(null)
     try {
       await fetchWrapper.patch(endpoint, { loinc_code: code })
-      recordChanged({ resource: 'lab-results', patientId, recordId: id, origin: 'detail' })
-      void reviewStateChanged(patientId)
-      await load()
     } catch (caught) {
       setError(errorMessage(caught))
+      return false
     }
+    recordChanged({ resource: 'lab-results', patientId, recordId: id, origin: 'detail' })
+    void reviewStateChanged(patientId)
+    await load()
+    return true
   }
 
   if (notFound) {

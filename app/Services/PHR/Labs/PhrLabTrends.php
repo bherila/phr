@@ -9,6 +9,7 @@ use App\Support\PHR\Labs\LabAnalyteMatcher;
 use App\Support\PHR\Labs\LabUnits;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 
 /**
@@ -27,7 +28,7 @@ final class PhrLabTrends
     /** What a reading uses, so a long history does not load every note and comment. */
     private const array COLUMNS = [
         'id', 'patient_id', 'review_status', 'test_name', 'analyte', 'loinc_code', 'value', 'value_numeric', 'value_comparator', 'unit',
-        'range_min', 'range_max', 'range_unit', 'reference_range_text', 'abnormal_flag', 'result_status', 'resulting_lab',
+        'range_min', 'range_max', 'range_min_inclusive', 'range_max_inclusive', 'range_unit', 'reference_range_text', 'abnormal_flag', 'result_status', 'resulting_lab',
         'collection_datetime', 'result_datetime', 'collected_at_precision', 'resulted_at_precision',
     ];
 
@@ -91,7 +92,8 @@ final class PhrLabTrends
      * (by its id) is of. An unknown key, or a result that is not the patient's or does not
      * stand, is a 404; a catalog test the patient never had is an empty series.
      *
-     * With `$limit`, the newest readings only; `total_points` counts them all.
+     * With `$limit`, the newest readings only; `total_points` and `total_not_comparable` count
+     * them all.
      *
      * @return array<string, mixed>
      */
@@ -127,6 +129,7 @@ final class PhrLabTrends
             'panels' => $entry === null ? [] : LabAnalyteCatalog::panelsOf($series),
             'total_points' => count($points),
             'points' => $limit === null ? $points : array_slice($points, -$limit),
+            'total_not_comparable' => count($notComparable),
             'not_comparable' => $limit === null ? $notComparable : array_slice($notComparable, -$limit),
         ];
     }
@@ -144,10 +147,17 @@ final class PhrLabTrends
     {
         $readings = [...$trend['points'], ...$trend['not_comparable']];
         $latest = $readings[array_key_last($readings)] ?? null;
-        if ($trend['key'] !== null || $latest === null || $latest['loinc_code'] !== null || LabAnalyteMatcher::isAnotherTest($latest['source_name'], $latest['panel'])) {
+
+        return $trend['key'] !== null || $latest === null ? [] : self::choicesFor($latest['loinc_code'], $latest['source_name'], $latest['panel'], $latest['source_unit']);
+    }
+
+    /** @return list<array{loinc_code: string, name: string, unit: string}> as choices(), for one unrecognized result */
+    public static function choicesFor(?string $loinc, ?string $name, ?string $panel, ?string $sourceUnit): array
+    {
+        if ($loinc !== null || LabAnalyteMatcher::isAnotherTest($name, $panel)) {
             return [];
         }
-        $unit = LabUnits::fold($latest['source_unit']);
+        $unit = LabUnits::fold($sourceUnit);
         $choices = [];
         foreach (LabAnalyteCatalog::ANALYTES as $key => $entry) {
             if ($unit === LabUnits::NONE || isset($entry['units'][$unit])) {
@@ -208,8 +218,8 @@ final class PhrLabTrends
     /**
      * Which way each result moved from the reading before it, by result id: 'up', 'down' or
      * 'flat', or null where there is none, or where either is a bound: 8 after "<5" is not a fall
-     * from the 10 before that. A result that is not a number is passed over. A result that does not
-     * stand has no trend, and no key.
+     * from the 10 before that, even where the bound's unit is unknown. A result that is not a
+     * number is passed over. A result that does not stand has no trend, and no key.
      *
      * @param  list<int>  $resultIds
      * @return array<int, 'up'|'down'|'flat'|null>
@@ -227,7 +237,7 @@ final class PhrLabTrends
             if (isset($asked[$reading->result->id])) {
                 $directions[$reading->result->id] = null;
             }
-            if ($reading->at === null || $reading->value === null) {
+            if ($reading->at === null || ($reading->value === null && $reading->comparator === null)) {
                 continue;
             }
             // Results of one moment (a duplicate, a correction) are each compared with the
@@ -248,11 +258,9 @@ final class PhrLabTrends
     /** @return list<LabReading> oldest first, with undated results before all others */
     private function readings(PhrPatient $patient): array
     {
-        $query = PhrLabResult::query()->where('patient_id', $patient->id)->where('review_status', '!=', PhrReviewStatus::REJECTED);
-        PhrRecordLifecycle::scopeLive($query);
         $readings = [];
-        foreach ($query->orderBy('id')->get(self::COLUMNS) as $result) {
-            if (! in_array(mb_strtolower(trim((string) $result->result_status)), self::WITHDRAWN, true)) {
+        foreach (self::standing($patient)->orderBy('id')->get(self::COLUMNS) as $result) {
+            if (! self::isWithdrawn($result)) {
                 $readings[] = LabReading::of($result);
             }
         }
@@ -262,9 +270,30 @@ final class PhrLabTrends
     }
 
     /**
+     * The patient's results that are read, but for those isWithdrawn() leaves out.
+     *
+     * @return Builder<PhrLabResult>
+     */
+    public static function standing(PhrPatient $patient): Builder
+    {
+        $query = PhrLabResult::query()->where('patient_id', $patient->id)->where('review_status', '!=', PhrReviewStatus::REJECTED);
+        PhrRecordLifecycle::scopeLive($query);
+
+        return $query;
+    }
+
+    /** Whether the source canceled a result or entered it in error. */
+    public static function isWithdrawn(PhrLabResult $result): bool
+    {
+        return in_array(mb_strtolower(trim((string) $result->result_status)), self::WITHDRAWN, true);
+    }
+
+    /**
      * One reading for each measurement: the same test, moment and value read from two sources
      * (a C-CDA and a FHIR export of one chart) is one measurement, with both records' ids. It
      * takes the place of its latest record, so the last of a moment's values is the latest one.
+     * Values are compared before a conversion rounds them, so two that only then look alike stay
+     * two; to ten digits, so one value written in two units is still one.
      *
      * @param  list<LabReading>  $readings
      * @return list<array{0: LabReading, 1: list<int>}>
@@ -276,7 +305,7 @@ final class PhrLabTrends
             $id = $reading->result->id;
             $key = $reading->at === null || $reading->value === null
                 ? 'result:'.$id
-                : implode("\0", [$reading->series, $reading->at->toDateTimeString(), $reading->comparator, $reading->value]);
+                : implode("\0", [$reading->series, $reading->at->toDateTimeString(), $reading->comparator, sprintf('%.9e', $reading->exact)]);
             $ids = [...($merged[$key][1] ?? []), $id];
             unset($merged[$key]);
             $merged[$key] = [$reading, $ids];
@@ -316,6 +345,8 @@ final class PhrLabTrends
             'converted' => $reading->converted,
             'range_min' => $reading->rangeMin,
             'range_max' => $reading->rangeMax,
+            'range_min_inclusive' => $reading->rangeMin === null ? null : $result->range_min_inclusive,
+            'range_max_inclusive' => $reading->rangeMax === null ? null : $result->range_max_inclusive,
             'loinc_code' => $result->loinc_code,
             'source_name' => $result->analyte ?? $result->test_name,
             'source_value' => $result->displayValue(),

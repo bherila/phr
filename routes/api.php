@@ -542,6 +542,7 @@ Route::middleware(['web', 'auth'])
         Route::get('/patients/{patient}/lab-results', [PHRLabResultController::class, 'index'])->whereNumber('patient')->name('patients.lab-results.index');
         Route::post('/patients/{patient}/lab-results', [PHRLabResultController::class, 'store'])->whereNumber('patient')->name('patients.lab-results.store');
         Route::get('/patients/{patient}/lab-results/{labResult}', [PHRLabResultController::class, 'show'])->whereNumber(['patient', 'labResult'])->name('patients.lab-results.show');
+        Route::patch('/patients/{patient}/lab-results/loinc-code', [PHRLabTrendController::class, 'choose'])->whereNumber('patient')->name('patients.lab-results.loinc-code');
         Route::get('/patients/{patient}/lab-trends', [PHRLabTrendController::class, 'index'])->whereNumber('patient')->name('patients.lab-trends.index');
         Route::get('/patients/{patient}/lab-trends/{test}', [PHRLabTrendController::class, 'show'])->whereNumber('patient')->where('test', '[a-z][a-z0-9_]{0,63}|[0-9]{1,18}')->name('patients.lab-trends.show');
         Route::get('/patients/{patient}/lab-panels/{panel}', [PHRLabTrendController::class, 'panel'])->whereNumber('patient')->where('panel', '[a-z]+')->name('patients.lab-panels.show');

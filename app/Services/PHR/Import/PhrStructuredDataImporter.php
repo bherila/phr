@@ -4,8 +4,11 @@ namespace App\Services\PHR\Import;
 
 use App\GenAiProcessor\Models\GenAiImportJob;
 use App\Models\PhrDocument;
+use App\Models\PhrLabResult;
 use App\Models\PhrPatient;
+use App\Support\PHR\Labs\LabAnalyteMatcher;
 use App\Support\PHR\PhrReviewStatus;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -33,7 +36,8 @@ class PhrStructuredDataImporter
      * from, and how. A later import fills it where a row has none (one an earlier
      * load made, adopted on re-import, say) but never moves or clears it. A lab's LOINC
      * code is one: it names the test the row already states, so a re-import adds it to a
-     * row read before codes were kept without reopening its review.
+     * row read before codes were kept without reopening its review. One that names another
+     * test than the row's own name does reopens it (codeNamesAnotherTest()).
      */
     private const array KEPT_PROVENANCE = ['source_document_id', 'source', 'loinc_code'];
 
@@ -65,7 +69,7 @@ class PhrStructuredDataImporter
 
     /**
      * @param  array<array-key, mixed>  $payload
-     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>}  $options
+     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>, reconcile?: Closure(Model, array<string, mixed>): array<string, mixed>}  $options
      */
     public function importPayload(PhrPatient $patient, int $actorUserId, string $jobType, array $payload, array $options = []): PhrImportResult
     {
@@ -189,7 +193,7 @@ class PhrStructuredDataImporter
 
     /**
      * @param  array<array-key, mixed>  $payload
-     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>}  $options
+     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>, reconcile?: Closure(Model, array<string, mixed>): array<string, mixed>}  $options
      */
     public function importDocumentBundle(PhrPatient $patient, int $actorUserId, PhrDocument $document, array $payload, array $options = []): PhrImportResult
     {
@@ -257,7 +261,7 @@ class PhrStructuredDataImporter
 
     /**
      * @param  array<array-key, mixed>  $payload
-     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>}  $options
+     * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>, reconcile?: Closure(Model, array<string, mixed>): array<string, mixed>}  $options
      */
     private function importRecords(PhrPatient $patient, int $actorUserId, string $jobType, array $payload, array $options): PhrImportResult
     {
@@ -280,7 +284,7 @@ class PhrStructuredDataImporter
             if ($review !== null) {
                 $attributes['review_status'] = $review;
             }
-            $model = $this->upserter->upsert($this->attributeMapper->modelClassFor($jobType), $attributes, $review, self::KEPT_PROVENANCE);
+            $model = $this->upserter->upsert($this->attributeMapper->modelClassFor($jobType), $attributes, $review, self::KEPT_PROVENANCE, self::codeNamesAnotherTest(...), $options['reconcile'] ?? null);
             $this->recordWritten($model);
             match (true) {
                 $model->wasRecentlyCreated => $result->addCreated(),
@@ -290,6 +294,13 @@ class PhrStructuredDataImporter
         }
 
         return $result;
+    }
+
+    /** Whether filling a lab's LOINC code would make it another test than the one its name says. */
+    private static function codeNamesAnotherTest(Model $row, string $key, mixed $value): bool
+    {
+        return $row instanceof PhrLabResult && $key === 'loinc_code'
+            && LabAnalyteMatcher::codeContradictsName((string) $value, $row->analyte ?? $row->test_name, $row->test_name, $row->unit);
     }
 
     /**

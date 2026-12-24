@@ -210,7 +210,7 @@ class PhrFhirExporter
     {
         [$number, $comparator] = LabReading::number($lab);
         if ($number !== null && in_array($comparator, ['<', '<=', '>=', '>'], true)) {
-            $rest = trim((string) preg_replace('/^[<>≤≥=\s]*[\d.,]*\d(?:e[+-]?\d+)?/iu', '', trim((string) $lab->value)));
+            $rest = trim((string) preg_replace('/^[<>≤≥=\s]*[+-]?[\d.,]*\d(?:e[+-]?\d+)?/iu', '', trim((string) $lab->value)));
             if ($lab->unit !== null && ($rest === '' || $rest === $lab->unit)) {
                 return ['value' => $number, 'comparator' => $comparator, 'unit' => $lab->unit];
             }

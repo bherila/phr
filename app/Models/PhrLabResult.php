@@ -210,11 +210,14 @@ class PhrLabResult extends Model
 
     /**
      * The result as a reader should see it: every place that shows a lab value as text
-     * reads this, so an inequality never reads as an exact measurement.
+     * reads this, so an inequality never reads as an exact measurement. A result with a
+     * number and no text reads as that number, without the zeros its column pads it with.
      */
     public function displayValue(): ?string
     {
-        return $this->valueWithComparator() ?? $this->value_numeric;
+        $number = $this->value_numeric;
+
+        return $this->valueWithComparator() ?? ($number !== null && str_contains($number, '.') ? rtrim(rtrim($number, '0'), '.') : $number);
     }
 
     /**

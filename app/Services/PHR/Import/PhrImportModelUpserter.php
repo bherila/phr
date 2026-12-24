@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Import;
 
 use App\Support\PHR\PhrRowLock;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -25,14 +26,21 @@ class PhrImportModelUpserter
      * `$keepIfSet` names provenance an existing row keeps once it has it (its
      * source document, say): the import writes one only where the row has none,
      * never replaces or clears one, and writing one alone is not a change. An empty string
-     * is one a person cleared (see PhrLabResult::fill()), and stays cleared.
+     * is one a person cleared (see PhrLabResult::fill()), and stays cleared. Where
+     * `$fillIsChange` says a value written this way alters what the row states, it is a
+     * change after all, and reopens the review as any other does.
+     *
+     * `$reconcile` is given an existing row, under its lock, with the attributes, and returns
+     * those to write: for one whose value depends on what the row already holds.
      *
      * @param  class-string<TModel>  $modelClass
      * @param  array<string, mixed>  $attributes
      * @param  list<string>  $keepIfSet
+     * @param  (Closure(Model, string, mixed): bool)|null  $fillIsChange
+     * @param  (Closure(Model, array<string, mixed>): array<string, mixed>)|null  $reconcile
      * @return TModel
      */
-    public function upsert(string $modelClass, array $attributes, ?string $reviewOnChange = null, array $keepIfSet = []): Model
+    public function upsert(string $modelClass, array $attributes, ?string $reviewOnChange = null, array $keepIfSet = [], ?Closure $fillIsChange = null, ?Closure $reconcile = null): Model
     {
         $queryAttributes = null;
         if (! empty($attributes['import_source']) && ! empty($attributes['external_id'])) {
@@ -52,24 +60,27 @@ class PhrImportModelUpserter
             return $modelClass::query()->create($attributes);
         }
 
-        return DB::transaction(function () use ($existing, $attributes, $reviewOnChange, $keepIfSet): Model {
+        return DB::transaction(function () use ($existing, $attributes, $reviewOnChange, $keepIfSet, $fillIsChange, $reconcile): Model {
             // Compared and written as the row now stands, under the lock a person's review
             // takes (#470): a review given to the old content never stands for the new.
             $existing = PhrRowLock::refresh($existing);
+            $attributes = $reconcile === null ? $attributes : $reconcile($existing, $attributes);
             $volatile = array_intersect_key($attributes, array_flip(self::VOLATILE));
             $kept = array_intersect_key($attributes, array_flip($keepIfSet));
             $existing->fill(array_diff_key($attributes, ['review_status' => true], $volatile, $kept));
             $changed = $existing->isDirty();
+            $fills = array_filter($kept, static fn (mixed $value, string $key): bool => ! self::isBlank($value) && ($existing->getAttributes()[$key] ?? null) === null, ARRAY_FILTER_USE_BOTH);
+            foreach ($fills as $key => $value) {
+                $changed = $changed || ($fillIsChange !== null && $fillIsChange($existing, $key, $value));
+            }
             if ($changed) {
                 $existing->fill($volatile);
                 if ($reviewOnChange !== null) {
                     $existing->setAttribute('review_status', $reviewOnChange);
                 }
             }
-            foreach ($kept as $key => $value) {
-                if (! self::isBlank($value) && ($existing->getAttributes()[$key] ?? null) === null) {
-                    $existing->setAttribute($key, $value);
-                }
+            foreach ($fills as $key => $value) {
+                $existing->setAttribute($key, $value);
             }
             $existing->save();
             if (! $changed) {

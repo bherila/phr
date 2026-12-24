@@ -3,7 +3,6 @@
 namespace App\Services\PHR\Import;
 
 use App\Models\PhrDocument;
-use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationTransition;
 use App\Models\PhrOfficeVisit;
@@ -12,6 +11,7 @@ use App\Services\PHR\Documents\PhrDocumentRelations;
 use App\Services\PHR\Encounters\PhrEncounterLinks;
 use App\Services\PHR\Export\PhrFhirExporter;
 use App\Services\PHR\Medications\PhrMedicationTransitionIntegrity;
+use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrEncounterVocabulary;
 use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrReviewStatus;
@@ -1181,12 +1181,15 @@ class PhrFhirImporter
         // A limit is not a measurement: "<5" is kept as written, and has no number of its own.
         $comparator = $quantity['comparator'] ?? null;
         $isLimit = isset($quantity['value']) && in_array($comparator, ['<', '<=', '>=', '>'], true);
+        $own = ValueCoercion::string(data_get($resource, 'code.text'));
+        $panel = $position === null ? null : $this->labPanels[$position] ?? null;
 
         return $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_lab_result', [[
             'external_id' => $externalId,
-            'test_name' => $this->labTestName($resource, $patient, $externalId, $position),
+            'test_name' => $panel ?? $own,
             'analyte' => $this->codeableText($resource['code'] ?? null),
-            'loinc_code' => $this->codeForSystem($resource['code'] ?? null, 'loinc'),
+            'loinc_code' => $this->codeForSystemExactly($resource['code'] ?? null, PhrClinicalNote::LOINC_SYSTEM)
+                ?? $this->codeForSystemExactly($resource['code'] ?? null, 'urn:oid:'.PhrClinicalNote::LOINC_OID),
             'observed_at' => $resource['effectiveDateTime'] ?? null,
             'result_datetime' => $resource['issued'] ?? $resource['effectiveDateTime'] ?? null,
             'value' => $isLimit ? $comparator.$value : $value,
@@ -1199,28 +1202,23 @@ class PhrFhirImporter
             'reference_range_text' => data_get($resource, 'referenceRange.0.text'),
             'abnormal_flag' => $this->codeableText(data_get($resource, 'interpretation.0')),
             'raw_text' => json_encode($resource),
-        ]], ['import_source' => 'fhir']);
+        ]], ['import_source' => 'fhir', 'reconcile' => static fn (Model $stored, array $attributes): array => self::keepsTestName($stored->getAttribute('test_name'), $stored->getAttribute('analyte'), $own, $panel)
+            ? [...$attributes, 'test_name' => $stored->getAttribute('test_name')]
+            : $attributes]);
     }
 
     /**
-     * The panel an Observation was reported in, else its own name. A result read before
-     * panels were, still holding its own name (or none, where its code has no text), keeps
-     * it: the source has not changed, so importing it again must not reopen its review.
+     * A result is named for the panel the bundle reports it in, else for itself. Whether one read
+     * before keeps the name it has instead, since the source has not changed and importing it
+     * again must not reopen its review:
      *
-     * @param  array<string, mixed>  $resource
+     * - its own name (or none, where its code has no text), from before panels were read;
+     * - its panel, where this bundle has the result without the report that lists it. A stored
+     *   name that is only the analyte's is no panel, and follows the source.
      */
-    private function labTestName(array $resource, PhrPatient $patient, ?string $externalId, ?int $position): ?string
+    private static function keepsTestName(?string $stored, ?string $analyte, ?string $own, ?string $panel): bool
     {
-        $own = ValueCoercion::string(data_get($resource, 'code.text'));
-        $panel = $position === null ? null : $this->labPanels[$position] ?? null;
-        if ($panel === null || $panel === $own || $externalId === null) {
-            return $panel ?? $own;
-        }
-        $keepsOwn = PhrLabResult::query()
-            ->where(['patient_id' => $patient->id, 'import_source' => 'fhir', 'external_id' => $externalId, 'test_name' => $own])
-            ->exists();
-
-        return $keepsOwn ? $own : $panel;
+        return $panel === null ? $stored !== null && $stored !== $analyte : $stored === $own;
     }
 
     /**
