@@ -390,6 +390,12 @@ final class PhrNativeBackupCatalog
                     'related_record_id' => 'A record id of the table related_resource_type names; restore leaves it null.',
                 ],
             ],
+            // The canonical feedback on a respiratory event (sinus-sentinel#21), after the
+            // events it belongs to.
+            'phr_sinus_event_feedback' => [
+                'patient_column' => 'phr_patient_id',
+                'relationships' => ['respiratory_event_id' => self::record('phr_respiratory_events', false)],
+            ],
         ];
     }
 

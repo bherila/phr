@@ -81,6 +81,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'api/phr/patients/*/respiratory-events/flag-batch',
             'api/phr/patients/*/sinus-settings',
             'api/phr/patients/*/sinus-enrollments/batch',
+            'api/phr/patients/*/sinus-event-feedback/batch',
             // Device-pairing exchange (DevicePairingExchangeController): the Mac
             // app has no session/cookie jar, so it cannot carry a CSRF token.
             // DevicePairingExchangeRequest's 415 guard on non-JSON bodies is what

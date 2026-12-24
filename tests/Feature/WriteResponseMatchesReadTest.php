@@ -136,6 +136,7 @@ final class WriteResponseMatchesReadTest extends TestCase
         'phr.respiratory-events.flag-batch.store' => 'returns per-event batch results',
         'phr.sinus.settings.update' => 'returns a settings reconciliation, not a patient record',
         'phr.sinus.enrollments.batch.store' => 'returns per-enrollment batch results',
+        'phr.sinus.event-feedback.batch.update' => 'returns per-document batch results; PhrSinusEventFeedbackTest pins that each document is what a later GET reads',
     ];
 
     protected function setUp(): void

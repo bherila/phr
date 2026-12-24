@@ -10,6 +10,7 @@ use App\Models\PhrRespiratoryEvent;
 use App\Models\PhrSinusEnrollment;
 use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Support\Database\BinaryColumn;
+use App\Support\Logging\SafeLog;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -27,6 +28,15 @@ use Illuminate\Support\Facades\Validator;
  */
 class SinusEnrollmentController extends Controller
 {
+    /**
+     * The sync protocol a client speaks, as a whole number. Clients released before this
+     * header existed send none, and are protocol 1.
+     */
+    public const string SYNC_VERSION_HEADER = 'X-Sinus-Sentinel-Sync-Version';
+
+    /** From this version on, a client sends event feedback as canonical documents. */
+    public const int CANONICAL_FEEDBACK_SYNC_VERSION = 2;
+
     public function __construct(private PhrPatientAccessService $accessService) {}
 
     public function index(Request $request, int $patient): JsonResponse
@@ -59,12 +69,23 @@ class SinusEnrollmentController extends Controller
         /** @var list<array<string, mixed>> $enrollments */
         $enrollments = $request->validated()['enrollments'];
 
+        // Released clients still send what feedback taught them as enrollments that name an
+        // event, and those are kept. A client that says it knows feedback documents must not:
+        // the same lesson would then exist twice, and only one copy could be taken back.
+        $refused = (int) $request->header(self::SYNC_VERSION_HEADER, '1') >= self::CANONICAL_FEEDBACK_SYNC_VERSION
+            ? count(array_filter($enrollments, self::namesAnEvent(...))) : 0;
+        if ($refused > 0) {
+            SafeLog::warning('phr.sinus_enrollments.event_rows_refused', ['count' => $refused]);
+        }
+
         $results = [];
         $seenUuids = [];
 
-        DB::transaction(function () use ($enrollments, $resolvedPatient, &$results, &$seenUuids): void {
+        DB::transaction(function () use ($enrollments, $resolvedPatient, $refused, &$results, &$seenUuids): void {
             foreach ($enrollments as $enrollment) {
-                $results[] = $this->ingestEnrollment($enrollment, $resolvedPatient->id, $seenUuids);
+                $results[] = $refused > 0 && self::namesAnEvent($enrollment)
+                    ? self::refusedEventRow($enrollment)
+                    : $this->ingestEnrollment($enrollment, $resolvedPatient->id, $seenUuids);
             }
         });
 
@@ -107,6 +128,27 @@ class SinusEnrollmentController extends Controller
             'deleted' => $deleted,
             'results' => $results,
         ]);
+    }
+
+    /** @param  array<string, mixed>  $enrollment */
+    private static function namesAnEvent(array $enrollment): bool
+    {
+        return ($enrollment['source_event_uuid'] ?? null) !== null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $enrollment
+     * @return array{uuid: string|null, status: string, reason: string}
+     */
+    private static function refusedEventRow(array $enrollment): array
+    {
+        $uuid = $enrollment['client_enrollment_uuid'] ?? null;
+
+        return [
+            'uuid' => is_string($uuid) ? $uuid : null,
+            'status' => 'rejected',
+            'reason' => 'Event feedback is synced through sinus-event-feedback, not as an enrollment.',
+        ];
     }
 
     /**

@@ -39,6 +39,8 @@ final class PhrNativeRestorePlanner
         'phr_office_visit_medications' => [['medication_id']],
         'phr_office_visit_procedures' => [['procedure_id']],
         'phr_document_relations' => [['document_id']],
+        // An event has one feedback document (sinus-sentinel#21).
+        'phr_sinus_event_feedback' => [['respiratory_event_id']],
         // An encounter is grouped under an episode once (#415).
         'phr_episode_encounters' => [['episode_id', 'office_visit_id']],
         // A standing log's name, once per patient; a deleted log's name_reserved is null (#444).
