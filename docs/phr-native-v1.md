@@ -181,7 +181,8 @@ status and lines digest on `phr_eobs`, the review status on `phr_documents` (an 
 provenance columns on `phr_lab_results`, the EHI encounter context and coded encounter
 columns (class, state, location, admit source, discharge disposition) and the care
 team digest on `phr_office_visits`, the medication setting and order columns (category, as-needed,
-brand name, rate, order times, review flags) and when its content was last edited (`edited_at`, #476) on `phr_medications`, and the source-ID
+brand name, rate, order times, review flags) and when its content was last edited (`edited_at`, #476) on `phr_medications`, the four decision-uncertainty columns
+(sinus-sentinel#26) on `phr_respiratory_events`, and the source-ID
 bridge columns on `phr_ehi_record_links`). An older medication's `category` is not read
 as null but as the migration that added it set the row: `community` for one a person
 entered, a prescription fill created or a C-CDA import still stands by, else unknown

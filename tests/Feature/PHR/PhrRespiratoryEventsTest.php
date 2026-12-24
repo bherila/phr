@@ -359,6 +359,83 @@ class PhrRespiratoryEventsTest extends TestCase
         $this->assertSame(1, PhrRespiratoryEvent::query()->where('phr_patient_id', $patientId)->count());
     }
 
+    public function test_decision_uncertainty_round_trips(): void
+    {
+        ['owner' => $owner, 'patientId' => $patientId] = $this->createPatientWithAccess();
+
+        $this->actingAs($owner)->postJson("/api/phr/patients/{$patientId}/respiratory-events/batch", [
+            'events' => [
+                $this->event('contested-1', [
+                    'occurred_at' => '2026-07-01T08:30:00',
+                    'runner_up_class' => 'sniffle',
+                    'runner_up_score' => 0.875,
+                    'decision_margin' => 0.045,
+                    'win_source' => 'native',
+                ]),
+                // A taught class with no comparable rival: the strongest sound on the
+                // other scale is named, without a margin.
+                $this->event('contested-2', [
+                    'event_type' => 'hawk',
+                    'occurred_at' => '2026-07-01T08:20:00',
+                    'runner_up_class' => 'speech',
+                    'runner_up_score' => 0.25,
+                    'win_source' => 'prototype',
+                ]),
+                // A guard held back a stronger class, and similarities can be negative.
+                $this->event('contested-3', [
+                    'occurred_at' => '2026-07-01T08:10:00',
+                    'runner_up_class' => 'breathing',
+                    'runner_up_score' => -0.5,
+                    'decision_margin' => -0.25,
+                    'win_source' => 'prototype',
+                ]),
+            ],
+        ])->assertOk()
+            ->assertJsonPath('results.0.status', 'accepted')
+            ->assertJsonPath('results.1.status', 'accepted')
+            ->assertJsonPath('results.2.status', 'accepted');
+
+        $this->actingAs($owner)->getJson("/api/phr/patients/{$patientId}/respiratory-events")
+            ->assertOk()
+            ->assertJsonPath('respiratory_events.0.runner_up_class', 'sniffle')
+            ->assertJsonPath('respiratory_events.0.runner_up_score', 0.875)
+            ->assertJsonPath('respiratory_events.0.decision_margin', 0.045)
+            ->assertJsonPath('respiratory_events.0.win_source', 'native')
+            ->assertJsonPath('respiratory_events.1.runner_up_class', 'speech')
+            ->assertJsonPath('respiratory_events.1.decision_margin', null)
+            ->assertJsonPath('respiratory_events.1.win_source', 'prototype')
+            ->assertJsonPath('respiratory_events.2.runner_up_score', -0.5)
+            ->assertJsonPath('respiratory_events.2.decision_margin', -0.25);
+    }
+
+    public function test_decision_uncertainty_is_optional_and_validated_per_event(): void
+    {
+        ['owner' => $owner, 'patientId' => $patientId] = $this->createPatientWithAccess();
+
+        $this->actingAs($owner)->postJson("/api/phr/patients/{$patientId}/respiratory-events/batch", [
+            'events' => [
+                // What every client released before these fields sends.
+                $this->event('no-uncertainty'),
+                $this->event('bad-class', ['runner_up_class' => 'keyboard']),
+                $this->event('bad-score', ['runner_up_score' => 1.5]),
+                $this->event('bad-margin', ['decision_margin' => -2.5]),
+                $this->event('bad-source', ['win_source' => 'guess']),
+            ],
+        ])->assertOk()
+            ->assertJsonPath('results.0.status', 'accepted')
+            ->assertJsonPath('results.1.status', 'rejected')
+            ->assertJsonPath('results.2.status', 'rejected')
+            ->assertJsonPath('results.3.status', 'rejected')
+            ->assertJsonPath('results.4.status', 'rejected');
+
+        $event = PhrRespiratoryEvent::query()->where('phr_patient_id', $patientId)->sole();
+        $this->assertSame('no-uncertainty', $event->client_event_uuid);
+        $this->assertNull($event->runner_up_class);
+        $this->assertNull($event->runner_up_score);
+        $this->assertNull($event->decision_margin);
+        $this->assertNull($event->win_source);
+    }
+
     public function test_false_positive_is_hidden_from_reads_but_retained(): void
     {
         ['owner' => $owner, 'patientId' => $patientId] = $this->createPatientWithAccess();

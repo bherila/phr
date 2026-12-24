@@ -186,6 +186,10 @@ final class PhrRespiratoryEventService
                 'peak_dbfs' => $data['peak_dbfs'] ?? null,
                 'mean_dbfs' => $data['mean_dbfs'] ?? null,
                 'noise_floor_dbfs' => $data['noise_floor_dbfs'] ?? null,
+                'runner_up_class' => $data['runner_up_class'] ?? null,
+                'runner_up_score' => $data['runner_up_score'] ?? null,
+                'decision_margin' => $data['decision_margin'] ?? null,
+                'win_source' => $data['win_source'] ?? null,
                 'source' => $data['source'] ?? null,
                 'device_id' => $data['device_id'] ?? null,
                 'model_version' => $data['model_version'] ?? null,
@@ -211,6 +215,12 @@ final class PhrRespiratoryEventService
             'peak_dbfs' => ['nullable', 'numeric', 'between:-120,20'],
             'mean_dbfs' => ['nullable', 'numeric', 'between:-120,20'],
             'noise_floor_dbfs' => ['nullable', 'numeric', 'between:-120,20'],
+            // How contested the detection was (sinus-sentinel#26). A similarity may be
+            // negative, and a margin is the difference of two scores.
+            'runner_up_class' => ['nullable', 'string', 'in:'.implode(',', PhrRespiratoryEvent::RUNNER_UP_CLASSES)],
+            'runner_up_score' => ['nullable', 'numeric', 'between:-1,1'],
+            'decision_margin' => ['nullable', 'numeric', 'between:-2,2'],
+            'win_source' => ['nullable', 'string', 'in:'.implode(',', PhrRespiratoryEvent::WIN_SOURCES)],
             'source' => ['nullable', 'string', 'in:'.implode(',', PhrRespiratoryEvent::SOURCES)],
             'device_id' => ['nullable', 'string', 'max:64'],
             'model_version' => ['nullable', 'string', 'max:64'],
