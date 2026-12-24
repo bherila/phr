@@ -11,7 +11,10 @@ use Illuminate\Support\Facades\Validator;
 /** Shared browser, device, and OAuth-agent respiratory event behavior. */
 final class PhrRespiratoryEventService
 {
-    public function __construct(private PhrRespiratoryEventDao $events) {}
+    public function __construct(
+        private PhrRespiratoryEventDao $events,
+        private PhrSinusEventFeedbackService $feedback,
+    ) {}
 
     /**
      * @param  list<array<string, mixed>>  $events
@@ -58,35 +61,47 @@ final class PhrRespiratoryEventService
     }
 
     /**
+     * The flag endpoint of clients that predate canonical feedback documents. An event that
+     * has a document takes the flag through it, so the two cannot come to disagree.
+     *
+     * Each flag is its own transaction, holding only its own event's lock: two batches that
+     * name the same events in another order cannot deadlock, and a flag is a statement of
+     * the current state, so a batch sent again after a failure ends the same.
+     *
      * @param  list<array{uuid: string, false_positive: bool, corrected_to: string|null}>  $items
      * @return array{flagged: int, results: list<array{uuid: string, status: string}>}
      */
     public function flagBatch(int $patientId, array $items): array
     {
-        return DB::transaction(function () use ($patientId, $items): array {
-            $results = [];
+        $results = array_map(fn (array $item): array => [
+            'uuid' => $item['uuid'],
+            'status' => DB::transaction(fn (): bool => $this->flag($patientId, $item)) ? 'flagged' : 'not_found',
+        ], $items);
+
+        return [
+            'flagged' => count(array_filter($results, static fn (array $result): bool => $result['status'] === 'flagged')),
+            'results' => $results,
+        ];
+    }
+
+    /** @param array{uuid: string, false_positive: bool, corrected_to: string|null} $item */
+    private function flag(int $patientId, array $item): bool
+    {
+        $event = $this->events->lockByUuid($patientId, $item['uuid']);
+        if ($event === null) {
+            return false;
+        }
+
+        $correctedTo = $item['corrected_to'] ?? null;
+        if (! $this->feedback->applyLegacyFlag($event, $item['false_positive'], $correctedTo)) {
             $now = now();
-            foreach ($items as $item) {
-                $event = $this->events->byUuid($patientId, $item['uuid']);
-                if ($event === null) {
-                    $results[] = ['uuid' => $item['uuid'], 'status' => 'not_found'];
+            $event->false_positive_at = $item['false_positive'] ? $now : null;
+            $event->corrected_to_event_type = $correctedTo;
+            $event->corrected_at = $correctedTo === null ? null : $now;
+            $event->save();
+        }
 
-                    continue;
-                }
-
-                $correctedTo = $item['corrected_to'] ?? null;
-                $event->false_positive_at = $item['false_positive'] ? $now : null;
-                $event->corrected_to_event_type = $correctedTo;
-                $event->corrected_at = $correctedTo === null ? null : $now;
-                $event->save();
-                $results[] = ['uuid' => $item['uuid'], 'status' => 'flagged'];
-            }
-
-            return [
-                'flagged' => count(array_filter($results, static fn (array $result): bool => $result['status'] === 'flagged')),
-                'results' => $results,
-            ];
-        });
+        return true;
     }
 
     /** @return Builder<PhrRespiratoryEvent> */

@@ -40,9 +40,13 @@ final class PhrRespiratoryEventDao
         return PhrRespiratoryEvent::query()->create($attributes);
     }
 
-    public function byUuid(int $patientId, string $uuid): ?PhrRespiratoryEvent
+    /**
+     * The event as it stands now, locked until the transaction ends. The lock is the first
+     * read, so nothing read after it in that transaction can predate another writer's commit.
+     */
+    public function lockByUuid(int $patientId, string $uuid): ?PhrRespiratoryEvent
     {
-        return $this->query($patientId)->where('client_event_uuid', $uuid)->first();
+        return $this->query($patientId)->where('client_event_uuid', $uuid)->lockForUpdate()->first();
     }
 
     /**
