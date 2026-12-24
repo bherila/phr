@@ -3,6 +3,7 @@
 namespace App\Support\PHR\Validation;
 
 use App\Contracts\PHR\ClinicalDataRules;
+use App\Support\PHR\PhrClinicalNote;
 
 final class LabResultDataRules implements ClinicalDataRules
 {
@@ -16,6 +17,7 @@ final class LabResultDataRules implements ClinicalDataRules
             'ordering_provider' => ['nullable', 'string', 'max:100'],
             'resulting_lab' => ['nullable', 'string', 'max:100'],
             'analyte' => [$partial ? 'sometimes' : 'required', 'string', 'max:100'],
+            'loinc_code' => ['nullable', 'string', 'max:20', 'regex:'.PhrClinicalNote::LOINC_PATTERN],
             'value' => ['nullable', 'string', 'max:255'],
             'value_numeric' => ['nullable', 'numeric'],
             'unit' => ['nullable', 'string', 'max:50'],
@@ -51,6 +53,11 @@ final class LabResultDataRules implements ClinicalDataRules
             'ordering_provider' => ClinicalJsonSchema::nullableString(maxLength: 100),
             'resulting_lab' => ClinicalJsonSchema::nullableString(maxLength: 100),
             'analyte' => ['type' => 'string', 'maxLength' => 100],
+            'loinc_code' => [
+                'type' => ['string', 'null'],
+                'pattern' => '^\d{1,8}-\d$',
+                'description' => 'The LOINC code of the analyte, when the source states it or the person confirms it; never a guess. It decides which test the result is trended with, before the analyte\'s name. Changing analyte without this resets it to null.',
+            ],
             'value' => ClinicalJsonSchema::nullableString(maxLength: 255),
             'value_numeric' => $numeric,
             'unit' => ClinicalJsonSchema::nullableString(maxLength: 50),

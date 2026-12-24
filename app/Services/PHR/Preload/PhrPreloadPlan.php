@@ -21,7 +21,7 @@ final readonly class PhrPreloadPlan
     ];
 
     /** Details shown on their own full-width page, without the list (PHR_DETAIL_ROUTES). */
-    private const array PAGE_DETAILS = ['document-viewer', 'imaging-study-detail', 'vitals-trend'];
+    private const array PAGE_DETAILS = ['document-viewer', 'imaging-study-detail', 'vitals-trend', 'lab-trend', 'lab-panel-history'];
 
     /** Each page's own record type (the detail at /{page}/{id}). */
     private const array PRIMARY_DETAILS = [
@@ -43,6 +43,7 @@ final readonly class PhrPreloadPlan
     private const array HOSTED_DETAILS = [
         'office-visits' => ['procedure' => 'procedure-detail', 'immunization' => 'immunization-detail', 'episode' => 'episode-detail'],
         'vitals' => ['trend' => 'vitals-trend'],
+        'labs' => ['trend' => 'lab-trend', 'panel' => 'lab-panel-history'],
     ];
 
     /** A record a detail opens in its own place, at /{id}/{kind}/{childId} (CHILD_DETAILS). */
@@ -126,8 +127,9 @@ final readonly class PhrPreloadPlan
             'review' => ["{$base}/review"],
             'summary' => [$base, "{$base}/lab-results", "{$base}/vitals", "{$base}/dicom/studies", "{$base}/exports", "{$base}/reminders"],
             'health-log' => ["{$base}/health-logs"],
-            // Each list, and whether an EHI import has its records waiting (its banner).
-            'labs' => ["{$base}/lab-results", "{$base}/ehi/pending"],
+            // Each list, and whether an EHI import has its records waiting (its banner). Labs also
+            // opens with the tests that have a trend.
+            'labs' => ["{$base}/lab-results", "{$base}/lab-trends", "{$base}/ehi/pending"],
             'office-visits' => ["{$base}/office-visits", "{$base}/procedures", "{$base}/immunizations", "{$base}/ehi/pending"],
             // One section: each list shows counts and dates from the other.
             'medications' => ["{$base}/medications", "{$base}/medication-fills"],
@@ -147,6 +149,12 @@ final readonly class PhrPreloadPlan
         }
         if ($module === 'vitals-trend') {
             return preg_match('/^[A-Za-z0-9_-]+$/', $id) === 1 ? ["{$base}/vitals/trend/{$id}"] : [];
+        }
+        if ($module === 'lab-trend') {
+            return preg_match('/^(?:[a-z][a-z0-9_]{0,63}|\d{1,18})$/', $id) === 1 ? ["{$base}/lab-trends/{$id}"] : [];
+        }
+        if ($module === 'lab-panel-history') {
+            return preg_match('/^[a-z]+$/', $id) === 1 ? ["{$base}/lab-panels/{$id}"] : [];
         }
         if (preg_match('/^\d+$/', $id) !== 1) {
             return [];

@@ -218,7 +218,7 @@ Every view has a real path, so browser Back and Forward, reloads and shared link
 | `/phr/patient/{patientId}` | The patient's Summary |
 | `/phr/patient/{patientId}/{section}` | A record section. The segment is the section's id: `review`, `summary`, `health-log`, `labs`, `vitals`, `office-visits` (Visits), `medications`, `medication-fills` (Fills), `conditions`, `procedures`, `immunizations`, `allergies`, `documents`, `imaging`, `access` |
 | `/phr/patient/{patientId}/{section}/{recordId}` | That section with one of its own records open |
-| `/phr/patient/{patientId}/{section}/{kind}/{recordId}` | A record the section shows although it is another type: `office-visits/procedure/{id}`, `office-visits/immunization/{id}`, `vitals/trend/{metric}` |
+| `/phr/patient/{patientId}/{section}/{kind}/{recordId}` | A record the section shows although it is another type: `office-visits/procedure/{id}`, `office-visits/immunization/{id}`, `vitals/trend/{metric}`, `labs/trend/{test}` (a test's key, or a lab result's id), `labs/panel/{panel}` |
 | `/phr/patient/{patientId}/office-visits/{visitId}/imaging/{studyId}` | A visit's linked imaging study, in place of the visit |
 
 The URL is the only source of truth for where you are. The patient, the section and the open

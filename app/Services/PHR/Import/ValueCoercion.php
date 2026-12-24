@@ -40,6 +40,10 @@ final class ValueCoercion
         return null;
     }
 
+    /**
+     * A plain number. Commas are dropped only where they group thousands ("1,234"): one
+     * anywhere else may be a decimal comma, and "5,4" must not become 54, so it is not read.
+     */
     public static function numeric(mixed $value): ?string
     {
         $string = self::string($value);
@@ -47,7 +51,7 @@ final class ValueCoercion
             return null;
         }
 
-        $normalized = str_replace(',', '', $string);
+        $normalized = preg_match('/^[+-]?[1-9]\d{0,2}(?:,\d{2,3})*,\d{3}(?:\.\d*)?$/', $string) === 1 ? str_replace(',', '', $string) : $string;
 
         return is_numeric($normalized) ? $normalized : null;
     }

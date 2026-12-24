@@ -403,6 +403,11 @@
             "imports:write"
         ]
     },
+    "lab_panels.get": {
+        "scopes": [
+            "clinical:read"
+        ]
+    },
     "lab_results.update": {
         "scopes": [
             "clinical:read",
@@ -413,6 +418,16 @@
     "lab_results.upsert": {
         "scopes": [
             "clinical:write"
+        ]
+    },
+    "lab_trends.get": {
+        "scopes": [
+            "clinical:read"
+        ]
+    },
+    "lab_trends.list": {
+        "scopes": [
+            "clinical:read"
         ]
     },
     "mcp.exchange": {

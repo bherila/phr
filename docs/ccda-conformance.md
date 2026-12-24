@@ -91,10 +91,11 @@ references its own row.
   observation id, so importing an export again updates the same rows. A document first
   imported from its narrative table alone is adopted in place by the narrative-row match
   the importer already performs.
-- **Codes.** PHR stores no LOINC code for a lab, so each observation and organizer `code`
-  is `nullFlavor="UNK"` with the analyte or test name in `originalText`, which the importer
-  reads back. This leaves the Schematron's two "SHOULD be a LOINC code" recommendations
-  in the baseline; the app does not invent codes.
+- **Codes.** An observation whose lab holds a LOINC code (`loinc_code`) states it. One without
+  a code, and every organizer, has `nullFlavor="UNK"`: the app does not invent codes, not
+  even for a test it recognizes by name ([lab-normalization.md](lab-normalization.md)).
+  Either way `originalText` is the analyte or test name, which the importer reads back. This
+  leaves the Schematron's two "SHOULD be a LOINC code" recommendations in the baseline.
 - **Status** maps to the Result Status value set: `preliminary`, `pending` and similar are
   `active`, `cancelled` and `entered-in-error` are `cancelled`, and anything else a result
   carries (`final`, `corrected`) is `completed`.

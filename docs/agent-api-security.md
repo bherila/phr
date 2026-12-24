@@ -745,7 +745,7 @@ path in the MCP server.
 `patients.list`, `patients.get`, `records.search`, `timeline.list`, `changes.list`,
 `clinical.get`, `clinical.list`, and `toolsets.list`, `toolsets.enable` and
 `toolsets.disable`. Every other tool belongs to exactly one named toolset
-(`clinical_writes`, `patients`, `documents`, `medications`, `encounters`, `episodes`,
+(`clinical_writes`, `patients`, `documents`, `labs`, `medications`, `encounters`, `episodes`,
 `eobs`, `imports`, `imaging`, `exports`, `health_logs`, `reminders`, `respiratory`, `genai`). One
 rule in `App\Services\Mcp\AgentMcpToolsets::toolsetFor()` assigns it by the tool's
 resource (its name before the first dot), so a new tool on an existing resource joins

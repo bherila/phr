@@ -120,8 +120,8 @@ class EhiLabResultEndToEndTest extends TestCase
         $bundle = json_decode(app(PhrFhirExporter::class)->bundleJson(app(PhrExportDataService::class)->load($patient->refresh())), true, flags: JSON_THROW_ON_ERROR);
         $observation = collect($bundle['entry'])->pluck('resource')->first(fn (array $resource): bool => $resource['resourceType'] === 'Observation' && ($resource['code']['text'] ?? null) === 'SYNTHETIC LDL');
         self::assertSame('2024-03-05', $observation['effectiveDateTime']);
-        self::assertSame('<50', $observation['valueString']);
-        self::assertArrayNotHasKey('valueQuantity', array_filter($observation));
+        self::assertEquals(['value' => 50, 'comparator' => '<', 'unit' => 'mg/dL'], $observation['valueQuantity']);
+        self::assertArrayNotHasKey('valueString', array_filter($observation));
         $ccda = app(PhrCcdaExporter::class)->documentXml(app(PhrExportDataService::class)->load($patient->refresh()));
         self::assertStringNotContainsString('20240305091500', $ccda);
         self::assertStringNotContainsString('20240305114030', $ccda, 'a C-CDA time carries an offset, which the source did not state');
@@ -206,11 +206,11 @@ class EhiLabResultEndToEndTest extends TestCase
         $pdf = (new Parser)->parseContent(app(PhrPdfSummaryRenderer::class)->render($data))->getText();
         self::assertStringContainsString('<95 mg/dL', $pdf);
 
-        // FHIR, which never claims an exact quantity for it.
+        // FHIR, whose quantity states the comparator, so it never claims an exact one.
         $bundle = json_decode(app(PhrFhirExporter::class)->bundleJson($data), true, flags: JSON_THROW_ON_ERROR);
         $observation = collect($bundle['entry'])->pluck('resource')->first(fn (array $resource): bool => $resource['resourceType'] === 'Observation' && ($resource['code']['text'] ?? null) === 'SYNTHETIC GLUCOSE');
-        self::assertSame('<95', $observation['valueString']);
-        self::assertNull($observation['valueQuantity'] ?? null);
+        self::assertEquals(['value' => 95, 'comparator' => '<', 'unit' => 'mg/dL'], $observation['valueQuantity']);
+        self::assertNull($observation['valueString'] ?? null);
 
         // Patient search, and the Review page's line for a record back under review.
         $hit = collect($this->actingAs($owner)->getJson("{$base}/search?q=SYNTHETIC+GLUCOSE")->assertOk()->json('results'))->firstWhere('id', $recordId);

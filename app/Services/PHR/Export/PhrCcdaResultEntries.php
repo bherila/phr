@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Export;
 
 use App\Models\PhrLabResult;
+use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrLabReferenceRangeNotation;
 use Carbon\CarbonInterface;
 use Ramsey\Uuid\Uuid;
@@ -24,8 +25,9 @@ use XMLWriter;
  * - Each observation's text references its narrative row, and its id is stable for
  *   a lab, so a re-import updates the same row.
  *
- * The labs hold no LOINC code, so each code is a null-flavored code whose
- * originalText names the analyte; the importer reads the name from there.
+ * An observation's code is the lab's LOINC code where the lab holds one, else a
+ * null-flavored code; a panel has none. Either way its originalText is the name as the
+ * source wrote it, which is where the importer reads the name.
  */
 final class PhrCcdaResultEntries
 {
@@ -120,7 +122,7 @@ final class PhrCcdaResultEntries
         $xml->writeAttribute('moodCode', 'EVN');
         $this->template($xml, self::ORGANIZER_TEMPLATE);
         $this->id($xml, 'organizer', $first);
-        $this->nullCode($xml, $name);
+        $this->code($xml, $name);
         $this->statusCode($xml, $first);
         foreach ($members as [$index, $lab]) {
             $xml->startElement('component');
@@ -138,7 +140,7 @@ final class PhrCcdaResultEntries
         $xml->writeAttribute('moodCode', 'EVN');
         $this->template($xml, self::OBSERVATION_TEMPLATE);
         $this->id($xml, 'observation', $lab);
-        $this->nullCode($xml, $this->text($lab->analyte ?? null) ?? $this->text($lab->test_name ?? null) ?? 'Lab result');
+        $this->code($xml, $this->text($lab->analyte ?? null) ?? $this->text($lab->test_name ?? null) ?? 'Lab result', PhrClinicalNote::loinc($lab->loinc_code ?? null));
         $xml->startElement('text');
         $xml->startElement('reference');
         $xml->writeAttribute('value', '#'.self::rowId($index));
@@ -170,11 +172,17 @@ final class PhrCcdaResultEntries
         $xml->endElement();
     }
 
-    /** The code is unknown (no LOINC is stored); its original text is the name. */
-    private function nullCode(XMLWriter $xml, string $name): void
+    /** The LOINC code, or a null-flavored one where none is known; its original text is the name. */
+    private function code(XMLWriter $xml, string $name, ?string $loinc = null): void
     {
         $xml->startElement('code');
-        $xml->writeAttribute('nullFlavor', 'UNK');
+        if ($loinc === null) {
+            $xml->writeAttribute('nullFlavor', 'UNK');
+        } else {
+            $xml->writeAttribute('code', $loinc);
+            $xml->writeAttribute('codeSystem', PhrClinicalNote::LOINC_OID);
+            $xml->writeAttribute('codeSystemName', 'LOINC');
+        }
         $xml->writeElement('originalText', $name);
         $xml->endElement();
     }

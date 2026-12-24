@@ -24,7 +24,8 @@ class PhrImportModelUpserter
      *
      * `$keepIfSet` names provenance an existing row keeps once it has it (its
      * source document, say): the import writes one only where the row has none,
-     * never replaces or clears one, and writing one alone is not a change.
+     * never replaces or clears one, and writing one alone is not a change. An empty string
+     * is one a person cleared (see PhrLabResult::fill()), and stays cleared.
      *
      * @param  class-string<TModel>  $modelClass
      * @param  array<string, mixed>  $attributes
@@ -66,7 +67,7 @@ class PhrImportModelUpserter
                 }
             }
             foreach ($kept as $key => $value) {
-                if (! self::isBlank($value) && self::isBlank($existing->getAttribute($key))) {
+                if (! self::isBlank($value) && ($existing->getAttributes()[$key] ?? null) === null) {
                     $existing->setAttribute($key, $value);
                 }
             }

@@ -116,6 +116,26 @@ describe('LabPanelDetail', () => {
     expect(textValue).not.toHaveClass('text-right')
   })
 
+  it('opens a trend only for a result that is in one', async () => {
+    const row = { value: '3.3', value_numeric: '3.3', unit: 'mmol/L', range_min: null, range_max: null, range_unit: null, reference_range_text: null, abnormal_flag: null, result_datetime: null, collection_datetime: null, trend: null }
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify({
+        panel: {
+          id: 5, panel_name: 'Synthetic Panel', collection_datetime: null, ordering_provider: null, resulting_lab: null,
+          source: null, source_document_id: null, source_document_url: null,
+          rows: [{ ...row, id: 1, analyte: 'Potassium', has_trend: true }, { ...row, id: 2, analyte: 'Rejected sodium', has_trend: false }],
+        },
+      }),
+    } as Response)
+
+    render(<LabPanelDetail patientId={42} recordId="5" onDrill={jest.fn()} />)
+    const table = await screen.findByRole('table')
+    expect(within(table).getAllByRole('button', { name: /over time/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Potassium over time'])
+  })
+
   it('shows a panel-shaped skeleton while the panel loads', () => {
     mockFetch.mockReturnValue(new Promise(() => undefined))
     render(<LabPanelDetail patientId={42} recordId="321" />)

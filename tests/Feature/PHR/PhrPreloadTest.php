@@ -53,8 +53,11 @@ final class PhrPreloadTest extends TestCase
             '/review' => ["{$p}/review"],
             // The first log's entries follow from the preloaded list, so they come last.
             '/health-log' => ["{$p}/health-logs", $summary, "{$p}/health-logs/{$this->ids['log']}/entries"],
-            '/labs' => ["{$p}/lab-results", "{$p}/ehi/pending"],
-            "/labs/{$this->ids['lab']}" => ["{$p}/labs/{$this->ids['lab']}", "{$p}/lab-results/{$this->ids['lab']}", "{$p}/lab-results", "{$p}/ehi/pending"],
+            '/labs' => ["{$p}/lab-results", "{$p}/lab-trends", "{$p}/ehi/pending"],
+            "/labs/{$this->ids['lab']}" => ["{$p}/labs/{$this->ids['lab']}", "{$p}/lab-results/{$this->ids['lab']}", "{$p}/lab-results", "{$p}/lab-trends", "{$p}/ehi/pending"],
+            // So do a lab test's trend and a panel across dates.
+            "/labs/trend/{$this->ids['lab']}" => ["{$p}/lab-trends/{$this->ids['lab']}"],
+            '/labs/panel/cbc' => ["{$p}/lab-panels/cbc"],
             '/vitals' => ["{$p}/vitals"],
             "/vitals/{$this->ids['vital']}" => ["{$p}/vitals/{$this->ids['vital']}", "{$p}/vitals"],
             // A trend opens as its own page, so the list is not on screen.
@@ -192,7 +195,7 @@ final class PhrPreloadTest extends TestCase
         }
         $p = "/api/phr/patients/{$this->patient->id}";
 
-        $this->assertSame(["{$p}/ehi/pending", "{$p}/review/summary"], array_keys($this->preload($this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}/labs")->assertOk())));
+        $this->assertSame(["{$p}/lab-trends", "{$p}/ehi/pending", "{$p}/review/summary"], array_keys($this->preload($this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}/labs")->assertOk())));
         $this->actingAs($this->owner)->getJson("{$p}/lab-results")->assertOk()->assertJsonCount(8, 'lab_results');
 
         $html = $this->actingAs($this->owner)->get("/phr/patient/{$this->patient->id}")->assertOk();

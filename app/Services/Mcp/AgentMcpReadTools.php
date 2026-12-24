@@ -502,6 +502,30 @@ final class AgentMcpReadTools
     }
 
     /** @return array<string, mixed> */
+    public function labTrendsList(#[Schema(minimum: 1)] int $patient_id): array
+    {
+        return $this->api->labTrends($patient_id)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function labTrendsGet(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(pattern: '^([a-z][a-z0-9_]{0,63}|[0-9]{1,18})$', description: 'A test\'s key from lab_trends_list ("sodium"), or the ID of any of the patient\'s lab results.')] string $test,
+        #[Schema(minimum: 1, maximum: 200, description: 'The most points to return, newest kept.')] int $limit = 100,
+    ): array {
+        return $this->api->labTrend($patient_id, $test, $limit)->toArray();
+    }
+
+    /** @return array<string, mixed> */
+    public function labPanelsGet(
+        #[Schema(minimum: 1)] int $patient_id,
+        #[Schema(enum: ['cbc', 'bmp', 'cmp', 'lipid'])] string $panel,
+        #[Schema(minimum: 1, maximum: 200, description: 'The most draws to return, newest first.')] int $limit = 10,
+    ): array {
+        return $this->api->labPanel($patient_id, $panel, $limit)->toArray();
+    }
+
+    /** @return array<string, mixed> */
     public function remindersList(
         #[Schema(minimum: 1)] int $patient_id,
         #[Schema(description: 'Also list items a person snoozed or dismissed.')] bool $include_hidden = false,

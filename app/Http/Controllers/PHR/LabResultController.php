@@ -10,7 +10,10 @@ use App\Http\Resources\PHR\LabResultResource;
 use App\Models\PhrLabResult;
 use App\Models\PhrPatient;
 use App\Services\PHR\Access\PhrPatientAccessService;
+use App\Services\PHR\Labs\PhrLabTrends;
+use App\Support\PHR\Labs\LabAnalyteCatalog;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -22,7 +25,7 @@ class LabResultController extends Controller
     /** @use HandlesClinicalResourceRequests<PhrLabResult> */
     use HandlesClinicalResourceRequests;
 
-    public function __construct(private PhrPatientAccessService $accessService) {}
+    public function __construct(private PhrPatientAccessService $accessService, private PhrLabTrends $trends) {}
 
     public function index(Request $request, int $patient): JsonResponse
     {
@@ -50,8 +53,10 @@ class LabResultController extends Controller
 
         $panelRows = $this->panelRowsForAnchor($resolvedPatient, $anchor);
 
+        $directions = $this->trends->directions($resolvedPatient, array_values($panelRows->map(static fn (PhrLabResult $result): int => $result->id)->all()));
+
         $rows = $panelRows
-            ->map(function (PhrLabResult $result) use ($resolvedPatient): array {
+            ->map(static function (PhrLabResult $result) use ($directions): array {
                 return [
                     'id' => $result->id,
                     'analyte' => $result->analyte,
@@ -68,7 +73,9 @@ class LabResultController extends Controller
                     'abnormal_flag' => $result->abnormal_flag,
                     'result_datetime' => $result->result_datetime?->toDateTimeString(),
                     'collection_datetime' => $result->collection_datetime?->toDateTimeString(),
-                    'trend' => $this->trendForResult($resolvedPatient, $result),
+                    'trend' => $directions[$result->id] ?? null,
+                    // A rejected or withdrawn result is in its panel, but in no trend.
+                    'has_trend' => array_key_exists($result->id, $directions),
                 ];
             })
             ->values();
@@ -170,6 +177,22 @@ class LabResultController extends Controller
     }
 
     /**
+     * The list also says which common panel an ordered test's name means, so "CBC" from one lab
+     * and "Complete Blood Count" from another are one group; null leaves the name to speak.
+     *
+     * @return array<string, mixed>
+     */
+    private function resourcePayload(Model $record): array
+    {
+        $panel = LabAnalyteCatalog::panelNamed($record->getAttribute('test_name'));
+
+        return [
+            ...(new LabResultResource($record))->resolve(),
+            'panel_group' => $panel === null ? null : LabAnalyteCatalog::PANELS[$panel]['title'],
+        ];
+    }
+
+    /**
      * @return Collection<int, PhrLabResult>
      */
     private function panelRowsForAnchor(PhrPatient $patient, PhrLabResult $anchor): Collection
@@ -194,76 +217,5 @@ class LabResultController extends Controller
             ->orderBy('analyte')
             ->orderBy('id')
             ->get();
-    }
-
-    private function trendForResult(PhrPatient $patient, PhrLabResult $result): ?string
-    {
-        if ($result->analyte === null || $result->value_numeric === null) {
-            return null;
-        }
-
-        $query = PhrLabResult::query()
-            ->where('patient_id', $patient->id)
-            ->where('analyte', $result->analyte)
-            ->whereNotNull('value_numeric')
-            ->where('id', '!=', $result->id);
-
-        if ($result->unit === null) {
-            $query->whereNull('unit');
-        } else {
-            $query->where('unit', $result->unit);
-        }
-
-        $previous = $query
-            ->orderByDesc('result_datetime')
-            ->orderByDesc('collection_datetime')
-            ->orderByDesc('id')
-            ->get()
-            ->first(fn (PhrLabResult $candidate): bool => $this->isOlderResult($candidate, $result));
-
-        if (! $previous || $previous->value_numeric === null) {
-            return null;
-        }
-
-        $comparison = $this->compareNumericStrings($result->value_numeric, $previous->value_numeric);
-
-        return match (true) {
-            $comparison > 0 => 'up',
-            $comparison < 0 => 'down',
-            default => 'flat',
-        };
-    }
-
-    private function compareNumericStrings(string $current, string $prior): int
-    {
-        if (function_exists('bccomp')) {
-            return bccomp($current, $prior, 10);
-        }
-
-        $currentFloat = (float) $current;
-        $priorFloat = (float) $prior;
-
-        return $currentFloat <=> $priorFloat;
-    }
-
-    private function isOlderResult(PhrLabResult $candidate, PhrLabResult $current): bool
-    {
-        $candidateAt = $candidate->result_datetime ?? $candidate->collection_datetime;
-        $currentAt = $current->result_datetime ?? $current->collection_datetime;
-
-        if ($candidateAt instanceof Carbon && $currentAt instanceof Carbon) {
-            return $candidateAt->lessThan($currentAt)
-                || ($candidateAt->equalTo($currentAt) && $candidate->id < $current->id);
-        }
-
-        if ($candidateAt instanceof Carbon) {
-            return true;
-        }
-
-        if ($currentAt instanceof Carbon) {
-            return false;
-        }
-
-        return $candidate->id < $current->id;
     }
 }

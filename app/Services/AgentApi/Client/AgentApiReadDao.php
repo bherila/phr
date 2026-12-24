@@ -415,6 +415,21 @@ final class AgentApiReadDao
         );
     }
 
+    public function labTrends(int $patientId): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/lab-trends", [], ['resource_type', 'patient_id', 'data']);
+    }
+
+    public function labTrend(int $patientId, string $test, int $limit): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/lab-trends/{$test}", ['limit' => $limit], ['resource_type', 'patient_id', 'data']);
+    }
+
+    public function labPanel(int $patientId, string $panel, int $limit): AgentApiPayload
+    {
+        return $this->get("patients/{$patientId}/lab-panels/{$panel}", ['limit' => $limit], ['resource_type', 'patient_id', 'data']);
+    }
+
     public function reminders(int $patientId, bool $includeHidden = false): AgentApiPayload
     {
         return $this->get("patients/{$patientId}/reminders", [

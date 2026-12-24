@@ -31,9 +31,11 @@ class PhrStructuredDataImporter
     /**
      * Provenance a row keeps once it has it: the document it was first read
      * from, and how. A later import fills it where a row has none (one an earlier
-     * load made, adopted on re-import, say) but never moves or clears it.
+     * load made, adopted on re-import, say) but never moves or clears it. A lab's LOINC
+     * code is one: it names the test the row already states, so a re-import adds it to a
+     * row read before codes were kept without reopening its review.
      */
-    private const array KEPT_PROVENANCE = ['source_document_id', 'source'];
+    private const array KEPT_PROVENANCE = ['source_document_id', 'source', 'loinc_code'];
 
     /** @var array{source_document_id: int, source: string}|null */
     private ?array $sourceDocument = null;

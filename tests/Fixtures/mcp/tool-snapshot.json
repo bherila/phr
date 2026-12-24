@@ -253,8 +253,11 @@
                 "identity.get",
                 "immunizations.update",
                 "immunizations.upsert",
+                "lab_panels.get",
                 "lab_results.update",
                 "lab_results.upsert",
+                "lab_trends.get",
+                "lab_trends.list",
                 "medication_fills.answer_eob_link",
                 "medication_fills.get",
                 "medication_fills.list",
@@ -383,8 +386,11 @@
                 "imports.list",
                 "imports.retry",
                 "imports.review",
+                "lab_panels.get",
                 "lab_results.update",
                 "lab_results.upsert",
+                "lab_trends.get",
+                "lab_trends.list",
                 "medication_fills.answer_eob_link",
                 "medication_fills.get",
                 "medication_fills.list",
@@ -1276,6 +1282,19 @@
             "outputSchema": "sha256:9e3d0513975a632c025381e072a26ab8603bb25c93d9ec1e4cf57904870e97f3",
             "title": "Review import proposal"
         },
+        "lab_panels.get": {
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "description": "Get a CBC, BMP, CMP or lipid panel across dates: its tests in report order and, for each draw, newest first, each test's result in one unit. A test is in the panel whichever order it was drawn under, so a CMP's sodium is in the BMP too.",
+            "inputSchema": "sha256:9a57bfb08442e04bc921c4b2dc9e57f747fef1f085452b439143b0af1fe48901",
+            "name": "lab_panels.get",
+            "outputSchema": "sha256:d54c0b4923ade6c77cb52ef92d3f30b61ba2877c40fe31934dd668b1c1cf8078",
+            "title": "Get a lab panel over time"
+        },
         "lab_results.update": {
             "annotations": {
                 "readOnlyHint": false,
@@ -1284,7 +1303,7 @@
                 "openWorldHint": false
             },
             "description": "Partially update one existing Lab Results record by its patient-scoped record ID and current version. This preserves its import identity unless an explicit field is supplied.",
-            "inputSchema": "sha256:76649d3caa3bd199736db530880518061d0bfc40af3fe452b02f12f9d1c77a01",
+            "inputSchema": "sha256:7875f702487d4575ea2ef963468fdfee5193ecf4338b9a2119e73b3e4192e42d",
             "name": "lab_results.update",
             "outputSchema": "sha256:35e5ef1eed36dbcc43a4c5a6516659cc2fce4f95072e9944fdaf9a6758bc4100",
             "title": "Update Lab Results"
@@ -1297,10 +1316,36 @@
                 "openWorldHint": false
             },
             "description": "Idempotently create or update one Lab Results record through the versioned REST API.",
-            "inputSchema": "sha256:e41bd678748177a61cd643403e34a1047b0bcca309e31a5953a03cb2bca37be3",
+            "inputSchema": "sha256:586550eb371ab20fc474096c89f5305254f605fec94dece596a5cf5380d4354d",
             "name": "lab_results.upsert",
             "outputSchema": "sha256:35e5ef1eed36dbcc43a4c5a6516659cc2fce4f95072e9944fdaf9a6758bc4100",
             "title": "Upsert Lab Results"
+        },
+        "lab_trends.get": {
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "description": "Get one lab test over time, oldest first, with every value and range in one unit whichever lab reported it. source_value and source_unit are what the lab wrote; quote those when a value was converted. A comparator (\"<\") marks a bound, not a measurement. not_comparable lists results that could not be placed on the scale, and why. This shows what was measured, not what it means.",
+            "inputSchema": "sha256:1db56bb2588d958d21a77290565c61389d7333c60bff93c9445ced77087fbe17",
+            "name": "lab_trends.get",
+            "outputSchema": "sha256:ae443e98ac7d7bcabf676614c2b45fd27e390a18247bca06733ba09225f5b4df",
+            "title": "Get a lab trend"
+        },
+        "lab_trends.list": {
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false
+            },
+            "description": "List the lab tests a patient has results for, with the same test from every lab as one entry: its key, unit, number of results and latest reading. Common blood tests are recognized by LOINC code, else by the name and unit labs print; unmatched lists the names PHR does not recognize. Start here to see what can be trended. Rejected, retracted and canceled results are left out.",
+            "inputSchema": "sha256:2e286a5215cdbe324d46ca789bb5fb63023e8a87c11602fe62dfbc2315347ccb",
+            "name": "lab_trends.list",
+            "outputSchema": "sha256:64e4bc00b9e0a710279b63dd2fc6fda7a10fd55e46a3b4694502509e87c0c87e",
+            "title": "List lab tests"
         },
         "medication_fills.answer_eob_link": {
             "annotations": {
@@ -1830,9 +1875,9 @@
                 "openWorldHint": false
             },
             "description": "Stop listing the tools of the named toolsets in this session's tools/list. They stay callable by name.",
-            "inputSchema": "sha256:2450017fcf70eea7ca02b1a65500850e42e5595066908c5f1c653f126617cffa",
+            "inputSchema": "sha256:c3f99d5adff6f50f2424a17a791d96bbe5d9547f519df41a233badee6d1545d8",
             "name": "toolsets.disable",
-            "outputSchema": "sha256:f791aba3a597d7ec62eaa0f14743800c63a291cef139c05add330166e693fe85",
+            "outputSchema": "sha256:7debf49ced03e5cda53db57c6aa09fd1026dd814ffe54e516de9ec2df62a4445",
             "title": "Disable toolsets"
         },
         "toolsets.enable": {
@@ -1843,9 +1888,9 @@
                 "openWorldHint": false
             },
             "description": "List the tools of the named toolsets in this session's tools/list. Returns their names and short descriptions and sends notifications/tools/list_changed; list tools again for their schemas. Enabling grants no access.",
-            "inputSchema": "sha256:2450017fcf70eea7ca02b1a65500850e42e5595066908c5f1c653f126617cffa",
+            "inputSchema": "sha256:c3f99d5adff6f50f2424a17a791d96bbe5d9547f519df41a233badee6d1545d8",
             "name": "toolsets.enable",
-            "outputSchema": "sha256:866b24dd254bea57671097ffe9d2f50ace0089c486902370dd63ab216ae2b5fb",
+            "outputSchema": "sha256:f83e58e46074d5553508e7c1557dac21070a4b4170252f9757470122d2b04ed8",
             "title": "Enable toolsets"
         },
         "toolsets.list": {
@@ -1858,7 +1903,7 @@
             "description": "List the toolsets this connection may enable, with each one's description, tool count and whether this session lists it. Only the core tools are listed until a toolset is enabled.",
             "inputSchema": "sha256:bd002e19f8640d2c8613a2e22a7c79fb7eab69bd192f5e19d16984554ce5bff2",
             "name": "toolsets.list",
-            "outputSchema": "sha256:b407c819feed921e8362cbe3cd35e438190a65e7882968512f562d0fe3135203",
+            "outputSchema": "sha256:a5d8d624aa14a4d10ce9059034c2ada42ec835468136ae7102e50b017ecec0a8",
             "title": "List toolsets"
         },
         "vitals.update": {

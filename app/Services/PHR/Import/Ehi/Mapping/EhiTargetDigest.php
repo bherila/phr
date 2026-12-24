@@ -2,6 +2,7 @@
 
 namespace App\Services\PHR\Import\Ehi\Mapping;
 
+use App\Models\PhrLabResult;
 use App\Models\PhrOfficeVisit;
 use Illuminate\Database\Eloquent\Model;
 
@@ -18,17 +19,21 @@ use Illuminate\Database\Eloquent\Model;
  * once they hold a value. A proposal previewed before they existed digested a row
  * without them, and adding null columns changes nothing that row says, so it must not
  * turn every pending proposal stale. Setting one is a write and does change the digest.
+ * A lab result's LOINC code counts the same way.
  */
 final class EhiTargetDigest
 {
     public static function of(Model $record): string
     {
         $attributes = $record->getAttributes();
-        if ($record instanceof PhrOfficeVisit) {
-            foreach ([...PhrOfficeVisit::ENCOUNTER_CORE, 'participants_digest'] as $column) {
-                if (array_key_exists($column, $attributes) && $attributes[$column] === null) {
-                    unset($attributes[$column]);
-                }
+        $addedLater = match (true) {
+            $record instanceof PhrOfficeVisit => [...PhrOfficeVisit::ENCOUNTER_CORE, 'participants_digest'],
+            $record instanceof PhrLabResult => ['loinc_code'],
+            default => [],
+        };
+        foreach ($addedLater as $column) {
+            if (array_key_exists($column, $attributes) && $attributes[$column] === null) {
+                unset($attributes[$column]);
             }
         }
         ksort($attributes, SORT_STRING);

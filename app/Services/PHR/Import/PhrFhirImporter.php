@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Import;
 
 use App\Models\PhrDocument;
+use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationTransition;
 use App\Models\PhrOfficeVisit;
@@ -60,6 +61,9 @@ class PhrFhirImporter
         'draft' => 'on_hold',
     ];
 
+    /** @var array<int, string> the lab panel each Observation in the bundle belongs to; see labPanels() */
+    private array $labPanels = [];
+
     private PhrFhirDocumentReferences $documentReferences;
 
     public function __construct(
@@ -116,6 +120,7 @@ class PhrFhirImporter
         $written = [];
         $teams = $this->foldedCareTeams();
         $this->medicationPairs = $this->medicationPairs();
+        $this->labPanels = $this->labPanels();
         foreach ($bundleEntries as $position => $entry) {
             if (! is_array($entry) || ! is_array($entry['resource'] ?? null)) {
                 $result->addSkipped();
@@ -534,6 +539,35 @@ class PhrFhirImporter
     }
 
     /**
+     * The panel each lab Observation was reported in: the name of the DiagnosticReport whose
+     * `result` lists it, or of the Observation whose `hasMember` does (a CBC is either). A
+     * report within a report keeps the name nearest the result, so the Observation's own
+     * grouping comes first; an Observation nothing lists has no panel.
+     *
+     * @return array<int, string> bundle position => panel name
+     */
+    private function labPanels(): array
+    {
+        $panels = [];
+        foreach (['Observation' => 'hasMember', 'DiagnosticReport' => 'result'] as $type => $members) {
+            foreach ($this->resources as $position => $resource) {
+                if (($resource['resourceType'] ?? null) !== $type || ! is_array($resource[$members] ?? null)) {
+                    continue;
+                }
+                $name = $this->codeableText($resource['code'] ?? null);
+                foreach ($name === null ? [] : $resource[$members] as $reference) {
+                    $member = $this->resolve($reference, $position);
+                    if ($member !== null && ($this->resources[$member]['resourceType'] ?? null) === 'Observation') {
+                        $panels[$member] ??= $name;
+                    }
+                }
+            }
+        }
+
+        return $panels;
+    }
+
+    /**
      * CareTeams that staff an Encounter in the same bundle (#412): one whose `encounter`
      * names it, else one whose period falls within the stay of exactly one encounter.
      * Their members are read as the encounter's care team. A CareTeam whose encounter is
@@ -661,7 +695,7 @@ class PhrFhirImporter
         $externalId = self::externalId($resource, $fullUrl);
 
         return match ($resourceType) {
-            'Observation' => $this->importObservation($resource, $patient, $actorUserId, $externalId),
+            'Observation' => $this->importObservation($resource, $patient, $actorUserId, $externalId, $position),
             'Condition' => $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_problem_list', [[
                 'external_id' => $externalId,
                 'name' => $this->codeableText($resource['code'] ?? null),
@@ -1124,7 +1158,7 @@ class PhrFhirImporter
     /**
      * @param  array<string, mixed>  $resource
      */
-    private function importObservation(array $resource, PhrPatient $patient, int $actorUserId, ?string $externalId): PhrImportResult
+    private function importObservation(array $resource, PhrPatient $patient, int $actorUserId, ?string $externalId, ?int $position = null): PhrImportResult
     {
         $quantity = is_array($resource['valueQuantity'] ?? null) ? $resource['valueQuantity'] : [];
         $value = $quantity !== []
@@ -1144,14 +1178,19 @@ class PhrFhirImporter
             ]], ['import_source' => 'fhir']);
         }
 
+        // A limit is not a measurement: "<5" is kept as written, and has no number of its own.
+        $comparator = $quantity['comparator'] ?? null;
+        $isLimit = isset($quantity['value']) && in_array($comparator, ['<', '<=', '>=', '>'], true);
+
         return $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_lab_result', [[
             'external_id' => $externalId,
-            'test_name' => data_get($resource, 'code.text'),
+            'test_name' => $this->labTestName($resource, $patient, $externalId, $position),
             'analyte' => $this->codeableText($resource['code'] ?? null),
+            'loinc_code' => $this->codeForSystem($resource['code'] ?? null, 'loinc'),
             'observed_at' => $resource['effectiveDateTime'] ?? null,
             'result_datetime' => $resource['issued'] ?? $resource['effectiveDateTime'] ?? null,
-            'value' => $value,
-            'value_numeric' => $quantity['value'] ?? null,
+            'value' => $isLimit ? $comparator.$value : $value,
+            'value_numeric' => $isLimit ? null : $quantity['value'] ?? null,
             'unit' => $quantity['unit'] ?? $quantity['code'] ?? null,
             'range_min' => data_get($resource, 'referenceRange.0.low.value'),
             'range_max' => data_get($resource, 'referenceRange.0.high.value'),
@@ -1161,6 +1200,27 @@ class PhrFhirImporter
             'abnormal_flag' => $this->codeableText(data_get($resource, 'interpretation.0')),
             'raw_text' => json_encode($resource),
         ]], ['import_source' => 'fhir']);
+    }
+
+    /**
+     * The panel an Observation was reported in, else its own name. A result read before
+     * panels were, still holding its own name (or none, where its code has no text), keeps
+     * it: the source has not changed, so importing it again must not reopen its review.
+     *
+     * @param  array<string, mixed>  $resource
+     */
+    private function labTestName(array $resource, PhrPatient $patient, ?string $externalId, ?int $position): ?string
+    {
+        $own = ValueCoercion::string(data_get($resource, 'code.text'));
+        $panel = $position === null ? null : $this->labPanels[$position] ?? null;
+        if ($panel === null || $panel === $own || $externalId === null) {
+            return $panel ?? $own;
+        }
+        $keepsOwn = PhrLabResult::query()
+            ->where(['patient_id' => $patient->id, 'import_source' => 'fhir', 'external_id' => $externalId, 'test_name' => $own])
+            ->exists();
+
+        return $keepsOwn ? $own : $panel;
     }
 
     /**

@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Traits\SerializesDatesAsLocal;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -44,6 +45,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $value_comparator
  * @property string|null $analyte_code
  * @property string|null $analyte_code_system
+ * @property string|null $loinc_code
  * @property string|null $collected_at_source
  * @property string|null $collected_at_precision
  * @property string|null $collected_at_timezone
@@ -94,6 +96,7 @@ class PhrLabResult extends Model
         'value_comparator',
         'analyte_code',
         'analyte_code_system',
+        'loinc_code',
         'collected_at_source',
         'collected_at_precision',
         'collected_at_timezone',
@@ -129,10 +132,11 @@ class PhrLabResult extends Model
     ];
 
     /**
-     * What a source said about one value: the text it was read from. Like a bound's
-     * inclusiveness below, it describes that value and no other.
+     * What a source said about one value: the text it was read from, or the code that
+     * names it. Like a bound's inclusiveness below, it describes that value and no other.
      */
     public const array VALUE_PROVENANCE = [
+        'analyte' => ['loinc_code'],
         'value' => ['value_raw', 'value_comparator'],
         'collection_datetime' => ['collected_at_source', 'collected_at_precision', 'collected_at_timezone'],
         'result_datetime' => ['resulted_at_source', 'resulted_at_precision', 'resulted_at_timezone'],
@@ -145,6 +149,10 @@ class PhrLabResult extends Model
      * value; a write that states both keeps what it states, changed or not. The
      * same goes for a value or date and its provenance: an edited "6" must not
      * keep the "<" or the raw text of the "<5" it replaced.
+     *
+     * A LOINC code cleared on its own is stored as an empty string, which reads as null:
+     * someone said the source's code is wrong, so importing the source again must not put
+     * it back, as it does where no code was ever read.
      *
      * @param  array<string, mixed>  $attributes
      */
@@ -162,6 +170,11 @@ class PhrLabResult extends Model
             }
         }
 
+        if (array_key_exists('loinc_code', $attributes) && $attributes['loinc_code'] === null
+            && ! $this->isDirty('analyte') && $this->getRawOriginal('loinc_code') !== null) {
+            $this->setAttribute('loinc_code', '');
+        }
+
         foreach (self::RANGE_BOUNDS as $bound => $inclusive) {
             if (array_key_exists($bound, $attributes)
                 && ! array_key_exists($inclusive, $attributes)
@@ -171,6 +184,12 @@ class PhrLabResult extends Model
         }
 
         return $this;
+    }
+
+    /** @return Attribute<non-empty-string|null, never> */
+    protected function loincCode(): Attribute
+    {
+        return Attribute::get(static fn (?string $code): ?string => $code === '' ? null : $code);
     }
 
     /**

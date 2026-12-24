@@ -11,6 +11,7 @@ use App\Http\Controllers\PHR\HealthLogController;
 use App\Http\Controllers\PHR\HealthLogEntryController;
 use App\Http\Controllers\PHR\ImmunizationController;
 use App\Http\Controllers\PHR\LabResultController;
+use App\Http\Controllers\PHR\LabTrendController;
 use App\Http\Controllers\PHR\MedicationController;
 use App\Http\Controllers\PHR\MedicationFillController;
 use App\Http\Controllers\PHR\OfficeVisitController;
@@ -79,6 +80,9 @@ final class PhrPreloadBuilder
         LabResultController::class.'@index',
         LabResultController::class.'@showPanel',
         LabResultController::class.'@show',
+        LabTrendController::class.'@index',
+        LabTrendController::class.'@show',
+        LabTrendController::class.'@panel',
         VitalController::class.'@index',
         VitalController::class.'@show',
         VitalController::class.'@trend',

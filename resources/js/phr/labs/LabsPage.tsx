@@ -16,6 +16,7 @@ import { ReviewDot } from '@/phr/clinical/ReviewDot'
 import { reviewStatusBadge, reviewStatusNeedsAttention } from '@/phr/clinical/ui'
 import { EhiPendingBanner } from '@/phr/imports/ehi/EhiPendingBanner'
 import { formatLabReferenceRange, formatLabValue, isNumericLabValue } from '@/phr/labs/formatLabResult'
+import { flagClass, trendUnit, trendValue } from '@/phr/labs/labTrendFormat'
 import { useKnownPatientCanManage } from '@/phr/patients/usePhrPatients'
 import { reviewStateChanged } from '@/phr/review/reviewSummary'
 import { errorMessage, numericPayload } from '@/phr/shared'
@@ -27,21 +28,9 @@ import {
   PhrLabResultFormSchema,
   PhrLabResultResponseSchema,
   PhrLabResultsResponseSchema,
+  type PhrLabTests,
+  PhrLabTestsResponseSchema,
 } from '@/phr/types'
-
-const FLAG_CLASS: Record<string, string> = {
-  H: 'text-orange-600 dark:text-orange-400',
-  HH: 'text-red-600 dark:text-red-400 font-bold',
-  L: 'text-blue-600 dark:text-blue-400',
-  LL: 'text-red-600 dark:text-red-400 font-bold',
-  A: 'text-orange-600 dark:text-orange-400',
-  AA: 'text-red-600 dark:text-red-400 font-bold',
-  C: 'text-red-600 dark:text-red-400 font-bold',
-}
-
-function flagClass(flag: string | null | undefined): string {
-  return flag ? (FLAG_CLASS[flag.toUpperCase()] ?? '') : ''
-}
 
 const emptyForm: PhrLabResultFormData = {
   test_name: '',
@@ -54,6 +43,7 @@ const emptyForm: PhrLabResultFormData = {
   range_max: '',
   abnormal_flag: '',
   notes: '',
+  loinc_code: '',
 }
 
 interface LabeledInputProps extends Omit<ComponentProps<typeof Input>, 'onChange'> {
@@ -77,8 +67,9 @@ interface LabResultGroup {
   showPanelColumn: boolean
 }
 
+/** A common panel by what it is, whatever each lab calls it; any other by its own name. */
 function panelName(result: PhrLabResult): string | null {
-  const trimmed = result.test_name?.trim()
+  const trimmed = result.panel_group ?? result.test_name?.trim()
 
   return trimmed ? trimmed : null
 }
@@ -294,6 +285,7 @@ function AddLabForm({ patientId, onAdded }: AddLabFormProps) {
           <LabeledInput label="Result Date/Time" type="datetime-local" value={form.result_datetime ?? ''} onChange={(v) => setForm({ ...form, result_datetime: v })} />
           <LabeledInput label="Range Min" inputMode="decimal" value={form.range_min ?? ''} onChange={(v) => setForm({ ...form, range_min: v })} />
           <LabeledInput label="Range Max" inputMode="decimal" value={form.range_max ?? ''} onChange={(v) => setForm({ ...form, range_max: v })} />
+          <LabeledInput label="LOINC Code (if the report prints one)" value={form.loinc_code ?? ''} onChange={(v) => setForm({ ...form, loinc_code: v })} />
           <LabeledInput label="Abnormal Flag (H/L/HH/LL/C)" value={form.abnormal_flag ?? ''} onChange={(v) => setForm({ ...form, abnormal_flag: v })} />
         </div>
         {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
@@ -310,6 +302,55 @@ function AddLabForm({ patientId, onAdded }: AddLabFormProps) {
   )
 }
 
+/**
+ * The way in to trends: the common panels the patient has results in, and every test, which PHR
+ * keeps together across labs. A test it does not recognize is listed too, by its own name.
+ */
+function LabTrends({ patientId, onDrill, version }: { patientId: number, onDrill: NonNullable<PhrListPageProps['onDrill']>, version: number }) {
+  const [data, setData] = useState<PhrLabTests | null>(null)
+
+  useEffect(() => {
+    let active = true
+    // Without it the page is still whole, so a failure only leaves this out.
+    fetchWrapper.get(`/api/phr/patients/${patientId}/lab-trends`).then(
+      (raw: unknown) => { if (active) setData(PhrLabTestsResponseSchema.parse(raw)) },
+    ).catch(() => { if (active) setData(null) })
+    return () => { active = false }
+  }, [patientId, version])
+
+  if (!data || data.tests.length + data.unmatched.length === 0) return null
+
+  const label = (name: string, unit: string | null, count: number, latest: PhrLabTests['tests'][number]['latest']): string =>
+    `${name}: ${[trendValue(latest), latest.value === null ? '' : trendUnit(unit)].filter(Boolean).join(' ')} (${count})`
+
+  return (
+    <section aria-label="Lab trends" className="mb-6 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
+      <h2 className="mr-1 text-sm font-semibold text-foreground">Over time</h2>
+      {data.panels.map((panel) => (
+        <Button key={panel.key} type="button" size="sm" variant="outline" title={panel.title} onClick={() => onDrill({ id: 'lab-panel-history', instance: panel.key })}>{panel.name}</Button>
+      ))}
+      <select
+        aria-label="See one test over time"
+        className="h-8 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+        value=""
+        onChange={(event) => { if (event.target.value) onDrill({ id: 'lab-trend', instance: event.target.value }) }}
+      >
+        <option value="">One test…</option>
+        {data.tests.length > 0 && (
+          <optgroup label="Same test from every lab">
+            {data.tests.map((test) => <option key={test.key} value={test.key}>{label(test.name, test.unit, test.count, test.latest)}</option>)}
+          </optgroup>
+        )}
+        {data.unmatched.length > 0 && (
+          <optgroup label="Not recognized, by exact name">
+            {data.unmatched.map((test) => <option key={test.latest.result_id} value={String(test.latest.result_id)}>{label(test.name, test.unit, test.count, test.latest)}</option>)}
+          </optgroup>
+        )}
+      </select>
+    </section>
+  )
+}
+
 export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPageProps) {
   const [results, setResults] = useState<PhrLabResult[]>([])
   const knownCanManage = useKnownPatientCanManage(patientId)
@@ -321,6 +362,8 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc')
   const [showRejected, setShowRejected] = useState(false)
   const [reviewingId, setReviewingId] = useState<number | null>(null)
+  /** Counts what may have changed the trends: a load, an added result, a review. */
+  const [loads, setLoads] = useState(0)
 
   const load = useCallback(async () => {
     setBusy(true)
@@ -333,6 +376,7 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
       )
       const parsed = PhrLabResultsResponseSchema.parse(rawLabs)
       setResults(parsed.lab_results)
+      setLoads((count) => count + 1)
       setCanManage(parsed.can_manage)
     } catch (err) {
       setError(errorMessage(err))
@@ -353,6 +397,7 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
       const raw: unknown = await recordReviewDecision(`/api/phr/patients/${patientId}/lab-results/${result.id}`, decision)
       const updated = PhrLabResultResponseSchema.parse(raw).lab_result
       recordChanged({ resource: 'lab-results', patientId, recordId: result.id, origin: 'list' })
+      setLoads((count) => count + 1)
       if (decision === 'rejected' && !showRejected) {
         setResults((prev) => prev.filter((r) => r.id !== updated.id))
       } else {
@@ -416,6 +461,8 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
 
       <EhiPendingBanner patientId={patientId} mapping="lab_result" className="mb-4" />
 
+      {onDrill && loads > 0 && <LabTrends patientId={patientId} onDrill={onDrill} version={loads} />}
+
       {error && (
         <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {error}
@@ -424,7 +471,7 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
 
       {canManage && (
         <div className="mb-6">
-          <AddLabForm patientId={patientId} onAdded={(r) => setResults((prev) => [r, ...prev])} />
+          <AddLabForm patientId={patientId} onAdded={(r) => { setResults((prev) => [r, ...prev]); setLoads((count) => count + 1) }} />
         </div>
       )}
 

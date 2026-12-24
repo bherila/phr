@@ -51,6 +51,7 @@ class LabResultResource extends JsonResource
             'value_comparator' => $labResult->value_comparator,
             'analyte_code' => $labResult->analyte_code,
             'analyte_code_system' => $labResult->analyte_code_system,
+            'loinc_code' => $labResult->loinc_code,
             'collected_at_source' => $labResult->collected_at_source,
             'collected_at_precision' => $labResult->collected_at_precision,
             'collected_at_timezone' => $labResult->collected_at_timezone,

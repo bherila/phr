@@ -62,6 +62,10 @@ class PhrPatientAccessRecorder
         'phr.patients.lab-results.index' => [PhrPatientAccessEvent::VIEWED, 'lab-results', null],
         'phr.patients.lab-results.show' => [PhrPatientAccessEvent::VIEWED, 'lab-results', 'labResult'],
         'phr.patients.labs.show' => [PhrPatientAccessEvent::VIEWED, 'lab-results', 'labResult'],
+        // One test over time, and a panel across dates: every result of the patient's is read for them.
+        'phr.patients.lab-trends.index' => [PhrPatientAccessEvent::VIEWED, 'lab-results', null],
+        'phr.patients.lab-trends.show' => [PhrPatientAccessEvent::VIEWED, 'lab-results', null],
+        'phr.patients.lab-panels.show' => [PhrPatientAccessEvent::VIEWED, 'lab-results', null],
         'phr.patients.medication-fills.index' => [PhrPatientAccessEvent::VIEWED, 'medication-fills', null],
         'phr.patients.medication-fills.show' => [PhrPatientAccessEvent::VIEWED, 'medication-fills', 'fill'],
         'phr.patients.medication-transitions.index' => [PhrPatientAccessEvent::VIEWED, 'medication-transitions', null],

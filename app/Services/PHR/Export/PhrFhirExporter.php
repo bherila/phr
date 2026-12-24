@@ -20,6 +20,7 @@ use App\Models\PhrPortalMessage;
 use App\Models\PhrProcedure;
 use App\Services\PHR\Documents\PhrDocumentTextReader;
 use App\Services\PHR\Import\PhrFhirDocumentReferences;
+use App\Services\PHR\Labs\LabReading;
 use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrDocumentUploadLimits;
 use App\Support\PHR\PhrEncounterVocabulary;
@@ -174,23 +175,22 @@ class PhrFhirExporter
      */
     private function labObservationResource(PhrLabResult $lab): array
     {
+        $quantity = $this->labQuantity($lab);
+
         return [
             'resourceType' => 'Observation',
             'id' => 'phr-lab-'.$lab->id,
             'encounter' => $this->encounterReference('lab-result', (int) $lab->id),
             'status' => $lab->result_status ?: 'final',
             'category' => [$this->coding('http://terminology.hl7.org/CodeSystem/observation-category', 'laboratory', 'Laboratory')],
-            'code' => $this->textCode($lab->analyte ?? $lab->test_name ?? 'Lab result'),
+            'code' => $this->textCode($lab->analyte ?? $lab->test_name ?? 'Lab result', $lab->loinc_code, PhrClinicalNote::LOINC_SYSTEM),
             'subject' => $this->patientReference($lab->patient_id),
             // FHIR requires a zone on a time. One the source did not record goes out as its date.
             'effectiveDateTime' => $lab->timeZoneIsUnrecorded()
                 ? ($lab->result_datetime ?? $lab->collection_datetime)?->toDateString()
                 : $this->fhirDateTime($lab->result_datetime ?? $lab->collection_datetime),
-            'valueQuantity' => $lab->value_numeric !== null ? [
-                'value' => (float) $lab->value_numeric,
-                'unit' => $lab->unit,
-            ] : null,
-            'valueString' => $lab->value_numeric === null ? $lab->valueWithComparator() : null,
+            'valueQuantity' => $quantity,
+            'valueString' => $quantity === null ? $lab->valueWithComparator() : null,
             'interpretation' => $lab->abnormal_flag ? [$this->textCode($lab->abnormal_flag)] : null,
             'referenceRange' => ($lab->range_min !== null || $lab->range_max !== null || $lab->reference_range_text !== null) ? [[
                 'low' => $lab->range_min !== null ? ['value' => (float) $lab->range_min, 'unit' => $lab->range_unit ?? $lab->unit] : null,
@@ -198,6 +198,27 @@ class PhrFhirExporter
                 'text' => $lab->reference_range_text ?? $this->singleBoundText($lab),
             ]] : null,
         ];
+    }
+
+    /**
+     * A measurement, or a limit with its comparator ("<5 mg/L"), so that a reader keeps its
+     * number and unit apart. A limit whose text says anything more goes out as that text.
+     *
+     * @return array{value: float, comparator?: string, unit: string|null}|null
+     */
+    private function labQuantity(PhrLabResult $lab): ?array
+    {
+        [$number, $comparator] = LabReading::number($lab);
+        if ($number !== null && in_array($comparator, ['<', '<=', '>=', '>'], true)) {
+            $rest = trim((string) preg_replace('/^[<>≤≥=\s]*[\d.,]*\d(?:e[+-]?\d+)?/iu', '', trim((string) $lab->value)));
+            if ($lab->unit !== null && ($rest === '' || $rest === $lab->unit)) {
+                return ['value' => $number, 'comparator' => $comparator, 'unit' => $lab->unit];
+            }
+
+            return null;
+        }
+
+        return $lab->value_numeric === null ? null : ['value' => (float) $lab->value_numeric, 'unit' => $lab->unit];
     }
 
     /**
