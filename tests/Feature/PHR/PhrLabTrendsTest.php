@@ -112,6 +112,10 @@ final class PhrLabTrendsTest extends TestCase
         yield 'a limit with its unit and no number' => ['> 60 mL/min/1.73', null, 60.0, '>'];
         yield 'a limit in words' => ['> or = 60', 60.0, 60.0, '>='];
         yield 'a limit in a sign' => ['≥1,200', null, 1200.0, '>='];
+        yield 'a limit in scientific notation' => ['<1.0E+01 IU/mL', null, 10.0, '<'];
+        yield 'a small limit in scientific notation' => ['<=1.2e-3', null, 0.0012, '<='];
+        yield 'a limit whose unit starts with E' => ['<5E3/uL', null, 5.0, '<'];
+        yield 'a number past what can be held' => ['1e999', null, null, null];
         yield 'thousands' => ['1,234', null, 1234.0, null];
         yield 'a decimal comma an import misread' => ['5,4', 54.0, null, null];
         yield 'a decimal comma beside its number' => ['5,4', 5.4, 5.4, null];
@@ -323,6 +327,17 @@ final class PhrLabTrendsTest extends TestCase
         $this->assertSame(['<5 mg/L', null], [$lab->value, $lab->value_numeric]);
         $point = $this->trend('crp')['points'][0];
         $this->assertEquals([5, '<'], [$point['value'], $point['comparator']]);
+
+        // It goes out as a limit in its unit, and reads back as the same result.
+        $lab->update(['review_status' => 'confirmed']);
+        $this->lab(['analyte' => 'Ferritin', 'value' => '<5 (diluted sample)', 'unit' => 'ng/mL']);
+        $export = json_decode(app(PhrFhirExporter::class)->bundleJson(app(PhrExportDataService::class)->load($this->patient)), true, flags: JSON_THROW_ON_ERROR);
+        $stated = array_column(array_filter(array_column($export['entry'], 'resource'), static fn (array $resource): bool => $resource['resourceType'] === 'Observation'), null, 'id');
+        $this->assertEquals(['value' => 5, 'comparator' => '<', 'unit' => 'mg/L'], $stated["phr-lab-{$lab->id}"]['valueQuantity']);
+        $this->assertContains('<5 (diluted sample)', array_column($stated, 'valueString'));
+        $copy = $this->patientOf($this->owner);
+        app(PhrFhirImporter::class)->importBundle($export, $copy, $this->owner->id);
+        $this->assertSame(['value' => '<5 mg/L', 'unit' => 'mg/L'], PhrLabResult::query()->where(['patient_id' => $copy->id, 'analyte' => 'CRP'])->sole()->only(['value', 'unit']));
     }
 
     public function test_an_agent_reads_the_same_trends_over_rest_and_mcp(): void

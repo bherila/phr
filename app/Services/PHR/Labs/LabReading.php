@@ -111,15 +111,17 @@ final readonly class LabReading
      *
      * @return array{0: float|null, 1: string|null}
      */
-    private static function number(PhrLabResult $result): array
+    public static function number(PhrLabResult $result): array
     {
         $text = trim((string) $result->value);
         $stated = null;
         if (preg_match('/^(<|>|≤|≥)\s*(=|or\s*=|or\s+equal\s+to)?\s*(?=[\d.])/u', $text, $parts) === 1) {
             $stated = strtr($parts[1], ['≤' => '<=', '≥' => '>=']);
             $stated .= isset($parts[2]) && strlen($stated) === 1 ? '=' : '';
-            // The number the limit is, up to its unit.
-            $text = (string) preg_replace('/(?<=\d)(?:\s.*|[^\d.,\s].*)$/us', '', substr($text, strlen($parts[0])));
+            // The number the limit is, up to its unit. "1.0E+01" is all number; the "E3" of a
+            // "5E3/uL" is the unit's.
+            $text = substr($text, strlen($parts[0]));
+            $text = preg_match('/^[\d.,]*\d(?:e(?:[+-]\d+|\d+(?![\w\/])))?/i', $text, $literal) === 1 ? $literal[0] : $text;
         }
         $read = self::decimal(ValueCoercion::numeric($text));
         $number = self::decimal($result->value_numeric);
@@ -134,6 +136,6 @@ final readonly class LabReading
 
     private static function decimal(?string $value): ?float
     {
-        return $value !== null && is_numeric($value) ? (float) $value : null;
+        return $value !== null && is_numeric($value) && is_finite((float) $value) ? (float) $value : null;
     }
 }

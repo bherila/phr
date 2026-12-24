@@ -58,7 +58,8 @@ Observation) that lists it; a result imported before that keeps the name it has.
   waiting for review are included and marked.
 - A reading is dated by collection, or by result time where collection is unknown.
 - "<5" is a limit, not a measurement: it is drawn as an open circle and never compared, and the
-  result after it has no arrow. A FHIR value's `comparator` is kept in the value's text.
+  result after it has no arrow. A FHIR value's `comparator` is kept in the value's
+  text, and an export states it again with the number and unit.
 - A comma is read only where it groups thousands. "5,4" is listed as not a number, never as 54.
 - A result with no unit, an unknown unit, words or no date is listed beside the chart with the
   reason. The one exception is a test that has no unit, such as an INR.
