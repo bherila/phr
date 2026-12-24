@@ -16,6 +16,7 @@ import { recordReviewDecision } from '@/phr/clinical/reviewDecision'
 import { reviewStatusBadge } from '@/phr/clinical/ui'
 import { formatLabReferenceRange, formatLabValue, isNumericLabValue } from '@/phr/labs/formatLabResult'
 import { flagClass } from '@/phr/labs/labTrendFormat'
+import { reviewStateChanged } from '@/phr/review/reviewSummary'
 import { errorMessage, fetchPhrDetail } from '@/phr/shared'
 import type { PhrDetailPageProps } from '@/phr/shell/phrPages'
 import { PhrRecordNotFound } from '@/phr/shell/PhrRecordNotFound'
@@ -156,6 +157,7 @@ export default function LabPanelDetail({ patientId, recordId, onDrill }: PhrDeta
     try {
       await fetchWrapper.patch(endpoint, { loinc_code: code })
       recordChanged({ resource: 'lab-results', patientId, recordId: id, origin: 'detail' })
+      void reviewStateChanged(patientId)
       await load()
     } catch (caught) {
       setError(errorMessage(caught))
