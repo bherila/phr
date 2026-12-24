@@ -131,6 +131,8 @@ final class PhrNativeLifecycleCompatibility
             // When its content was last edited (#476); see legacyValue().
             'edited_at',
         ],
+        // How contested a Sinus Sentinel detection was (sinus-sentinel#26); older events never said.
+        'phr_respiratory_events' => ['runner_up_class', 'runner_up_score', 'decision_margin', 'win_source'],
     ];
 
     /**

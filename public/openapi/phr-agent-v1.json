@@ -19513,6 +19513,10 @@
                     "peak_dbfs",
                     "mean_dbfs",
                     "noise_floor_dbfs",
+                    "runner_up_class",
+                    "runner_up_score",
+                    "decision_margin",
+                    "win_source",
                     "source",
                     "device_id",
                     "model_version",
@@ -19575,6 +19579,51 @@
                             "number",
                             "null"
                         ]
+                    },
+                    "runner_up_class": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "cough",
+                            "throat_clearing",
+                            "sniffle",
+                            "sneeze",
+                            "nose_blow",
+                            "hawk",
+                            "snort_suck",
+                            "speech",
+                            "breathing",
+                            null
+                        ],
+                        "description": "The strongest alternative the device's classifier scored in the window that decided the event: another event type, or speech or breathing. Null when none was scored, or on events recorded before devices reported it."
+                    },
+                    "runner_up_score": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "description": "The alternative's score: a class score for a native one, a similarity (which may be negative) for a taught one."
+                    },
+                    "decision_margin": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "description": "confidence minus runner_up_score, when both are on the same scale; null when they are not comparable. Negative when a stronger-scoring alternative was held back by a guard."
+                    },
+                    "win_source": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "native",
+                            "prototype",
+                            null
+                        ],
+                        "description": "The scale the event won on: native (the pretrained classifier's class scores) or prototype (similarity to the person's taught examples)."
                     },
                     "source": {
                         "type": [
@@ -19825,6 +19874,51 @@
                         ],
                         "minimum": -120,
                         "maximum": 20
+                    },
+                    "runner_up_class": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "cough",
+                            "throat_clearing",
+                            "sniffle",
+                            "sneeze",
+                            "nose_blow",
+                            "hawk",
+                            "snort_suck",
+                            "speech",
+                            "breathing",
+                            null
+                        ]
+                    },
+                    "runner_up_score": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "minimum": -1,
+                        "maximum": 1
+                    },
+                    "decision_margin": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "minimum": -2,
+                        "maximum": 2
+                    },
+                    "win_source": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "native",
+                            "prototype",
+                            null
+                        ]
                     },
                     "source": {
                         "type": [

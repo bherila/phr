@@ -68,6 +68,8 @@ final class PhrNativeTableCompatibility
         'medication_transitions' => ['phr_medication_transitions'],
         // What connected apps changed, record by record (#468).
         'agent_record_changes' => ['phr_agent_record_changes'],
+        // What the person said about each Sinus Sentinel detection (sinus-sentinel#21).
+        'sinus_event_feedback' => ['phr_sinus_event_feedback'],
     ];
 
     /**

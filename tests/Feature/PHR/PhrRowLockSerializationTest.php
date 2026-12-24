@@ -12,6 +12,8 @@ use App\Models\PhrNativeRestoreAttempt;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\PhrReminderState;
+use App\Models\PhrRespiratoryEvent;
+use App\Models\PhrSinusEventFeedback;
 use App\Models\User;
 use App\Services\PHR\Documents\PhrDocumentRelations;
 use App\Services\PHR\Import\PhrImportModelUpserter;
@@ -20,6 +22,8 @@ use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
 use App\Services\PHR\Records\PhrDeletedRecordPurger;
 use App\Services\PHR\Reminders\PhrReminderService;
+use App\Services\PHR\Respiratory\PhrRespiratoryEventService;
+use App\Services\PHR\Respiratory\PhrSinusEventFeedbackService;
 use App\Services\PHR\Review\ClinicalReviewDecisions;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\PHR\PhrReviewStatus;
@@ -334,6 +338,47 @@ final class PhrRowLockSerializationTest extends TestCase
     private static function checksLaterFills(): \Closure
     {
         return static fn (string $sql): bool => preg_match('/^select exists\(select \* from "phr_medication_fills" where /', $sql) === 1;
+    }
+
+    /**
+     * Two devices' first documents for one event have no feedback row to lock, so the event's
+     * row is what makes the second wait, and so does a legacy flag (sinus-sentinel#21). Each
+     * then decides against the document the first one committed.
+     */
+    public function test_the_first_feedback_on_an_event_holds_it_so_another_devices_and_a_legacy_flag_wait(): void
+    {
+        PhrRespiratoryEvent::query()->create([
+            'phr_patient_id' => $this->patient->id, 'client_event_uuid' => 'synthetic-event', 'event_type' => 'cough',
+            'occurred_at' => now(), 'tz_offset_min' => 0, 'burst_count' => 1,
+        ]);
+        $feedback = fn (string $device, string $state): array => app(PhrSinusEventFeedbackService::class)->applyBatch($this->patient->id, [[
+            'source_event_uuid' => 'synthetic-event', 'state' => $state, 'actor_device_id' => $device,
+            'feedback_updated_at' => now()->subMinute()->startOfSecond()->utc()->format(PhrSinusEventFeedback::TIMESTAMP_FORMAT),
+        ]])[0];
+        $flag = fn (): array => app(PhrRespiratoryEventService::class)->flagBatch($this->patient->id, [
+            ['uuid' => 'synthetic-event', 'false_positive' => false, 'corrected_to' => 'sneeze'],
+        ]);
+        $this->travelTo(now()->startOfSecond());
+
+        $otherDevice = $legacyFlag = null;
+        $pause = $this->pauseAfter(self::reads('phr_respiratory_events'), function () use ($feedback, $flag, &$otherDevice, &$legacyFlag): void {
+            $otherDevice = $this->runOnSecondConnection(fn (): array => $feedback('device-a', 'confirmed'));
+            $legacyFlag = $this->runOnSecondConnection($flag);
+        });
+
+        $this->assertSame('applied', $feedback('device-b', 'false_positive')['status']);
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($otherDevice, 'A second first document cannot pass the one that holds the event.');
+        $this->assertWaitedForLock($legacyFlag, 'A legacy flag cannot pass a document that holds the event.');
+
+        $retry = $this->runOnSecondConnection(fn (): array => $feedback('device-a', 'confirmed'));
+        $this->assertNull($retry->error);
+        $this->assertSame(['stale', 'false_positive'], [$retry->result['status'], $retry->result['document']['state']]);
+        $this->assertNull($this->runOnSecondConnection($flag)->error);
+        $stored = PhrSinusEventFeedback::query()->sole();
+        $this->assertSame(['corrected', 'sneeze', 2], [$stored->state, $stored->target_class, $stored->server_revision]);
+        $this->assertSame('sneeze', PhrRespiratoryEvent::query()->sole()->corrected_to_event_type);
     }
 
     /**

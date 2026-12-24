@@ -23,6 +23,10 @@ use Illuminate\Support\Carbon;
  * @property float|null $peak_dbfs
  * @property float|null $mean_dbfs
  * @property float|null $noise_floor_dbfs
+ * @property string|null $runner_up_class
+ * @property float|null $runner_up_score
+ * @property float|null $decision_margin
+ * @property string|null $win_source
  * @property string|null $source
  * @property string|null $device_id
  * @property string|null $model_version
@@ -66,6 +70,22 @@ class PhrRespiratoryEvent extends Model
         'mobile-android',
     ];
 
+    /**
+     * What may stand second to a detection: another event class, or one of the
+     * two background sounds the classifier weighs against them.
+     *
+     * @var list<string>
+     */
+    public const RUNNER_UP_CLASSES = [...self::EVENT_TYPES, 'speech', 'breathing'];
+
+    /**
+     * The score scale a detection won on: the pretrained classifier's own class
+     * scores, or similarity to the person's taught examples.
+     *
+     * @var list<string>
+     */
+    public const WIN_SOURCES = ['native', 'prototype'];
+
     protected $table = 'phr_respiratory_events';
 
     protected $fillable = [
@@ -80,6 +100,10 @@ class PhrRespiratoryEvent extends Model
         'peak_dbfs',
         'mean_dbfs',
         'noise_floor_dbfs',
+        'runner_up_class',
+        'runner_up_score',
+        'decision_margin',
+        'win_source',
         'source',
         'device_id',
         'model_version',
@@ -103,6 +127,8 @@ class PhrRespiratoryEvent extends Model
             'peak_dbfs' => 'float',
             'mean_dbfs' => 'float',
             'noise_floor_dbfs' => 'float',
+            'runner_up_score' => 'float',
+            'decision_margin' => 'float',
             'false_positive_at' => 'datetime',
             'corrected_at' => 'datetime',
         ];

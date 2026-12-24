@@ -31,7 +31,9 @@ used through the browser, a versioned OAuth API, or an MCP client.
   encounters, medication changes, labs, vitals, procedures and attached notes, with
   records still pending review marked) on the visit's page, as a PDF, and to agents
   as `office_visits.summary`.
-- Accepts respiratory event data from Sinus Sentinel and other authorized clients.
+- Accepts respiratory event data from Sinus Sentinel and other authorized clients, and reconciles
+  what the person said about each detection across their devices
+  ([event feedback contract](docs/sinus-event-feedback.md)).
 - Supports patient sharing with explicit access levels and patient-scoped
   authorization.
 
@@ -704,6 +706,7 @@ use synthetic data.
 - [Delegated access operations](docs/delegated-access.md)
 - [Patient authorization capability matrix and call-site inventory](docs/patient-authorization-inventory.md)
 - [Native backup format](docs/phr-native-v1.md)
+- [Sinus Sentinel event feedback contract](docs/sinus-event-feedback.md)
 - [Where PHR keeps files: the storage setting, and moving between local and S3-compatible](docs/storage.md)
 - [Interface shell: layout, sidebar, URLs](docs/ui-shell.md)
 - [Keyboard navigation](docs/keyboard-navigation.md)

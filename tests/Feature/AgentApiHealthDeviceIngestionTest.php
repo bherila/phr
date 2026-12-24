@@ -230,6 +230,10 @@ final class AgentApiHealthDeviceIngestionTest extends TestCase
                 'occurred_at' => '2026-08-16T08:00:00Z',
                 'tz_offset_min' => -240,
                 'confidence' => 0.9,
+                'runner_up_class' => 'sniffle',
+                'runner_up_score' => 0.75,
+                'decision_margin' => 0.15,
+                'win_source' => 'native',
                 'source' => 'desktop-mac',
                 'device_id' => 'synthetic-device',
             ],
@@ -267,7 +271,11 @@ final class AgentApiHealthDeviceIngestionTest extends TestCase
         $this->getJson("/api/v1/patients/{$patient->id}/respiratory-events?event_type=cough")
             ->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.client_event_uuid', 'synthetic-event-1');
+            ->assertJsonPath('data.0.client_event_uuid', 'synthetic-event-1')
+            ->assertJsonPath('data.0.runner_up_class', 'sniffle')
+            ->assertJsonPath('data.0.runner_up_score', 0.75)
+            ->assertJsonPath('data.0.decision_margin', 0.15)
+            ->assertJsonPath('data.0.win_source', 'native');
         PhrRespiratoryEvent::query()->sole()->update(['false_positive_at' => now()]);
         $this->getJson("/api/v1/patients/{$patient->id}/respiratory-events?include_false_positives=false")
             ->assertOk()
@@ -382,6 +390,11 @@ final class AgentApiHealthDeviceIngestionTest extends TestCase
             PhrRespiratoryEvent::EVENT_TYPES,
             $contract['components']['schemas']['RespiratoryEventType']['enum'],
         );
+        foreach (['runner_up_class' => PhrRespiratoryEvent::RUNNER_UP_CLASSES, 'win_source' => PhrRespiratoryEvent::WIN_SOURCES] as $field => $values) {
+            foreach (['RespiratoryEvent', 'RespiratoryEventInput'] as $schema) {
+                $this->assertSame([...$values, null], $contract['components']['schemas'][$schema]['properties'][$field]['enum']);
+            }
+        }
         $this->assertSame(
             PhrRespiratoryEvent::SOURCES,
             array_values(array_filter(

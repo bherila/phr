@@ -20,7 +20,9 @@ use App\Models\PhrOfficeVisit;
 use App\Models\PhrOfficeVisitParticipant;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
+use App\Models\PhrRespiratoryEvent;
 use App\Models\PhrSinusEnrollment;
+use App\Models\PhrSinusEventFeedback;
 use App\Models\User;
 use App\Services\PHR\Encounters\PhrEncounterLinks;
 use App\Services\PHR\Encounters\PhrEpisodeLinks;
@@ -1357,6 +1359,7 @@ final class PhrNativeRestoreTest extends TestCase
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'],
+            ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'],
         ]);
         DB::table('phr_patients')->where('id', $patient->id)->delete();
 
@@ -1402,6 +1405,7 @@ final class PhrNativeRestoreTest extends TestCase
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'],
+            ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'],
         ]);
         $this->mutateTableRecords($archivePath, 'phr_immunizations', static function (array $record): array {
             foreach (PhrNativeLifecycleCompatibility::TABLE_COLUMNS['phr_immunizations'] as $column) {
@@ -1431,6 +1435,85 @@ final class PhrNativeRestoreTest extends TestCase
         }
         $this->assertSame(1, DB::table('phr_ehi_packages')->where('patient_id', $attempt->target_patient_root_id)->count());
         $this->assertSame(0, DB::table('phr_ehi_proposals')->count());
+        @unlink($archivePath);
+    }
+
+    public function test_an_archive_written_before_decision_uncertainty_still_restores(): void
+    {
+        $owner = User::factory()->create(['user_role' => 'user']);
+        $patient = $this->patientWithOwnerGrant((int) $owner->id);
+        $event = [
+            'phr_patient_id' => $patient->id,
+            'event_type' => 'cough',
+            'occurred_at' => now(),
+            'tz_offset_min' => 0,
+            'confidence' => 0.5,
+            'burst_count' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+        DB::table('phr_respiratory_events')->insert([...$event, 'client_event_uuid' => 'synthetic-older-event']);
+        $columns = PhrNativeLifecycleCompatibility::TABLE_COLUMNS['phr_respiratory_events'];
+
+        $archivePath = $this->archiveCopy($patient, (int) $owner->id);
+        $this->mutateTableRecords($archivePath, 'phr_respiratory_events', static function (array $record) use ($columns): array {
+            foreach ($columns as $column) {
+                unset($record['attributes'][$column]);
+            }
+
+            return $record;
+        });
+
+        // Unchanged since the backup: the older record is recognised, not a conflict.
+        $unchanged = $this->readyAttempt($archivePath, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $unchanged->status, (string) $unchanged->failure_category);
+        $this->assertSame(1, $unchanged->plan_counts_json['tables']['phr_respiratory_events']['skip']);
+
+        DB::table('phr_patients')->where('id', $patient->id)->delete();
+        $attempt = $this->readyAttempt($archivePath, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
+        app(PhrNativeRestoreService::class)->apply($attempt->refresh());
+
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_COMPLETED, $attempt->refresh()->status);
+        $restored = DB::table('phr_respiratory_events')->where('phr_patient_id', $attempt->target_patient_root_id)->sole();
+        $this->assertSame('synthetic-older-event', $restored->client_event_uuid);
+        foreach ($columns as $column) {
+            $this->assertNull($restored->{$column});
+        }
+        @unlink($archivePath);
+    }
+
+    public function test_an_archive_carries_decision_uncertainty(): void
+    {
+        $owner = User::factory()->create(['user_role' => 'user']);
+        $patient = $this->patientWithOwnerGrant((int) $owner->id);
+        DB::table('phr_respiratory_events')->insert([
+            'phr_patient_id' => $patient->id,
+            'client_event_uuid' => 'synthetic-contested-event',
+            'event_type' => 'cough',
+            'occurred_at' => now(),
+            'tz_offset_min' => 0,
+            'confidence' => 0.5,
+            'burst_count' => 1,
+            'runner_up_class' => 'sniffle',
+            'runner_up_score' => 0.25,
+            'decision_margin' => 0.25,
+            'win_source' => 'native',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $archivePath = $this->archiveCopy($patient, (int) $owner->id);
+
+        DB::table('phr_patients')->where('id', $patient->id)->delete();
+        $attempt = $this->readyAttempt($archivePath, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
+        app(PhrNativeRestoreService::class)->apply($attempt->refresh());
+
+        $restored = DB::table('phr_respiratory_events')->where('phr_patient_id', $attempt->refresh()->target_patient_root_id)->sole();
+        $this->assertSame('sniffle', $restored->runner_up_class);
+        $this->assertSame(0.25, (float) $restored->runner_up_score);
+        $this->assertSame(0.25, (float) $restored->decision_margin);
+        $this->assertSame('native', $restored->win_source);
         @unlink($archivePath);
     }
 
@@ -1601,7 +1684,7 @@ final class PhrNativeRestoreTest extends TestCase
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
         // An archive from before the link tables also predates every later generation.
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']]);
 
         // The lab moved to a visit made after the backup: restoring the archived link would
         // put it on two encounters, so it is a conflict.
@@ -1654,7 +1737,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $archive = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $attempt = $this->readyAttempt($archive, (int) $owner->id);
@@ -1706,7 +1789,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $attempt = $this->readyAttempt($current, (int) $owner->id);
@@ -1761,7 +1844,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes']);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $attempt = $this->readyAttempt($current, (int) $owner->id);
@@ -1788,6 +1871,45 @@ final class PhrNativeRestoreTest extends TestCase
         @unlink($older);
     }
 
+    public function test_sinus_event_feedback_survives_a_round_trip_and_an_older_archive_restores_with_none(): void
+    {
+        $owner = User::factory()->create(['user_role' => 'user']);
+        $patient = $this->patientWithOwnerGrant((int) $owner->id);
+        $event = PhrRespiratoryEvent::query()->create([
+            'phr_patient_id' => $patient->id, 'client_event_uuid' => 'synthetic-event', 'event_type' => 'cough',
+            'occurred_at' => now(), 'tz_offset_min' => 0, 'burst_count' => 1,
+        ]);
+        $document = [
+            'state' => 'corrected', 'target_class' => 'sneeze', 'embedding' => pack('g*', 0.25, -0.5), 'embedding_dim' => 2,
+            'model_version' => 'synthetic@1', 'peak_dbfs' => -14.5, 'capture_device_id' => 'device-a', 'actor_device_id' => 'device-b',
+            'feedback_updated_at' => '2026-07-01T09:00:00.123456Z', 'server_revision' => 3,
+        ];
+        PhrSinusEventFeedback::query()->create([...$document, 'phr_patient_id' => $patient->id, 'respiratory_event_id' => $event->id]);
+
+        $current = $this->archiveCopy($patient, (int) $owner->id);
+        $older = $this->archiveCopy($patient, (int) $owner->id);
+        $this->removeTables($older, PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']);
+
+        DB::table('phr_patients')->where('id', $patient->id)->delete();
+        $attempt = $this->readyAttempt($current, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
+        app(PhrNativeRestoreService::class)->apply($attempt->refresh(), (int) $owner->id);
+        $restored = PhrSinusEventFeedback::query()->sole();
+        $this->assertEquals($document, $restored->only(array_keys($document)));
+        $this->assertSame('synthetic-event', $restored->respiratoryEvent->client_event_uuid);
+        $this->assertSame([], $this->foreignKeyViolations());
+
+        // An archive written before the table restores the event without feedback.
+        DB::table('phr_patients')->where('id', (int) $attempt->refresh()->target_patient_root_id)->delete();
+        $olderAttempt = $this->readyAttempt($older, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $olderAttempt->status, (string) $olderAttempt->failure_category);
+        app(PhrNativeRestoreService::class)->apply($olderAttempt->refresh(), (int) $owner->id);
+        $this->assertSame(1, PhrRespiratoryEvent::query()->count());
+        $this->assertSame(0, PhrSinusEventFeedback::query()->count());
+        @unlink($current);
+        @unlink($older);
+    }
+
     public function test_a_visits_care_team_survives_a_round_trip_and_an_archive_written_before_it_restores_with_none(): void
     {
         $owner = User::factory()->create(['user_role' => 'user']);
@@ -1807,7 +1929,7 @@ final class PhrNativeRestoreTest extends TestCase
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
         // An archive downloaded before #412 has neither the table nor the visit's digest of it.
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']]);
         $this->mutateTableRecords($older, 'phr_office_visits', static function (array $record): array {
             unset($record['attributes']['participants_digest']);
 
@@ -1970,6 +2092,7 @@ final class PhrNativeRestoreTest extends TestCase
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'],
+            ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'],
         ]);
         DB::table('phr_patients')->where('id', $patient->id)->delete();
 
@@ -2065,7 +2188,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_fill_evidence'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['eob_corrections'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_fill_evidence'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['eob_corrections'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']]);
         // An EOB archived before it had a review status has no such attribute, and was confirmed.
         $this->mutateTableRecords($older, 'phr_eobs', static function (array $record): array {
             unset($record['attributes']['review_status'], $record['attributes']['lines_digest']);
@@ -2164,7 +2287,7 @@ final class PhrNativeRestoreTest extends TestCase
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
         // An archive written before #409: no relation table, no note columns.
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']]);
         $this->mutateTableRecords($older, 'phr_documents', static function (array $record): array {
             foreach (['loinc_code', 'source_type_label', 'author_name', 'author_role', 'cosigner_name', 'authored_at', 'signed_at', 'doc_status', 'patient_signature_status', 'patient_signed_at'] as $column) {
                 unset($record['attributes'][$column]);

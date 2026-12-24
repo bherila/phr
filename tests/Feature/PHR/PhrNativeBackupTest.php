@@ -836,13 +836,24 @@ class PhrNativeBackupTest extends TestCase
             'created_at' => $now,
             'updated_at' => $now,
         ]);
-        DB::table('phr_respiratory_events')->insert([
+        $respiratoryEventId = DB::table('phr_respiratory_events')->insertGetId([
             'phr_patient_id' => $patient->id,
             'client_event_uuid' => 'synthetic-event-uuid',
             'event_type' => 'cough',
             'occurred_at' => $now,
             'tz_offset_min' => 0,
             'burst_count' => 1,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('phr_sinus_event_feedback')->insert([
+            'phr_patient_id' => $patient->id,
+            'respiratory_event_id' => $respiratoryEventId,
+            'state' => 'corrected',
+            'target_class' => 'sneeze',
+            'actor_device_id' => 'synthetic-device',
+            'feedback_updated_at' => '2026-07-01T09:00:00.123456Z',
+            'server_revision' => 1,
             'created_at' => $now,
             'updated_at' => $now,
         ]);

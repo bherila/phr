@@ -168,7 +168,9 @@ table set to equal the catalog, except that a table generation added after v1 sh
 preservation tables, then `ehi_evidence`, the seven evidence and review tables, and later
 ones through `encounter_links`, the five encounter link tables, `visit_participants`, a
 visit's care team, `document_relations`, the document addendum links of #409,
-`episodes`, the episode and episode-encounter tables, and `medication_transitions`) may be
+`episodes`, the episode and episode-encounter tables, `medication_transitions`,
+`agent_record_changes`, and `sinus_event_feedback`, what the person said about each Sinus
+Sentinel detection) may be
 wholly absent, in which case it reads as empty. Generations are ordered: an archive may
 lack a generation only if it also lacks every later one, so pre-EHI and M1-era archives
 restore. Part of a generation, a later generation without an earlier one, a missing
@@ -181,7 +183,8 @@ status and lines digest on `phr_eobs`, the review status on `phr_documents` (an 
 provenance and LOINC code columns on `phr_lab_results`, the EHI encounter context and coded encounter
 columns (class, state, location, admit source, discharge disposition) and the care
 team digest on `phr_office_visits`, the medication setting and order columns (category, as-needed,
-brand name, rate, order times, review flags) and when its content was last edited (`edited_at`, #476) on `phr_medications`, and the source-ID
+brand name, rate, order times, review flags) and when its content was last edited (`edited_at`, #476) on `phr_medications`, the four decision-uncertainty columns
+(sinus-sentinel#26) on `phr_respiratory_events`, and the source-ID
 bridge columns on `phr_ehi_record_links`). An older medication's `category` is not read
 as null but as the migration that added it set the row: `community` for one a person
 entered, a prescription fill created or a C-CDA import still stands by, else unknown

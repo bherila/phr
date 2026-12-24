@@ -73,6 +73,7 @@ use App\Http\Controllers\PHR\RecordHistoryController as PHRRecordHistoryControll
 use App\Http\Controllers\PHR\ReminderController as PHRReminderController;
 use App\Http\Controllers\PHR\RespiratoryEventController as PHRRespiratoryEventController;
 use App\Http\Controllers\PHR\SinusEnrollmentController as PHRSinusEnrollmentController;
+use App\Http\Controllers\PHR\SinusEventFeedbackController as PHRSinusEventFeedbackController;
 use App\Http\Controllers\PHR\SinusSettingsController as PHRSinusSettingsController;
 use App\Http\Controllers\PHR\StorageSettingsController;
 use App\Http\Controllers\PHR\VitalController as PHRVitalController;
@@ -713,7 +714,7 @@ Route::middleware(['web', AuthenticateWebOrMcpRequest::class])
         Route::post('/patients/{patient}/respiratory-events/flag-batch', [PHRRespiratoryEventController::class, 'flagBatch'])->whereNumber('patient')->name('flag-batch.store');
     });
 
-// PHR Sinus Sentinel settings + Teach-mode enrollments (same device auth as the
+// PHR Sinus Sentinel settings, Teach-mode enrollments + event feedback (same device auth as the
 // respiratory-events group above). A sibling group rather than an extension of
 // it: a group `name()` prefix is a literal prepend, so folding these in would
 // rename the four shipped respiratory-event routes.
@@ -726,4 +727,6 @@ Route::middleware(['web', AuthenticateWebOrMcpRequest::class])
         Route::get('/patients/{patient}/sinus-enrollments', [PHRSinusEnrollmentController::class, 'index'])->whereNumber('patient')->name('enrollments.index');
         Route::post('/patients/{patient}/sinus-enrollments/batch', [PHRSinusEnrollmentController::class, 'batch'])->whereNumber('patient')->name('enrollments.batch.store');
         Route::delete('/patients/{patient}/sinus-enrollments/batch', [PHRSinusEnrollmentController::class, 'deleteBatch'])->whereNumber('patient')->name('enrollments.batch.destroy');
+        Route::get('/patients/{patient}/sinus-event-feedback', [PHRSinusEventFeedbackController::class, 'index'])->whereNumber('patient')->name('event-feedback.index');
+        Route::put('/patients/{patient}/sinus-event-feedback/batch', [PHRSinusEventFeedbackController::class, 'batch'])->whereNumber('patient')->name('event-feedback.batch.update');
     });
