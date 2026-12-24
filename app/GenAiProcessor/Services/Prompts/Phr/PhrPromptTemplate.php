@@ -171,6 +171,7 @@ Use this exact top-level shape:
         "record_key": "stable unique key",
         "test_name": "panel name",
         "analyte": "required analyte name",
+        "loinc_code": "LOINC code, only if printed",
         "value": "raw value as printed",
         "value_numeric": 0.0,
         "unit": "unit",
@@ -291,6 +292,7 @@ PROMPT;
             'phr_lab_result' => <<<'SCHEMA'
     "test_name": "panel name",
     "analyte": "required analyte name",
+    "loinc_code": "LOINC code, only if printed",
     "value": "raw value as printed",
     "value_numeric": 0.0,
     "unit": "unit",

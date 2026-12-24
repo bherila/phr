@@ -347,6 +347,18 @@
             "clinical:delete"
         ]
     },
+    "lab_trends.list": {
+        "available": true,
+        "scope": "clinical:read"
+    },
+    "lab_trends.get": {
+        "available": true,
+        "scope": "clinical:read"
+    },
+    "lab_panels.get": {
+        "available": true,
+        "scope": "clinical:read"
+    },
     "reminders.list": {
         "available": true,
         "scope": "clinical:read"

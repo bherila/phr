@@ -14,6 +14,7 @@ use App\Models\PhrPatient;
 use App\Models\PhrPatientVital;
 use App\Models\PhrPortalMessage;
 use App\Models\PhrProcedure;
+use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrEncounterVocabulary;
 use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrVisitParticipants;
@@ -110,6 +111,7 @@ class PhrRecordAttributeMapper
                 'ordering_provider' => ValueCoercion::string($record['ordering_provider'] ?? null),
                 'resulting_lab' => ValueCoercion::string($record['resulting_lab'] ?? $record['lab'] ?? null),
                 'analyte' => ValueCoercion::requiredString($record['analyte'] ?? $record['name'] ?? $record['test_name'] ?? null),
+                'loinc_code' => PhrClinicalNote::loinc($record['loinc_code'] ?? null),
                 'value' => ValueCoercion::string($record['value'] ?? $record['raw_value'] ?? $record['result'] ?? null),
                 'value_numeric' => ValueCoercion::numeric($record['value_numeric'] ?? $record['numeric_value'] ?? $record['value'] ?? null),
                 'unit' => ValueCoercion::string($record['unit'] ?? null),

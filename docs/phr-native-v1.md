@@ -177,8 +177,8 @@ original v1 table, or an unknown table still fails closed as `invalid_archive`.
 Columns follow the same idea. A record may lack `deleted_at`/`retracted_at`/`deletion_id`, and the
 nullable columns listed per table in `PhrNativeLifecycleCompatibility::TABLE_COLUMNS`
 (today the six EHI immunization provenance columns on `phr_immunizations`, the review
-status and lines digest on `phr_eobs`, the review status on `phr_documents` (an older archive's EOBs and documents restore as `confirmed`, what they all were), the clinical note metadata columns on `phr_documents` (#409: LOINC code, source label, author, cosigner, written and signed times, docStatus, patient signature), the reference-bound inclusiveness and EHI lab
-provenance columns on `phr_lab_results`, the EHI encounter context and coded encounter
+status and lines digest on `phr_eobs`, the review status on `phr_documents` (an older archive's EOBs and documents restore as `confirmed`, what they all were), the clinical note metadata columns on `phr_documents` (#409: LOINC code, source label, author, cosigner, written and signed times, docStatus, patient signature), the reference-bound inclusiveness, EHI lab
+provenance and LOINC code columns on `phr_lab_results`, the EHI encounter context and coded encounter
 columns (class, state, location, admit source, discharge disposition) and the care
 team digest on `phr_office_visits`, the medication setting and order columns (category, as-needed,
 brand name, rate, order times, review flags) and when its content was last edited (`edited_at`, #476) on `phr_medications`, and the source-ID

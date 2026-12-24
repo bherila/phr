@@ -4327,6 +4327,82 @@
                 }
             }
         },
+        "/patients/{patient}/lab-panels/{panel}": {
+            "get": {
+                "operationId": "lab_panels.get",
+                "summary": "Read a CBC, BMP, CMP or lipid panel across dates",
+                "description": "Read-only. The panel's tests in report order, and its draws newest first: each draw is one moment with the result of each of the panel's tests measured then. Membership is by test, not by what was ordered, so a sodium drawn in a CMP is in the BMP too. Where one moment holds two different values for a test, the later record is shown and other_result_ids names the rest. limit counts draws; total_draws counts them all.",
+                "security": [
+                    {
+                        "oauth2": [
+                            "clinical:read"
+                        ]
+                    },
+                    {
+                        "apiToken": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PatientId"
+                    },
+                    {
+                        "name": "panel",
+                        "in": "path",
+                        "required": true,
+                        "description": "The panel.",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "cbc",
+                                "bmp",
+                                "cmp",
+                                "lipid"
+                            ]
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "description": "The most draws to return, newest first.",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 200,
+                            "default": 10
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The panel across dates",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LabPanelResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/InsufficientScope"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/InvalidRequest"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
         "/patients/{patient}/lab-results": {
             "put": {
                 "operationId": "lab_results.upsert",
@@ -4388,6 +4464,126 @@
                     },
                     "409": {
                         "$ref": "#/components/responses/Conflict"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/InvalidRequest"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
+        "/patients/{patient}/lab-trends/{test}": {
+            "get": {
+                "operationId": "lab_trends.get",
+                "summary": "Read one lab test over time, in one unit",
+                "description": "Read-only. The readings of one test, oldest first, dated by collection where it is known. value and the range are in the test's unit; converted says a value was converted, and source_value and source_unit are always what the lab reported. A comparator marks a bound such as \"<5\", which is not a measurement. The same measurement imported from two sources is one point naming both records in result_ids. not_comparable lists results of the test that have no place on the scale, with the reason: not_numeric, no_unit, other_unit or no_date. For a test PHR does not recognize, name one of its results by ID to read the results with the same name and unit. limit keeps the newest points; total_points counts them all.",
+                "security": [
+                    {
+                        "oauth2": [
+                            "clinical:read"
+                        ]
+                    },
+                    {
+                        "apiToken": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PatientId"
+                    },
+                    {
+                        "name": "test",
+                        "in": "path",
+                        "required": true,
+                        "description": "A test's key from lab_trends.list (\"sodium\"), or the ID of any of the patient's lab results.",
+                        "schema": {
+                            "type": "string",
+                            "pattern": "^([a-z][a-z0-9_]{0,63}|[0-9]{1,18})$"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "description": "The most points to return, newest kept.",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 200,
+                            "default": 100
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The test over time",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LabTrendResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/InsufficientScope"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
+                    },
+                    "422": {
+                        "$ref": "#/components/responses/InvalidRequest"
+                    },
+                    "429": {
+                        "$ref": "#/components/responses/RateLimited"
+                    }
+                }
+            }
+        },
+        "/patients/{patient}/lab-trends": {
+            "get": {
+                "operationId": "lab_trends.list",
+                "summary": "List the lab tests a patient has results for, the same test from every lab as one",
+                "description": "Read-only and computed from the record on every read. PHR recognizes common blood tests (the CBC, BMP, CMP and lipid panels, A1c, thyroid, iron, vitamins and others) by the LOINC code a result carries, else by the name and unit labs print. tests holds one entry per recognized test with its key, its unit, how many results it has and the latest; unmatched holds the names PHR does not recognize, grouped by exact name and unit. A result is left unmatched rather than guessed at when its name is ambiguous, its unit is not one the test is reported in, or its panel names another specimen such as urine. Rejected, retracted and canceled results are left out.",
+                "security": [
+                    {
+                        "oauth2": [
+                            "clinical:read"
+                        ]
+                    },
+                    {
+                        "apiToken": []
+                    }
+                ],
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/PatientId"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The patient's lab tests",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/LabTrendListResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "$ref": "#/components/responses/Unauthenticated"
+                    },
+                    "403": {
+                        "$ref": "#/components/responses/InsufficientScope"
+                    },
+                    "404": {
+                        "$ref": "#/components/responses/NotFound"
                     },
                     "422": {
                         "$ref": "#/components/responses/InvalidRequest"
@@ -14147,6 +14343,254 @@
                 },
                 "additionalProperties": false
             },
+            "LabPanelResponse": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "patient_id",
+                    "data"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "const": "lab_panel"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "data": {
+                        "type": "object",
+                        "required": [
+                            "key",
+                            "name",
+                            "title",
+                            "tests",
+                            "total_draws",
+                            "draws"
+                        ],
+                        "properties": {
+                            "key": {
+                                "type": "string"
+                            },
+                            "name": {
+                                "type": "string"
+                            },
+                            "title": {
+                                "type": "string"
+                            },
+                            "tests": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "key",
+                                        "name",
+                                        "unit"
+                                    ],
+                                    "properties": {
+                                        "key": {
+                                            "type": "string"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "unit": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                },
+                                "description": "The panel's tests measured in the draws returned, in report order."
+                            },
+                            "total_draws": {
+                                "type": "integer"
+                            },
+                            "draws": {
+                                "type": "array",
+                                "description": "Newest first.",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "at",
+                                        "results"
+                                    ],
+                                    "properties": {
+                                        "at": {
+                                            "type": "string"
+                                        },
+                                        "results": {
+                                            "type": "object",
+                                            "description": "Readings by test key.",
+                                            "additionalProperties": {
+                                                "type": "object",
+                                                "description": "One reading of a lab test.",
+                                                "required": [
+                                                    "result_id",
+                                                    "result_ids",
+                                                    "at",
+                                                    "date_only",
+                                                    "value",
+                                                    "comparator",
+                                                    "converted",
+                                                    "range_min",
+                                                    "range_max",
+                                                    "loinc_code",
+                                                    "source_name",
+                                                    "source_value",
+                                                    "source_unit",
+                                                    "source_range",
+                                                    "panel",
+                                                    "abnormal_flag",
+                                                    "resulting_lab",
+                                                    "review_status",
+                                                    "matched_by",
+                                                    "other_result_ids"
+                                                ],
+                                                "properties": {
+                                                    "result_id": {
+                                                        "type": "integer",
+                                                        "description": "The lab result this reading is."
+                                                    },
+                                                    "result_ids": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "integer"
+                                                        },
+                                                        "description": "Every lab result that records this same measurement, when it was imported from more than one source."
+                                                    },
+                                                    "at": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "description": "When the sample was collected, or resulted where collection is not known."
+                                                    },
+                                                    "date_only": {
+                                                        "type": "boolean",
+                                                        "description": "Whether the source gave only a date, so the time in at means nothing."
+                                                    },
+                                                    "value": {
+                                                        "type": [
+                                                            "number",
+                                                            "null"
+                                                        ],
+                                                        "description": "The value in the test's unit; null when it cannot be placed on that scale."
+                                                    },
+                                                    "comparator": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "description": "Set (\"<\", \">\", \"<=\", \">=\") when value is a bound the lab reported, not a measurement."
+                                                    },
+                                                    "converted": {
+                                                        "type": "boolean",
+                                                        "description": "Whether value was converted from the unit the lab reported."
+                                                    },
+                                                    "range_min": {
+                                                        "type": [
+                                                            "number",
+                                                            "null"
+                                                        ]
+                                                    },
+                                                    "range_max": {
+                                                        "type": [
+                                                            "number",
+                                                            "null"
+                                                        ]
+                                                    },
+                                                    "loinc_code": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "description": "The LOINC code the result carries."
+                                                    },
+                                                    "source_name": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "description": "What the lab called the test."
+                                                    },
+                                                    "source_value": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "description": "The value as the lab reported it."
+                                                    },
+                                                    "source_unit": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "description": "The unit the lab reported it in."
+                                                    },
+                                                    "source_range": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ]
+                                                    },
+                                                    "panel": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "description": "The panel or order the result was reported in."
+                                                    },
+                                                    "abnormal_flag": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ]
+                                                    },
+                                                    "resulting_lab": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ]
+                                                    },
+                                                    "review_status": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "pending_review",
+                                                            "confirmed"
+                                                        ]
+                                                    },
+                                                    "matched_by": {
+                                                        "type": [
+                                                            "string",
+                                                            "null"
+                                                        ],
+                                                        "enum": [
+                                                            "loinc",
+                                                            "name",
+                                                            null
+                                                        ],
+                                                        "description": "How PHR recognized the test: by its LOINC code or by its name and unit. Null when it does not recognize it."
+                                                    },
+                                                    "other_result_ids": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "integer"
+                                                        },
+                                                        "description": "Results of the same test and moment with a different value."
+                                                    }
+                                                },
+                                                "additionalProperties": false
+                                            }
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
             "LabResultUpsertData": {
                 "type": "object",
                 "required": [
@@ -14198,6 +14642,14 @@
                     "analyte": {
                         "type": "string",
                         "maxLength": 100
+                    },
+                    "loinc_code": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "pattern": "^\\d{1,8}-\\d$",
+                        "description": "The LOINC code of the analyte, when the source states it or the person confirms it; never a guess. It decides which test the result is trended with, before the analyte's name. Changing analyte without this resets it to null."
                     },
                     "value": {
                         "type": [
@@ -14332,6 +14784,527 @@
                     }
                 ],
                 "unevaluatedProperties": false
+            },
+            "LabTrendListResponse": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "patient_id",
+                    "data"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "const": "lab_trend_list"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "data": {
+                        "type": "object",
+                        "required": [
+                            "tests",
+                            "unmatched",
+                            "panels"
+                        ],
+                        "properties": {
+                            "tests": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "key",
+                                        "name",
+                                        "unit",
+                                        "panels",
+                                        "count",
+                                        "latest"
+                                    ],
+                                    "properties": {
+                                        "key": {
+                                            "type": "string",
+                                            "description": "Names the test for lab_trends.get."
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "unit": {
+                                            "type": "string",
+                                            "description": "The unit values are given in; empty for a ratio."
+                                        },
+                                        "panels": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "count": {
+                                            "type": "integer",
+                                            "description": "Distinct measurements."
+                                        },
+                                        "latest": {
+                                            "$ref": "#/components/schemas/LabTrendPoint"
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            },
+                            "unmatched": {
+                                "type": "array",
+                                "description": "Names PHR does not recognize. To trend one, pass latest.result_id to lab_trends.get; to have it recognized, set the result's loinc_code.",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "name",
+                                        "panel",
+                                        "unit",
+                                        "count",
+                                        "latest"
+                                    ],
+                                    "properties": {
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "panel": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "unit": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "count": {
+                                            "type": "integer",
+                                            "description": "Distinct measurements."
+                                        },
+                                        "latest": {
+                                            "$ref": "#/components/schemas/LabTrendPoint"
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            },
+                            "panels": {
+                                "type": "array",
+                                "description": "Panels the patient has any test of.",
+                                "items": {
+                                    "type": "object",
+                                    "required": [
+                                        "key",
+                                        "name",
+                                        "title"
+                                    ],
+                                    "properties": {
+                                        "key": {
+                                            "type": "string"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "title": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
+            },
+            "LabTrendPoint": {
+                "type": "object",
+                "description": "One reading of a lab test.",
+                "required": [
+                    "result_id",
+                    "result_ids",
+                    "at",
+                    "date_only",
+                    "value",
+                    "comparator",
+                    "converted",
+                    "range_min",
+                    "range_max",
+                    "loinc_code",
+                    "source_name",
+                    "source_value",
+                    "source_unit",
+                    "source_range",
+                    "panel",
+                    "abnormal_flag",
+                    "resulting_lab",
+                    "review_status",
+                    "matched_by"
+                ],
+                "properties": {
+                    "result_id": {
+                        "type": "integer",
+                        "description": "The lab result this reading is."
+                    },
+                    "result_ids": {
+                        "type": "array",
+                        "items": {
+                            "type": "integer"
+                        },
+                        "description": "Every lab result that records this same measurement, when it was imported from more than one source."
+                    },
+                    "at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "When the sample was collected, or resulted where collection is not known."
+                    },
+                    "date_only": {
+                        "type": "boolean",
+                        "description": "Whether the source gave only a date, so the time in at means nothing."
+                    },
+                    "value": {
+                        "type": [
+                            "number",
+                            "null"
+                        ],
+                        "description": "The value in the test's unit; null when it cannot be placed on that scale."
+                    },
+                    "comparator": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "Set (\"<\", \">\", \"<=\", \">=\") when value is a bound the lab reported, not a measurement."
+                    },
+                    "converted": {
+                        "type": "boolean",
+                        "description": "Whether value was converted from the unit the lab reported."
+                    },
+                    "range_min": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "range_max": {
+                        "type": [
+                            "number",
+                            "null"
+                        ]
+                    },
+                    "loinc_code": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The LOINC code the result carries."
+                    },
+                    "source_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "What the lab called the test."
+                    },
+                    "source_value": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The value as the lab reported it."
+                    },
+                    "source_unit": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The unit the lab reported it in."
+                    },
+                    "source_range": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "panel": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The panel or order the result was reported in."
+                    },
+                    "abnormal_flag": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "resulting_lab": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "review_status": {
+                        "type": "string",
+                        "enum": [
+                            "pending_review",
+                            "confirmed"
+                        ]
+                    },
+                    "matched_by": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "loinc",
+                            "name",
+                            null
+                        ],
+                        "description": "How PHR recognized the test: by its LOINC code or by its name and unit. Null when it does not recognize it."
+                    }
+                },
+                "additionalProperties": false
+            },
+            "LabTrendResponse": {
+                "type": "object",
+                "required": [
+                    "resource_type",
+                    "patient_id",
+                    "data"
+                ],
+                "properties": {
+                    "resource_type": {
+                        "const": "lab_trend"
+                    },
+                    "patient_id": {
+                        "type": "integer"
+                    },
+                    "data": {
+                        "type": "object",
+                        "required": [
+                            "key",
+                            "name",
+                            "unit",
+                            "note",
+                            "panels",
+                            "total_points",
+                            "points",
+                            "not_comparable"
+                        ],
+                        "properties": {
+                            "key": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ],
+                                "description": "Null for a test PHR does not recognize."
+                            },
+                            "name": {
+                                "type": "string"
+                            },
+                            "unit": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "note": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ],
+                                "description": "What to keep in mind when comparing readings of this test."
+                            },
+                            "panels": {
+                                "type": "array",
+                                "items": {
+                                    "type": "string"
+                                }
+                            },
+                            "total_points": {
+                                "type": "integer"
+                            },
+                            "points": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/components/schemas/LabTrendPoint"
+                                },
+                                "description": "Oldest first."
+                            },
+                            "not_comparable": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "description": "One reading of a lab test.",
+                                    "required": [
+                                        "result_id",
+                                        "result_ids",
+                                        "at",
+                                        "date_only",
+                                        "value",
+                                        "comparator",
+                                        "converted",
+                                        "range_min",
+                                        "range_max",
+                                        "loinc_code",
+                                        "source_name",
+                                        "source_value",
+                                        "source_unit",
+                                        "source_range",
+                                        "panel",
+                                        "abnormal_flag",
+                                        "resulting_lab",
+                                        "review_status",
+                                        "matched_by",
+                                        "reason"
+                                    ],
+                                    "properties": {
+                                        "result_id": {
+                                            "type": "integer",
+                                            "description": "The lab result this reading is."
+                                        },
+                                        "result_ids": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "integer"
+                                            },
+                                            "description": "Every lab result that records this same measurement, when it was imported from more than one source."
+                                        },
+                                        "at": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "When the sample was collected, or resulted where collection is not known."
+                                        },
+                                        "date_only": {
+                                            "type": "boolean",
+                                            "description": "Whether the source gave only a date, so the time in at means nothing."
+                                        },
+                                        "value": {
+                                            "type": [
+                                                "number",
+                                                "null"
+                                            ],
+                                            "description": "The value in the test's unit; null when it cannot be placed on that scale."
+                                        },
+                                        "comparator": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "Set (\"<\", \">\", \"<=\", \">=\") when value is a bound the lab reported, not a measurement."
+                                        },
+                                        "converted": {
+                                            "type": "boolean",
+                                            "description": "Whether value was converted from the unit the lab reported."
+                                        },
+                                        "range_min": {
+                                            "type": [
+                                                "number",
+                                                "null"
+                                            ]
+                                        },
+                                        "range_max": {
+                                            "type": [
+                                                "number",
+                                                "null"
+                                            ]
+                                        },
+                                        "loinc_code": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "The LOINC code the result carries."
+                                        },
+                                        "source_name": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "What the lab called the test."
+                                        },
+                                        "source_value": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "The value as the lab reported it."
+                                        },
+                                        "source_unit": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "The unit the lab reported it in."
+                                        },
+                                        "source_range": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "panel": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "description": "The panel or order the result was reported in."
+                                        },
+                                        "abnormal_flag": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "resulting_lab": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "review_status": {
+                                            "type": "string",
+                                            "enum": [
+                                                "pending_review",
+                                                "confirmed"
+                                            ]
+                                        },
+                                        "matched_by": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ],
+                                            "enum": [
+                                                "loinc",
+                                                "name",
+                                                null
+                                            ],
+                                            "description": "How PHR recognized the test: by its LOINC code or by its name and unit. Null when it does not recognize it."
+                                        },
+                                        "reason": {
+                                            "type": "string",
+                                            "enum": [
+                                                "not_numeric",
+                                                "no_unit",
+                                                "other_unit",
+                                                "no_date"
+                                            ]
+                                        }
+                                    },
+                                    "additionalProperties": false
+                                }
+                            }
+                        },
+                        "additionalProperties": false
+                    }
+                },
+                "additionalProperties": false
             },
             "LocalDateTime": {
                 "description": "Application-local datetime in the existing PHR JSON wire format; no timezone offset is implied.",

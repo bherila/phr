@@ -707,6 +707,7 @@ use synthetic data.
 - [Where PHR keeps files: the storage setting, and moving between local and S3-compatible](docs/storage.md)
 - [Interface shell: layout, sidebar, URLs](docs/ui-shell.md)
 - [Keyboard navigation](docs/keyboard-navigation.md)
+- [Lab normalization: the same test across labs, trends and panels](docs/lab-normalization.md)
 - [Medication fills: web API contract](docs/medication-fills-contract.md)
 - [Medication setting: home, hospital and discharge lists](docs/medication-setting.md)
 

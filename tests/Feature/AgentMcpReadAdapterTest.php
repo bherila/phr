@@ -253,7 +253,7 @@ final class AgentMcpReadAdapterTest extends TestCase
             $this->assertContains($name, $toolNames);
         }
         $this->assertCount(
-            87 + (count(AgentClinicalResourceCatalog::writableIds()) * 2),
+            90 + (count(AgentClinicalResourceCatalog::writableIds()) * 2),
             $toolNames,
         );
         $writeTools = [

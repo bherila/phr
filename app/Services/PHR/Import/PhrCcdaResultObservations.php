@@ -2,6 +2,7 @@
 
 namespace App\Services\PHR\Import;
 
+use App\Support\PHR\PhrClinicalNote;
 use DOMElement;
 use DOMXPath;
 
@@ -135,6 +136,7 @@ final class PhrCcdaResultObservations
         return [
             'test_name' => ($organizer === null ? null : $this->xml->codeName($this->xml->child($organizer, 'code'))) ?? $analyte,
             'analyte' => $analyte,
+            'loinc_code' => $this->xml->codeIn($code, PhrClinicalNote::LOINC_OID),
             'observed_at' => $observedAt,
             'value' => $value,
             'unit' => $unit,

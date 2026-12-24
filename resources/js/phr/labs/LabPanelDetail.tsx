@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { ChartLine } from 'lucide-react'
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
 
 import { RECORD_FIT_CLASS, RECORD_NUMERIC_CLASS } from '@/components/record-list/RecordTable'
 import { DetailSkeleton } from '@/components/record-list/Skeleton'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { fetchWrapper } from '@/fetchWrapper'
 import { formatDate } from '@/lib/dateFormat'
 import { displayUnits } from '@/lib/measureUnits'
 import { recordChanged, useRecordChanges } from '@/phr/clinical/recordChanges'
@@ -11,7 +15,9 @@ import type { PhrReviewDecision } from '@/phr/clinical/review'
 import { recordReviewDecision } from '@/phr/clinical/reviewDecision'
 import { reviewStatusBadge } from '@/phr/clinical/ui'
 import { formatLabReferenceRange, formatLabValue, isNumericLabValue } from '@/phr/labs/formatLabResult'
+import { flagClass } from '@/phr/labs/labTrendFormat'
 import { errorMessage, fetchPhrDetail } from '@/phr/shared'
+import type { PhrDetailPageProps } from '@/phr/shell/phrPages'
 import { PhrRecordNotFound } from '@/phr/shell/PhrRecordNotFound'
 import {
   type PhrLabPanel,
@@ -21,32 +27,61 @@ import {
   PhrLabResultResponseSchema,
 } from '@/phr/types'
 
-interface LabPanelDetailProps {
-  patientId: number
-  recordId: string
-}
-
-const FLAG_CLASS: Record<string, string> = {
-  H: 'text-orange-600 dark:text-orange-400',
-  HH: 'text-red-600 dark:text-red-400 font-bold',
-  L: 'text-blue-600 dark:text-blue-400',
-  LL: 'text-red-600 dark:text-red-400 font-bold',
-  A: 'text-orange-600 dark:text-orange-400',
-  AA: 'text-red-600 dark:text-red-400 font-bold',
-  C: 'text-red-600 dark:text-red-400 font-bold',
-}
-
-function flagClass(flag: string | null | undefined): string {
-  return flag ? (FLAG_CLASS[flag.toUpperCase()] ?? '') : ''
-}
-
 function trendLabel(trend: PhrLabPanelResultRow['trend']): string {
   return trend === 'up' ? '↑' : trend === 'down' ? '↓' : trend === 'flat' ? '→' : '—'
 }
 
 const ReviewResponseSchema = PhrLabResultResponseSchema.extend({ can_manage: z.boolean().default(false) })
 
-export default function LabPanelDetail({ patientId, recordId }: LabPanelDetailProps) {
+/** The arrow against the reading before, which opens the test's whole trend where there is one to open. */
+function TrendArrow({ row, onDrill }: { row: PhrLabPanelResultRow, onDrill: PhrDetailPageProps['onDrill'] }) {
+  const arrow = trendLabel(row.trend)
+  if (!onDrill) return <span aria-label={`Trend ${arrow}`}>{arrow}</span>
+  return (
+    <button
+      type="button"
+      className="inline-flex cursor-pointer items-center gap-1 text-primary underline-offset-2 hover:underline"
+      aria-label={`${row.analyte ?? 'Result'} over time${row.trend ? `, ${row.trend}` : ''}`}
+      onClick={() => onDrill({ id: 'lab-trend', instance: String(row.id) })}
+    >
+      {row.trend && <span aria-hidden>{arrow}</span>}
+      <ChartLine className="size-4" aria-hidden />
+    </button>
+  )
+}
+
+/** The code that says which test a result is, for a person to set, correct or clear. */
+function LoincCode({ result, onSave }: { result: PhrLabResult, onSave: (code: string | null) => Promise<void> }) {
+  const [code, setCode] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (code === null) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        LOINC code: {result.loinc_code ?? 'none'}
+        <Button type="button" variant="link" size="sm" className="h-auto px-2 py-0" onClick={() => setCode(result.loinc_code ?? '')}>{result.loinc_code ? 'Change' : 'Add'}</Button>
+      </p>
+    )
+  }
+
+  async function save(event: FormEvent): Promise<void> {
+    event.preventDefault()
+    setBusy(true)
+    await onSave((code ?? '').trim() || null)
+    setBusy(false)
+    setCode(null)
+  }
+
+  return (
+    <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => void save(event)}>
+      <Input aria-label="LOINC code" placeholder="2345-7" pattern="\d{1,8}-\d" title="A LOINC code looks like 2345-7. Leave it empty to remove it." className="h-8 w-32" value={code} onChange={(event) => setCode(event.target.value)} />
+      <Button type="submit" size="sm" disabled={busy}>Save</Button>
+      <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setCode(null)}>Cancel</Button>
+    </form>
+  )
+}
+
+export default function LabPanelDetail({ patientId, recordId, onDrill }: PhrDetailPageProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notFound, setNotFound] = useState(false)
@@ -114,6 +149,19 @@ export default function LabPanelDetail({ patientId, recordId }: LabPanelDetailPr
     }
   }
 
+  async function saveLoinc(code: string | null): Promise<void> {
+    if (!anchor) return
+    const id = anchor.id
+    setError(null)
+    try {
+      await fetchWrapper.patch(endpoint, { loinc_code: code })
+      recordChanged({ resource: 'lab-results', patientId, recordId: id, origin: 'detail' })
+      await load()
+    } catch (caught) {
+      setError(errorMessage(caught))
+    }
+  }
+
   if (notFound) {
     return <PhrRecordNotFound />
   }
@@ -132,6 +180,7 @@ export default function LabPanelDetail({ patientId, recordId }: LabPanelDetailPr
         <section aria-label="Selected result review" className="contents">
           <p className="text-sm text-muted-foreground">Selected result: {anchor.analyte ?? anchor.test_name ?? 'Lab result'}</p>
           {canManage ? <RecordReviewBar status={anchor.review_status} label={anchor.analyte ?? anchor.test_name ?? 'selected lab result'} busy={reviewing || busy} onReview={(decision) => void review(decision)} /> : reviewStatusBadge(anchor.review_status)}
+          {canManage && <LoincCode key={anchor.id} result={anchor} onSave={saveLoinc} />}
         </section>
       )}
 
@@ -173,7 +222,7 @@ export default function LabPanelDetail({ patientId, recordId }: LabPanelDetailPr
                   <span>{formatLabReferenceRange(row) ?? '—'}</span>
                   <span className="whitespace-nowrap">
                     {row.abnormal_flag && row.abnormal_flag !== 'N' && <span className={`mr-2 font-semibold ${flagClass(row.abnormal_flag)}`}>{row.abnormal_flag}</span>}
-                    <span aria-label={`Trend ${trendLabel(row.trend)}`}>{trendLabel(row.trend)}</span>
+                    <TrendArrow row={row} onDrill={onDrill} />
                   </span>
                 </div>
               </li>
@@ -203,7 +252,7 @@ export default function LabPanelDetail({ patientId, recordId }: LabPanelDetailPr
                     <td className={`px-3 py-2 text-center font-semibold ${RECORD_FIT_CLASS} ${flagClass(row.abnormal_flag)}`}>
                       {row.abnormal_flag && row.abnormal_flag !== 'N' ? row.abnormal_flag : '—'}
                     </td>
-                    <td className={`px-3 py-2 text-center text-muted-foreground ${RECORD_FIT_CLASS}`}>{trendLabel(row.trend)}</td>
+                    <td className={`px-3 py-2 text-center text-muted-foreground ${RECORD_FIT_CLASS}`}><TrendArrow row={row} onDrill={onDrill} /></td>
                   </tr>
                 ))}
               </tbody>

@@ -100,6 +100,8 @@ export const PHR_PAGES: Record<PhrPageId, PhrPageMeta> = {
 
 export const PHR_DETAILS: Record<PhrDetailId, PhrDetailMeta> = {
   'lab-panel-detail': { label: 'Lab Panel', component: lazy(() => import('@/phr/labs/LabPanelDetail')) },
+  'lab-trend': { label: 'Trend', component: lazy(() => import('@/phr/labs/LabTrend')) },
+  'lab-panel-history': { label: 'Panel', component: lazy(() => import('@/phr/labs/LabPanelHistory')) },
   'vitals-reading-detail': { label: 'Vital Reading', component: lazy(() => import('@/phr/vitals/VitalsReadingDetail')) },
   'vitals-trend': { label: 'Trend', component: lazy(() => import('@/phr/vitals/VitalsTrend')) },
   'imaging-study-detail': { label: 'Study', component: lazy(() => import('@/phr/imaging/ImagingStudyDetail')) },

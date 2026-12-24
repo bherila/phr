@@ -96,7 +96,7 @@ final class AgentRecordSearchCatalog
             'model' => PhrLabResult::class,
             'event' => ['result_datetime', 'collection_datetime', 'created_at'],
             'summary' => ['analyte', 'test_name'], 'q' => ['analyte', 'test_name', 'result_comment', 'message_from_provider'],
-            'provider' => ['ordering_provider'], 'facility' => ['resulting_lab'], 'codes' => [], 'code_arrays' => [],
+            'provider' => ['ordering_provider'], 'facility' => ['resulting_lab'], 'codes' => ['loinc_code'], 'code_arrays' => [],
             'sources' => ['source', 'import_source'], 'review' => ['review_status'], 'source_document' => true,
         ],
         'vitals' => [

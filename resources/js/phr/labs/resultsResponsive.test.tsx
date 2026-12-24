@@ -54,8 +54,10 @@ it('keeps lab values, flags and dates in a compact summary, with own-width colum
   expect(name.closest('td')).toHaveTextContent('Not detected')
   expect(name.closest('td')).toHaveTextContent('2030-01-02')
   expect(within(table).getByRole('img', { name: 'Pending review' })).toBeInTheDocument()
+  const reads = (url: string): number => mockGet.mock.calls.filter(([called]) => called === url).length
   act(() => recordChanged({ resource: 'lab-results', patientId: 42, recordId: 11, origin: 'detail' }))
-  await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2))
+  await waitFor(() => expect(reads('/api/phr/patients/42/lab-results')).toBe(2))
+  await waitFor(() => expect(reads('/api/phr/patients/42/lab-trends')).toBe(2))
 })
 
 it('keeps vital value, unit and date together and retains actions in detail', async () => {

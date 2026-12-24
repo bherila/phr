@@ -44,6 +44,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $value_comparator
  * @property string|null $analyte_code
  * @property string|null $analyte_code_system
+ * @property string|null $loinc_code
  * @property string|null $collected_at_source
  * @property string|null $collected_at_precision
  * @property string|null $collected_at_timezone
@@ -94,6 +95,7 @@ class PhrLabResult extends Model
         'value_comparator',
         'analyte_code',
         'analyte_code_system',
+        'loinc_code',
         'collected_at_source',
         'collected_at_precision',
         'collected_at_timezone',
@@ -129,10 +131,11 @@ class PhrLabResult extends Model
     ];
 
     /**
-     * What a source said about one value: the text it was read from. Like a bound's
-     * inclusiveness below, it describes that value and no other.
+     * What a source said about one value: the text it was read from, or the code that
+     * names it. Like a bound's inclusiveness below, it describes that value and no other.
      */
     public const array VALUE_PROVENANCE = [
+        'analyte' => ['loinc_code'],
         'value' => ['value_raw', 'value_comparator'],
         'collection_datetime' => ['collected_at_source', 'collected_at_precision', 'collected_at_timezone'],
         'result_datetime' => ['resulted_at_source', 'resulted_at_precision', 'resulted_at_timezone'],

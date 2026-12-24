@@ -23,6 +23,7 @@ use App\Http\Controllers\Api\V1\AgentFillDuplicateController;
 use App\Http\Controllers\Api\V1\AgentFillEobLinkController;
 use App\Http\Controllers\Api\V1\AgentHealthLogController;
 use App\Http\Controllers\Api\V1\AgentImportController;
+use App\Http\Controllers\Api\V1\AgentLabTrendController;
 use App\Http\Controllers\Api\V1\AgentMcpController;
 use App\Http\Controllers\Api\V1\AgentMedicationFillController;
 use App\Http\Controllers\Api\V1\AgentNdcController;
@@ -45,6 +46,7 @@ use App\Http\Controllers\PHR\HealthLogController as PHRHealthLogController;
 use App\Http\Controllers\PHR\HealthLogEntryController as PHRHealthLogEntryController;
 use App\Http\Controllers\PHR\ImmunizationController as PHRImmunizationController;
 use App\Http\Controllers\PHR\LabResultController as PHRLabResultController;
+use App\Http\Controllers\PHR\LabTrendController as PHRLabTrendController;
 use App\Http\Controllers\PHR\MedicationController as PHRMedicationController;
 use App\Http\Controllers\PHR\MedicationFillController as PHRMedicationFillController;
 use App\Http\Controllers\PHR\MedicationTransitionController as PHRMedicationTransitionController;
@@ -197,6 +199,18 @@ Route::prefix('v1')->name('agent-api.v1.')->group(function (): void {
             ->middleware('throttle:agent-api');
         Route::operation('changes.list', [AgentRecordSearchController::class, 'changes'])
             ->whereNumber('patient')
+            ->middleware('throttle:agent-api');
+        // The same lab test from every lab, in one unit, computed from the record; read-only.
+        Route::operation('lab_trends.list', [AgentLabTrendController::class, 'index'])
+            ->whereNumber('patient')
+            ->middleware('throttle:agent-api');
+        Route::operation('lab_trends.get', [AgentLabTrendController::class, 'show'])
+            ->whereNumber('patient')
+            ->where('test', '[a-z][a-z0-9_]{0,63}|[0-9]{1,18}')
+            ->middleware('throttle:agent-api');
+        Route::operation('lab_panels.get', [AgentLabTrendController::class, 'panel'])
+            ->whereNumber('patient')
+            ->where('panel', '[a-z]+')
             ->middleware('throttle:agent-api');
         // What is coming up (#491), computed from the record; read-only.
         Route::operation('reminders.list', [AgentReminderController::class, 'index'])
@@ -527,6 +541,9 @@ Route::middleware(['web', 'auth'])
         Route::get('/patients/{patient}/lab-results', [PHRLabResultController::class, 'index'])->whereNumber('patient')->name('patients.lab-results.index');
         Route::post('/patients/{patient}/lab-results', [PHRLabResultController::class, 'store'])->whereNumber('patient')->name('patients.lab-results.store');
         Route::get('/patients/{patient}/lab-results/{labResult}', [PHRLabResultController::class, 'show'])->whereNumber(['patient', 'labResult'])->name('patients.lab-results.show');
+        Route::get('/patients/{patient}/lab-trends', [PHRLabTrendController::class, 'index'])->whereNumber('patient')->name('patients.lab-trends.index');
+        Route::get('/patients/{patient}/lab-trends/{test}', [PHRLabTrendController::class, 'show'])->whereNumber('patient')->where('test', '[a-z][a-z0-9_]{0,63}|[0-9]{1,18}')->name('patients.lab-trends.show');
+        Route::get('/patients/{patient}/lab-panels/{panel}', [PHRLabTrendController::class, 'panel'])->whereNumber('patient')->where('panel', '[a-z]+')->name('patients.lab-panels.show');
         Route::get('/patients/{patient}/labs/{labResult}', [PHRLabResultController::class, 'showPanel'])->whereNumber(['patient', 'labResult'])->name('patients.labs.show');
         Route::patch('/patients/{patient}/lab-results/{labResult}', [PHRLabResultController::class, 'update'])->whereNumber(['patient', 'labResult'])->name('patients.lab-results.update');
         Route::delete('/patients/{patient}/lab-results/{labResult}', [PHRLabResultController::class, 'destroy'])->whereNumber(['patient', 'labResult'])->name('patients.lab-results.destroy');

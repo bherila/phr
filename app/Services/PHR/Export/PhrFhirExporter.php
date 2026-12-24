@@ -180,7 +180,7 @@ class PhrFhirExporter
             'encounter' => $this->encounterReference('lab-result', (int) $lab->id),
             'status' => $lab->result_status ?: 'final',
             'category' => [$this->coding('http://terminology.hl7.org/CodeSystem/observation-category', 'laboratory', 'Laboratory')],
-            'code' => $this->textCode($lab->analyte ?? $lab->test_name ?? 'Lab result'),
+            'code' => $this->textCode($lab->analyte ?? $lab->test_name ?? 'Lab result', $lab->loinc_code, PhrClinicalNote::LOINC_SYSTEM),
             'subject' => $this->patientReference($lab->patient_id),
             // FHIR requires a zone on a time. One the source did not record goes out as its date.
             'effectiveDateTime' => $lab->timeZoneIsUnrecorded()

@@ -1,0 +1,318 @@
+<?php
+
+namespace App\Services\PHR\Labs;
+
+use App\Models\PhrLabResult;
+use App\Models\PhrPatient;
+use App\Support\PHR\Labs\LabAnalyteCatalog;
+use App\Support\PHR\Labs\LabAnalyteMatcher;
+use App\Support\PHR\Labs\LabUnits;
+use App\Support\PHR\PhrRecordLifecycle;
+use App\Support\PHR\PhrReviewStatus;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+
+/**
+ * A patient's lab results as the same test over time, whatever each lab called it and whichever
+ * unit it used (see LabAnalyteMatcher). Computed from the record on every read; nothing is stored.
+ *
+ * Only results that stand are read: not deleted, not retracted, not rejected in review, and not
+ * canceled or entered in error by their source. A result still waiting for review is included and
+ * says so.
+ */
+final class PhrLabTrends
+{
+    /** Statuses with which a source withdraws a result. */
+    private const array WITHDRAWN = ['cancelled', 'canceled', 'entered-in-error', 'entered in error'];
+
+    /** What a reading uses, so a long history does not load every note and comment. */
+    private const array COLUMNS = [
+        'id', 'patient_id', 'review_status', 'test_name', 'analyte', 'loinc_code', 'value', 'value_numeric', 'value_comparator', 'unit',
+        'range_min', 'range_max', 'range_unit', 'reference_range_text', 'abnormal_flag', 'result_status', 'resulting_lab',
+        'collection_datetime', 'result_datetime', 'collected_at_precision', 'resulted_at_precision',
+    ];
+
+    /**
+     * Every test the patient has a result for: the catalog's tests with their latest reading,
+     * in catalog order, then the names it does not know.
+     *
+     * @return array{tests: list<array<string, mixed>>, unmatched: list<array<string, mixed>>, panels: list<array<string, mixed>>}
+     */
+    public function summary(PhrPatient $patient): array
+    {
+        $series = [];
+        foreach ($this->readings($patient) as $reading) {
+            $series[$reading->series][] = $reading;
+        }
+
+        $tests = [];
+        $panels = [];
+        foreach (LabAnalyteCatalog::ANALYTES as $key => $entry) {
+            if (! isset($series[$key])) {
+                continue;
+            }
+            $memberOf = LabAnalyteCatalog::panelsOf($key);
+            $panels = [...$panels, ...$memberOf];
+            $tests[] = [
+                'key' => $key,
+                'name' => $entry['name'],
+                'unit' => $entry['unit'],
+                'panels' => $memberOf,
+                ...$this->counted($series[$key]),
+            ];
+        }
+
+        $unmatched = [];
+        foreach ($series as $readings) {
+            if ($readings[0]->analyte !== null) {
+                continue;
+            }
+            $latest = $readings[array_key_last($readings)]->result;
+            $unmatched[] = [
+                'name' => $latest->analyte ?? $latest->test_name ?? 'Lab result',
+                'panel' => $latest->test_name,
+                'unit' => $latest->unit,
+                ...$this->counted($readings),
+            ];
+        }
+        usort($unmatched, static fn (array $a, array $b): int => [mb_strtolower($a['name']), $a['latest']['result_id']] <=> [mb_strtolower($b['name']), $b['latest']['result_id']]);
+
+        return [
+            'tests' => $tests,
+            'unmatched' => $unmatched,
+            'panels' => array_values(array_map(
+                static fn (string $key): array => ['key' => $key, 'name' => LabAnalyteCatalog::PANELS[$key]['name'], 'title' => LabAnalyteCatalog::PANELS[$key]['title']],
+                array_filter(array_keys(LabAnalyteCatalog::PANELS), static fn (string $key): bool => in_array($key, $panels, true)),
+            )),
+        ];
+    }
+
+    /**
+     * One test's readings, oldest first: the test a catalog key names, or the one a lab result
+     * (by its id) is of. An unknown key, or a result that is not the patient's or does not
+     * stand, is a 404; a catalog test the patient never had is an empty series.
+     *
+     * With `$limit`, the newest readings only; `total_points` counts them all.
+     *
+     * @return array<string, mixed>
+     */
+    public function trend(PhrPatient $patient, string $test, ?int $limit = null): array
+    {
+        $readings = $this->readings($patient);
+        $series = $test;
+        if (ctype_digit($test)) {
+            $named = array_values(array_filter($readings, static fn (LabReading $reading): bool => $reading->result->id === (int) $test));
+            $series = ($named[0] ?? throw (new ModelNotFoundException)->setModel(PhrLabResult::class, [$test]))->series;
+        } elseif (! isset(LabAnalyteCatalog::ANALYTES[$test])) {
+            throw (new ModelNotFoundException)->setModel(PhrLabResult::class, [$test]);
+        }
+
+        $readings = array_values(array_filter($readings, static fn (LabReading $reading): bool => $reading->series === $series));
+        $entry = LabAnalyteCatalog::ANALYTES[$series] ?? null;
+        $latest = $readings === [] ? null : $readings[array_key_last($readings)]->result;
+        $points = [];
+        $notComparable = [];
+        foreach ($this->merged($readings) as [$reading, $ids]) {
+            if ($reading->at === null || $reading->value === null) {
+                $notComparable[] = [...$this->point($reading, $ids), 'reason' => $reading->problem ?? LabReading::NO_DATE];
+            } else {
+                $points[] = $this->point($reading, $ids);
+            }
+        }
+
+        return [
+            'key' => $entry === null ? null : $series,
+            'name' => $entry['name'] ?? $latest->analyte ?? $latest->test_name ?? 'Lab result',
+            'unit' => $entry['unit'] ?? $latest?->unit,
+            'note' => $entry['note'] ?? null,
+            'panels' => $entry === null ? [] : LabAnalyteCatalog::panelsOf($series),
+            'total_points' => count($points),
+            'points' => $limit === null ? $points : array_slice($points, -$limit),
+            'not_comparable' => $limit === null ? $notComparable : array_slice($notComparable, -$limit),
+        ];
+    }
+
+    /**
+     * The catalog tests a person may say an unrecognized series is, each with the LOINC code
+     * that says so. None where the source's code already names another test, or where the name
+     * says another specimen; else those reported in the series' unit, or all when it has none.
+     *
+     * @param  array<string, mixed>  $trend  a trend() result
+     * @return list<array{loinc_code: string, name: string, unit: string}>
+     */
+    public function choices(array $trend): array
+    {
+        $readings = [...$trend['points'], ...$trend['not_comparable']];
+        $latest = $readings[array_key_last($readings)] ?? null;
+        if ($trend['key'] !== null || $latest === null || $latest['loinc_code'] !== null || LabAnalyteMatcher::isAnotherTest($latest['source_name'], $latest['panel'])) {
+            return [];
+        }
+        $unit = LabUnits::fold($latest['source_unit']);
+        $choices = [];
+        foreach (LabAnalyteCatalog::ANALYTES as $entry) {
+            if ($unit === LabUnits::NONE || isset($entry['units'][$unit])) {
+                $choices[] = ['loinc_code' => $entry['loinc'][0], 'name' => $entry['name'], 'unit' => $entry['unit']];
+            }
+        }
+
+        return $choices;
+    }
+
+    /**
+     * A panel as a grid: its tests, and the draws that measured any of them, newest first. A
+     * draw is one moment, so tests ordered separately but taken together share a column.
+     *
+     * @return array<string, mixed>
+     */
+    public function panel(PhrPatient $patient, string $panel, int $limit): array
+    {
+        $entry = LabAnalyteCatalog::PANELS[$panel] ?? throw (new ModelNotFoundException)->setModel(PhrLabResult::class, [$panel]);
+        $draws = [];
+        foreach ($this->merged($this->readings($patient)) as [$reading, $ids]) {
+            if ($reading->at === null || ! in_array($reading->analyte, $entry['analytes'], true)) {
+                continue;
+            }
+            // Two values for one test at one moment are a correction, or two sources that
+            // disagree; the later record is shown and the other named, never dropped unsaid.
+            $at = $reading->at->toDateTimeString();
+            $shown = $draws[$at][$reading->analyte] ?? null;
+            $draws[$at][$reading->analyte] = [
+                ...$this->point($reading, $ids),
+                'other_result_ids' => $shown === null ? [] : [...$shown['other_result_ids'], ...$shown['result_ids']],
+            ];
+        }
+        krsort($draws);
+        $shown = array_slice($draws, 0, $limit, true);
+        $measured = array_keys(array_merge(...array_values($shown)));
+
+        return [
+            'key' => $panel,
+            'name' => $entry['name'],
+            'title' => $entry['title'],
+            'tests' => array_values(array_map(
+                static fn (string $key): array => ['key' => $key, 'name' => LabAnalyteCatalog::ANALYTES[$key]['name'], 'unit' => LabAnalyteCatalog::ANALYTES[$key]['unit']],
+                array_filter($entry['analytes'], static fn (string $key): bool => in_array($key, $measured, true)),
+            )),
+            'total_draws' => count($draws),
+            'draws' => array_map(
+                static fn (string $at, array $results): array => ['at' => $at, 'results' => $results],
+                array_keys($shown),
+                array_values($shown),
+            ),
+        ];
+    }
+
+    /**
+     * Which way each result moved from the measurement before it, by result id: 'up', 'down' or
+     * 'flat', or null where there is none, or where either is a bound or cannot be compared.
+     *
+     * @param  list<int>  $resultIds
+     * @return array<int, 'up'|'down'|'flat'|null>
+     */
+    public function directions(PhrPatient $patient, array $resultIds): array
+    {
+        $readings = $this->readings($patient);
+        $directions = array_fill_keys($resultIds, null);
+        /** @var array<string, LabReading> $previous the latest measurement of each series so far */
+        $previous = [];
+        /** @var array<string, LabReading> $current the measurement at the moment being read */
+        $current = [];
+        foreach ($readings as $reading) {
+            if ($reading->at === null || ! $reading->isMeasured()) {
+                continue;
+            }
+            // Results of one moment (a duplicate, a correction) are each compared with the
+            // moment before, not with one another.
+            if (isset($current[$reading->series]) && ! $current[$reading->series]->at?->equalTo($reading->at)) {
+                $previous[$reading->series] = $current[$reading->series];
+            }
+            $current[$reading->series] = $reading;
+            $before = $previous[$reading->series] ?? null;
+            if ($before !== null && array_key_exists($reading->result->id, $directions)) {
+                $directions[$reading->result->id] = ['down', 'flat', 'up'][($reading->value <=> $before->value) + 1];
+            }
+        }
+
+        return $directions;
+    }
+
+    /** @return list<LabReading> oldest first, with undated results before all others */
+    private function readings(PhrPatient $patient): array
+    {
+        $query = PhrLabResult::query()->where('patient_id', $patient->id)->where('review_status', '!=', PhrReviewStatus::REJECTED);
+        PhrRecordLifecycle::scopeLive($query);
+        $readings = [];
+        foreach ($query->orderBy('id')->get(self::COLUMNS) as $result) {
+            if (! in_array(mb_strtolower(trim((string) $result->result_status)), self::WITHDRAWN, true)) {
+                $readings[] = LabReading::of($result);
+            }
+        }
+        usort($readings, static fn (LabReading $a, LabReading $b): int => [$a->at?->getTimestamp() ?? PHP_INT_MIN, $a->result->id] <=> [$b->at?->getTimestamp() ?? PHP_INT_MIN, $b->result->id]);
+
+        return $readings;
+    }
+
+    /**
+     * One reading for each measurement: the same test, moment and value read from two sources
+     * (a C-CDA and a FHIR export of one chart) is one measurement, with both records' ids.
+     *
+     * @param  list<LabReading>  $readings
+     * @return list<array{0: LabReading, 1: list<int>}>
+     */
+    private function merged(array $readings): array
+    {
+        $merged = [];
+        foreach ($readings as $reading) {
+            $id = $reading->result->id;
+            $key = $reading->at === null || $reading->value === null
+                ? 'result:'.$id
+                : implode("\0", [$reading->series, $reading->at->toDateTimeString(), $reading->comparator, $reading->value]);
+            $merged[$key] = [$reading, [...($merged[$key][1] ?? []), $id]];
+        }
+
+        return array_values($merged);
+    }
+
+    /**
+     * @param  non-empty-list<LabReading>  $readings  oldest first
+     * @return array{count: int, latest: array<string, mixed>}
+     */
+    private function counted(array $readings): array
+    {
+        $merged = $this->merged($readings);
+        [$latest, $ids] = $merged[array_key_last($merged)];
+
+        return ['count' => count($merged), 'latest' => $this->point($latest, $ids)];
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return array<string, mixed>
+     */
+    private function point(LabReading $reading, array $ids): array
+    {
+        $result = $reading->result;
+        $precision = $result->collection_datetime !== null ? $result->collected_at_precision : $result->resulted_at_precision;
+
+        return [
+            'result_id' => $result->id,
+            'result_ids' => $ids,
+            'at' => $reading->at?->toDateTimeString(),
+            'date_only' => $precision === 'date',
+            'value' => $reading->value,
+            'comparator' => $reading->comparator,
+            'converted' => $reading->converted,
+            'range_min' => $reading->rangeMin,
+            'range_max' => $reading->rangeMax,
+            'loinc_code' => $result->loinc_code,
+            'source_name' => $result->analyte ?? $result->test_name,
+            'source_value' => $result->displayValue(),
+            'source_unit' => $result->unit,
+            'source_range' => $result->reference_range_text,
+            'panel' => $result->test_name,
+            'abnormal_flag' => $result->abnormal_flag,
+            'resulting_lab' => $result->resulting_lab,
+            'review_status' => $result->review_status,
+            'matched_by' => $reading->matchedBy,
+        ];
+    }
+}

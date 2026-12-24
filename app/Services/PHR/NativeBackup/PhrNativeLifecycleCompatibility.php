@@ -89,6 +89,8 @@ final class PhrNativeLifecycleCompatibility
             'resulted_at_source',
             'resulted_at_precision',
             'resulted_at_timezone',
+            // The LOINC code a source or a person gave the test; null on every older result.
+            'loinc_code',
         ],
         // EHI encounter context (#213 M3): null on every visit an older archive holds.
         'phr_office_visits' => [

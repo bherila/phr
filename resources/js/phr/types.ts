@@ -99,6 +99,9 @@ export const PhrLabResultSchema = z.object({
   value_comparator: nullableString.optional(),
   analyte_code: nullableString.optional(),
   analyte_code_system: nullableString.optional(),
+  loinc_code: nullableString.optional(),
+  /** The common panel test_name means ("Complete blood count"), or null when it names none. */
+  panel_group: nullableString.optional(),
   collected_at_source: nullableString.optional(),
   collected_at_precision: nullableString.optional(),
   collected_at_timezone: nullableString.optional(),
@@ -248,6 +251,77 @@ export type PhrLabPanel = z.infer<typeof PhrLabPanelSchema>
 export const PhrLabPanelDetailResponseSchema = z.object({
   panel: PhrLabPanelSchema,
 })
+
+export const PhrLabTrendPointSchema = z.object({
+  result_id: z.number(),
+  result_ids: z.array(z.number()),
+  at: nullableString,
+  date_only: z.boolean(),
+  /** In the test's unit; null when the result has no place on its scale. */
+  value: z.number().nullable(),
+  /** Set when `value` is a bound ("<5") and not a measurement. */
+  comparator: nullableString,
+  converted: z.boolean(),
+  range_min: z.number().nullable(),
+  range_max: z.number().nullable(),
+  loinc_code: nullableString,
+  source_name: nullableString,
+  source_value: nullableString,
+  source_unit: nullableString,
+  source_range: nullableString,
+  panel: nullableString,
+  abnormal_flag: nullableString,
+  resulting_lab: nullableString,
+  review_status: PhrReviewStatusSchema,
+  matched_by: z.enum(['loinc', 'name']).nullable(),
+})
+export type PhrLabTrendPoint = z.infer<typeof PhrLabTrendPointSchema>
+
+export const PhrLabNotComparableSchema = PhrLabTrendPointSchema.extend({
+  reason: z.enum(['not_numeric', 'no_unit', 'other_unit', 'no_date']),
+})
+export type PhrLabNotComparable = z.infer<typeof PhrLabNotComparableSchema>
+
+const PhrLabTestCountSchema = z.object({ count: z.number(), latest: PhrLabTrendPointSchema })
+
+export const PhrLabTestsResponseSchema = z.object({
+  tests: z.array(PhrLabTestCountSchema.extend({ key: z.string(), name: z.string(), unit: z.string(), panels: z.array(z.string()) })),
+  unmatched: z.array(PhrLabTestCountSchema.extend({ name: z.string(), panel: nullableString, unit: nullableString })),
+  panels: z.array(z.object({ key: z.string(), name: z.string(), title: z.string() })),
+})
+export type PhrLabTests = z.infer<typeof PhrLabTestsResponseSchema>
+
+export const PhrLabTrendResponseSchema = z.object({
+  trend: z.object({
+    key: nullableString,
+    name: z.string(),
+    unit: nullableString,
+    note: nullableString,
+    panels: z.array(z.string()),
+    total_points: z.number(),
+    points: z.array(PhrLabTrendPointSchema),
+    not_comparable: z.array(PhrLabNotComparableSchema),
+  }),
+  /** The tests a person may say an unrecognized one is. */
+  choices: z.array(z.object({ loinc_code: z.string(), name: z.string(), unit: z.string() })),
+  can_manage: z.boolean(),
+})
+export type PhrLabTrendResponse = z.infer<typeof PhrLabTrendResponseSchema>
+
+export const PhrLabPanelHistoryResponseSchema = z.object({
+  panel: z.object({
+    key: z.string(),
+    name: z.string(),
+    title: z.string(),
+    tests: z.array(z.object({ key: z.string(), name: z.string(), unit: z.string() })),
+    total_draws: z.number(),
+    draws: z.array(z.object({
+      at: z.string(),
+      results: z.record(z.string(), PhrLabTrendPointSchema.extend({ other_result_ids: z.array(z.number()) })),
+    })),
+  }),
+})
+export type PhrLabPanelHistory = z.infer<typeof PhrLabPanelHistoryResponseSchema>['panel']
 
 export const PhrVitalsResponseSchema = z.object({
   vitals: z.array(PhrVitalSchema),
@@ -551,6 +625,7 @@ export const PhrLabResultFormSchema = z.object({
   range_max: z.string().trim().optional(),
   abnormal_flag: z.string().trim().max(50).optional(),
   notes: z.string().trim().max(10000).optional(),
+  loinc_code: z.string().trim().regex(/^(\d{1,8}-\d)?$/, 'A LOINC code looks like 2345-7.').optional(),
 })
 
 export type PhrLabResultFormData = z.infer<typeof PhrLabResultFormSchema>

@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Http\Controllers\PHR;
+
+use App\Http\Controllers\Controller;
+use App\Models\PhrPatient;
+use App\Services\PHR\Access\PhrPatientAccessService;
+use App\Services\PHR\Labs\PhrLabTrends;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+/** The Labs page's tests, one test's trend, and a panel's grid, as PhrLabTrends computes them. */
+final class LabTrendController extends Controller
+{
+    /** Draws a panel's grid shows; the API has the rest. */
+    private const int DRAWS = 50;
+
+    public function __construct(
+        private PhrPatientAccessService $accessService,
+        private PhrLabTrends $trends,
+    ) {}
+
+    public function index(Request $request, int $patient): JsonResponse
+    {
+        return response()->json($this->trends->summary($this->patient($request, $patient)));
+    }
+
+    public function show(Request $request, int $patient, string $test): JsonResponse
+    {
+        $resolved = $this->patient($request, $patient);
+        $trend = $this->trends->trend($resolved, $test);
+        $canManage = $this->accessService->canWrite($resolved, (int) $request->user()?->id);
+
+        return response()->json([
+            'trend' => $trend,
+            'choices' => $canManage ? $this->trends->choices($trend) : [],
+            'can_manage' => $canManage,
+        ]);
+    }
+
+    public function panel(Request $request, int $patient, string $panel): JsonResponse
+    {
+        return response()->json(['panel' => $this->trends->panel($this->patient($request, $patient), $panel, self::DRAWS)]);
+    }
+
+    private function patient(Request $request, int $patient): PhrPatient
+    {
+        return $this->accessService->accessiblePatient($patient, (int) $request->user()?->id);
+    }
+}

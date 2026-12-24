@@ -11,7 +11,8 @@
  * - `/phr/patient/{id}/{page}/{recordId}`: that page with a record's detail open.
  * - `/phr/patient/{id}/{page}/{kind}/{recordId}`: a detail the page hosts that is not its own
  *   record type, e.g. `/office-visits/procedure/7`, `/office-visits/episode/3`,
- *   `/office-visits/summary/4` (a stay's summary) or `/vitals/trend/weight`.
+ *   `/office-visits/summary/4` (a stay's summary), `/vitals/trend/weight`,
+ *   `/labs/trend/sodium` (or a lab result's id) or `/labs/panel/cbc`.
  * - `/phr/patient/{id}/office-visits/{visitId}/imaging/{studyId}`: a visit's linked imaging
  *   study, shown in place of the visit with a link back to it.
  *
@@ -40,6 +41,8 @@ export type PhrPageId =
 
 export type PhrDetailId =
   | 'lab-panel-detail'
+  | 'lab-trend'
+  | 'lab-panel-history'
   | 'vitals-reading-detail'
   | 'vitals-trend'
   | 'imaging-study-detail'
@@ -123,6 +126,8 @@ interface DetailRoute {
 
 export const PHR_DETAIL_ROUTES: Record<PhrDetailId, DetailRoute> = {
   'lab-panel-detail': { home: 'labs', presentation: 'panel' },
+  'lab-trend': { home: 'labs', presentation: 'page' },
+  'lab-panel-history': { home: 'labs', presentation: 'page' },
   'vitals-reading-detail': { home: 'vitals', presentation: 'panel' },
   'vitals-trend': { home: 'vitals', presentation: 'page' },
   'imaging-study-detail': { home: 'imaging', presentation: 'page' },
@@ -142,11 +147,13 @@ export const PHR_DETAIL_ROUTES: Record<PhrDetailId, DetailRoute> = {
 /**
  * Details a page shows although they are not its own record type, keyed by the path segment
  * that names them. The Visits timeline lists procedures and immunizations, and opens the
- * episodes of care a visit is grouped under and a visit's or stay's summary; Vitals opens trends.
+ * episodes of care a visit is grouped under and a visit's or stay's summary; Vitals opens trends,
+ * and Labs a test's trend and a panel across dates.
  */
 const HOSTED_DETAILS: Partial<Record<PhrPageId, Record<string, PhrDetailId>>> = {
   'office-visits': { procedure: 'procedure-detail', immunization: 'immunization-detail', episode: 'episode-detail', summary: 'stay-summary' },
   vitals: { trend: 'vitals-trend' },
+  labs: { trend: 'lab-trend', panel: 'lab-panel-history' },
 }
 
 /** A detail may open one linked record in its place, with a link back to it. */
