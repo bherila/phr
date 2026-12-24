@@ -26,7 +26,10 @@ function sourceValue(point: PhrLabTrendPoint): string | null {
   const value = point.source_value?.trim() ?? ''
   const unit = point.source_unit?.trim() ?? ''
   if (unit === '' || !value.toLowerCase().endsWith(unit.toLowerCase())) return value || null
-  const number = value.slice(0, -unit.length).trimEnd()
+  const rest = value.slice(0, -unit.length)
+  const number = rest.trimEnd()
+  // A unit of "1" is not the last digit of "2.31": one that starts with a digit is a word of its own.
+  if (/^\d/.test(unit) && number === rest) return value
   return /\d$/.test(number) ? number : value
 }
 

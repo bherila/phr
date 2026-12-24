@@ -185,6 +185,10 @@ final class PhrLabTrendsTest extends TestCase
         $cell = $this->panel('cbc')['draws'][0]['results']['wbc'];
         $this->assertSame([$again->id, [$first->id]], [$cell['result_id'], $cell['other_result_ids']]);
 
+        // The pair labs publish for one creatinine.
+        $creatinine = array_map(fn (array $written): int => $this->lab(['analyte' => 'Creatinine', 'value' => $written[0], 'unit' => $written[1], 'collection_datetime' => '2026-01-01 08:00:00'])->id, [['88.4', 'umol/L'], ['1', 'mg/dL']]);
+        $this->assertSame([$creatinine], array_column($this->trend('creatinine')['points'], 'result_ids'));
+
         // 1400 * 0.001 is not quite the float 1.4, but it is one value in two units.
         $eosinophils = array_map(fn (array $written): int => $this->lab(['analyte' => 'Eosinophils', 'value' => $written[0], 'unit' => $written[1], 'collection_datetime' => '2026-01-01 08:00:00'])->id, [['1400', 'cells/uL'], ['1.4', 'K/uL']]);
         $this->assertSame([$eosinophils], array_column($this->trend((string) $eosinophils[0])['points'], 'result_ids'));
@@ -337,7 +341,6 @@ final class PhrLabTrendsTest extends TestCase
             PhrLabResult::withTrashed()->whereKey($second->id)->update($before);
         }
         $choose(['loinc_code' => '718-7'])->assertUnprocessable()->assertJsonValidationErrors('loinc_code');
-        $choose(['result_ids' => [$first->id, $first->id]])->assertUnprocessable();
         $this->assertSame([null, null, null], $codes(), 'Hemoglobin is not reported in mmol/L here');
 
         $viewer = $this->createUser();
@@ -357,21 +360,24 @@ final class PhrLabTrendsTest extends TestCase
 
     public function test_a_code_filled_on_import_reopens_review_only_where_it_names_another_test(): void
     {
-        $import = function (?string $loinc, string $analyte): PhrLabResult {
+        $import = function (?string $loinc, string $analyte, string $panel = 'BMP'): PhrLabResult {
             app(PhrStructuredDataImporter::class)->importUnreviewed($this->patient, $this->owner->id, 'phr_lab_result', [[
-                'external_id' => "result-{$analyte}", 'test_name' => 'BMP', 'analyte' => $analyte, 'loinc_code' => $loinc, 'value' => '90', 'unit' => 'mg/dL',
+                'external_id' => "result-{$analyte}", 'test_name' => $panel, 'analyte' => $analyte, 'loinc_code' => $loinc, 'value' => '90', 'unit' => 'mg/dL',
             ]], ['import_source' => 'synthetic']);
 
             return PhrLabResult::query()->where(['patient_id' => $this->patient->id, 'external_id' => "result-{$analyte}"])->sole();
         };
         foreach ([
-            ['Glucose', '2345-7', 'confirmed'],
-            ['Glucose, Serum', '3094-0', 'pending_review'],
-            ['GLUCOSE', '2339-0', 'pending_review'],
-            ['Glukose', '2345-7', 'confirmed'],
-        ] as [$analyte, $loinc, $status]) {
-            $import(null, $analyte)->update(['review_status' => 'confirmed']);
-            $this->assertSame([$loinc, $status], array_values($import($loinc, $analyte)->only(['loinc_code', 'review_status'])), "{$analyte} {$loinc}");
+            ['Glucose', '2345-7', 'confirmed', 'BMP'],
+            ['Glucose, Serum', '3094-0', 'pending_review', 'BMP'],
+            ['GLUCOSE', '2339-0', 'pending_review', 'BMP'],
+            ['Glukose', '2345-7', 'confirmed', 'BMP'],
+            // The panel says it is not the ordinary glucose the code names; an unknown code agrees.
+            ['Glucose 1', '2345-7', 'pending_review', 'Glucose Tolerance Test'],
+            ['Glucose 2', '20438-8', 'confirmed', 'Glucose Tolerance Test'],
+        ] as [$analyte, $loinc, $status, $panel]) {
+            $import(null, $analyte, $panel)->update(['review_status' => 'confirmed']);
+            $this->assertSame([$loinc, $status], array_values($import($loinc, $analyte, $panel)->only(['loinc_code', 'review_status'])), "{$analyte} {$loinc}");
         }
     }
 

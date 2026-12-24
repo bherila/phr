@@ -52,6 +52,8 @@ it('writes readings as the lab did, or converted, with units a person reads', ()
   expect([false, true].map((range_min_inclusive) => trendRange({ ...upTo, range_min: 5, range_max: null, range_min_inclusive }))).toEqual(['>5', '≥5'])
   // A source that writes the unit in the value does not make it read twice.
   expect(trendValue({ ...POINT, value: 140, source_value: '140 mmol/L', source_unit: 'mmol/L' })).toBe('140')
+  expect([['2.31', '1'], ['11', '1'], ['11 1', '1'], ['2.1', '1']].map(([source_value, source_unit]) => trendValue({ ...POINT, value: 1, source_value: source_value!, source_unit: source_unit! })))
+    .toEqual(['2.31', '11', '11', '2.1'])
   expect(reportedAs({ ...CONVERTED, source_value: '5.5 mmol/L' })).toBe('5.5 mmol/L')
   expect([['<5 mg/L', 'mg/L'], ['3 g/L', 'g/L'], ['Positive', 'positive'], [null, 'g/L']].map(([source_value, source_unit]) => sourceReading({ ...POINT, value: null, source_value: source_value!, source_unit: source_unit! })))
     .toEqual(['<5 mg/L', '3 g/L', 'Positive positive', '— g/L'])

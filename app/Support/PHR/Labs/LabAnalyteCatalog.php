@@ -205,7 +205,7 @@ final class LabAnalyteCatalog
         'creatinine' => [
             'name' => 'Creatinine',
             'unit' => 'mg/dL',
-            'units' => ['mg/dl' => 1.0, 'umol/l' => 0.0113122],
+            'units' => ['mg/dl' => 1.0, 'umol/l' => 1 / 88.4],
             'loinc' => ['2160-0', '14682-9'],
             'aliases' => ['Creatinine', 'Creatinine level', 'Creat'],
         ],

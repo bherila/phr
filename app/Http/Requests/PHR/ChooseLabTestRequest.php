@@ -22,14 +22,15 @@ class ChooseLabTestRequest extends FormRequest
         return [
             'loinc_code' => ['required', 'string', 'max:20', 'regex:'.PhrClinicalNote::LOINC_PATTERN],
             'series' => ['required', 'string', 'size:64'],
-            'result_ids' => ['required', 'array', 'list', 'max:5000'],
-            'result_ids.*' => ['integer', 'min:1', 'distinct'],
+            // As many as the series has: the page shows, and offers to set, all of them.
+            'result_ids' => ['required', 'array', 'list'],
+            'result_ids.*' => ['integer', 'min:1'],
         ];
     }
 
     /** @return list<int> */
     public function resultIds(): array
     {
-        return array_values(array_map(intval(...), (array) $this->validated('result_ids')));
+        return array_values(array_unique(array_map(intval(...), (array) $this->validated('result_ids'))));
     }
 }

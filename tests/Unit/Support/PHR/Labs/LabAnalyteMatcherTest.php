@@ -34,11 +34,11 @@ final class LabAnalyteMatcherTest extends TestCase
         foreach (['Protein/Creatinine Ratio', 'Protein/Creat Ratio, Ur', 'Prot+CreatU (Random)', 'U/A Complete', 'Electrolytes, Random U', 'Electrolytes, U', 'UPEP', 'Dialysate', 'UDS'] as $panel) {
             yield "a urine or dialysate panel: {$panel}" => [null, 'Creatinine', $panel, 'mg/dL', null];
         }
-        foreach (['Glucose, 2 hour', 'Glucose 1hr', 'Glucose, 30 min', 'Two Hour Glucose', 'Glucose 2 h post 75 g', 'Glucose, Fasting and 2 Hour'] as $panel) {
+        foreach (['Glucose, 2 hour', 'Glucose 1hr', 'Glucose, 30 min', 'Two Hour Glucose', 'Glucose 2 h post 75 g', 'Glucose, Fasting and 2 Hour', 'Glucose, Fasting & 2 Hour', 'Glucose, fasting for 12 hours, 1 hr'] as $panel) {
             yield "a time after a dose: {$panel}" => [null, 'Glucose', $panel, 'mg/dL', null];
         }
         yield 'a timed panel with the code' => ['2345-7', 'Glucose', 'Glucose, 2 hour', 'mg/dL', 'glucose'];
-        foreach (['Basic Metabolic Panel (8)', 'BMP, 12 hour fasting', 'BMP, fasting 12 hours', 'BMP w/ eGFR mL/min/1.73m2'] as $panel) {
+        foreach (['Basic Metabolic Panel (8)', 'BMP, 12 hour fasting', 'BMP, fasting 12 hours', 'BMP, fasting for 12 hours', 'BMP, fasting 8-12 hours', 'BMP (10+ hr fast)', 'BMP w/ eGFR mL/min/1.73m2'] as $panel) {
             yield "no time after a dose: {$panel}" => [null, 'Glucose', $panel, 'mg/dL', 'glucose'];
         }
         yield 'the hour of a sedimentation rate' => [null, 'ESR', 'Sed Rate, 1 hour', 'mm/hr', 'esr'];
@@ -106,6 +106,7 @@ final class LabAnalyteMatcherTest extends TestCase
         ] as [$analyte, $value, $unit, $expected]) {
             $this->assertEqualsWithDelta($expected, LabAnalyteCatalog::convert($analyte, $value, $unit), 0.0001 + abs($expected) * 0.0005, "{$analyte} {$unit}");
         }
+        $this->assertSame(LabAnalyteCatalog::convertExactly('creatinine', 88.4, 'umol/L'), 1.0, 'The published pair is one value');
         $this->assertSame(141.123456, LabAnalyteCatalog::convert('sodium', 141.123456, 'mEq/L'), 'Its own unit is not rounded');
         $this->assertNull(LabAnalyteCatalog::convert('glucose', 5.5, null));
         $this->assertNull(LabAnalyteCatalog::convert('glucose', 5.5, 'g/L'));

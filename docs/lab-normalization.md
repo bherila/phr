@@ -49,7 +49,8 @@ own stays cleared: importing the source again does not put it back.
 | AI extraction, or an agent | only when the document prints one |
 
 Importing a document again adds codes to results read before codes were kept, without reopening
-their review, unless the code names another test than the result's own name does. A FHIR result's
+their review, unless the code names another test than the result's own name does (an ordinary
+glucose, on a result from a tolerance test). A FHIR result's
 panel is now the name of the `DiagnosticReport` (or the grouping Observation) that lists it; a
 result imported before that keeps the name it has, and so does one imported again from a bundle
 that leaves the report out.
