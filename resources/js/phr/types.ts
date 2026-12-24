@@ -230,6 +230,8 @@ export const PhrLabPanelResultRowSchema = z.object({
   result_datetime: nullableString,
   collection_datetime: nullableString,
   trend: z.enum(['up', 'down', 'flat']).nullable(),
+  /** Whether the result is in its test's trend: a rejected or withdrawn one is not. */
+  has_trend: z.boolean().default(true),
 })
 
 export type PhrLabPanelResultRow = z.infer<typeof PhrLabPanelResultRowSchema>

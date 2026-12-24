@@ -33,7 +33,8 @@ change applies to every result at once, and no record's version moves.
 - **Through the API or MCP**, set `loinc_code` with `lab_results.upsert` or `.update`. As with any
   agent write, the result goes back to review.
 
-Changing a result's analyte clears its code, unless the same edit sets one.
+Changing a result's analyte clears its code, unless the same edit sets one. A code cleared on its
+own stays cleared: importing the source again does not put it back.
 
 ## Where codes come from
 
@@ -56,7 +57,9 @@ Observation) that lists it; a result imported before that keeps the name it has.
 - Rejected, retracted, deleted, canceled and entered-in-error results are left out. Results
   waiting for review are included and marked.
 - A reading is dated by collection, or by result time where collection is unknown.
-- "<5" is a limit, not a measurement: it is drawn as an open circle and never compared.
+- "<5" is a limit, not a measurement: it is drawn as an open circle and never compared, and the
+  result after it has no arrow. A FHIR value's `comparator` is kept in the value's text.
+- A comma is read only where it groups thousands. "5,4" is listed as not a number, never as 54.
 - A result with no unit, an unknown unit, words or no date is listed beside the chart with the
   reason. The one exception is a test that has no unit, such as an INR.
 - The same test, time and value from two sources is one reading that names both records.

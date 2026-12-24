@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Labs;
 
 use App\Models\PhrLabResult;
+use App\Services\PHR\Import\ValueCoercion;
 use App\Support\PHR\Labs\LabAnalyteCatalog;
 use App\Support\PHR\Labs\LabAnalyteMatcher;
 use App\Support\PHR\Labs\LabUnits;
@@ -104,18 +105,31 @@ final readonly class LabReading
 
     /**
      * The result's number and the inequality it was stated with. The inequality may be only in
-     * the text ("<5" beside a value_numeric of 5), so the text is read even when there is a number.
+     * the text ("<5 mg/dL" beside a value_numeric of 5), so the text is read even when there is a
+     * number. A number that is only the text with its comma dropped ("5,4" stored as 54) is one an
+     * earlier import misread, and is not used.
      *
      * @return array{0: float|null, 1: string|null}
      */
     private static function number(PhrLabResult $result): array
     {
-        $text = str_replace(',', '', trim((string) $result->value));
-        $stated = preg_match('/^(<=|>=|≤|≥|<|>)\s*(\d*\.?\d+)$/u', $text, $parts) === 1;
-        $comparator = $result->value_comparator ?? ($stated ? strtr($parts[1], ['≤' => '<=', '≥' => '>=']) : null);
-        $number = self::decimal($result->value_numeric) ?? ($stated ? (float) $parts[2] : self::decimal($text));
+        $text = trim((string) $result->value);
+        $stated = null;
+        if (preg_match('/^(<|>|≤|≥)\s*(=|or\s*=|or\s+equal\s+to)?\s*(?=[\d.])/u', $text, $parts) === 1) {
+            $stated = strtr($parts[1], ['≤' => '<=', '≥' => '>=']);
+            $stated .= isset($parts[2]) && strlen($stated) === 1 ? '=' : '';
+            // The number the limit is, up to its unit.
+            $text = (string) preg_replace('/(?<=\d)(?:\s.*|[^\d.,\s].*)$/us', '', substr($text, strlen($parts[0])));
+        }
+        $read = self::decimal(ValueCoercion::numeric($text));
+        $number = self::decimal($result->value_numeric);
+        if ($read === null && $number !== null && str_contains($text, ',') && self::decimal(str_replace(',', '', $text)) === $number) {
+            $number = null;
+        }
+        $number ??= $read;
+        $comparator = trim((string) $result->value_comparator) ?: $stated;
 
-        return [$number, $number === null || $comparator === '' ? null : $comparator];
+        return [$number, $number === null ? null : $comparator];
     }
 
     private static function decimal(?string $value): ?float

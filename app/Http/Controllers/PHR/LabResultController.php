@@ -74,6 +74,8 @@ class LabResultController extends Controller
                     'result_datetime' => $result->result_datetime?->toDateTimeString(),
                     'collection_datetime' => $result->collection_datetime?->toDateTimeString(),
                     'trend' => $directions[$result->id] ?? null,
+                    // A rejected or withdrawn result is in its panel, but in no trend.
+                    'has_trend' => array_key_exists($result->id, $directions),
                 ];
             })
             ->values();

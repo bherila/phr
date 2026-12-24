@@ -135,6 +135,7 @@ final class PhrLabTrends
      * The catalog tests a person may say an unrecognized series is, each with the LOINC code
      * that says so. None where the source's code already names another test, or where the name
      * says another specimen; else those reported in the series' unit, or all when it has none.
+     * The code agrees with the unit: a glucose in mmol/L is not given the code for mg/dL.
      *
      * @param  array<string, mixed>  $trend  a trend() result
      * @return list<array{loinc_code: string, name: string, unit: string}>
@@ -148,9 +149,12 @@ final class PhrLabTrends
         }
         $unit = LabUnits::fold($latest['source_unit']);
         $choices = [];
-        foreach (LabAnalyteCatalog::ANALYTES as $entry) {
+        foreach (LabAnalyteCatalog::ANALYTES as $key => $entry) {
             if ($unit === LabUnits::NONE || isset($entry['units'][$unit])) {
-                $choices[] = ['loinc_code' => $entry['loinc'][0], 'name' => $entry['name'], 'unit' => $entry['unit']];
+                $code = LabAnalyteCatalog::codeFor($key, $unit);
+                if ($code !== null) {
+                    $choices[] = ['loinc_code' => $code, 'name' => $entry['name'], 'unit' => $entry['unit']];
+                }
             }
         }
 
@@ -202,8 +206,10 @@ final class PhrLabTrends
     }
 
     /**
-     * Which way each result moved from the measurement before it, by result id: 'up', 'down' or
-     * 'flat', or null where there is none, or where either is a bound or cannot be compared.
+     * Which way each result moved from the reading before it, by result id: 'up', 'down' or
+     * 'flat', or null where there is none, or where either is a bound: 8 after "<5" is not a fall
+     * from the 10 before that. A result that is not a number is passed over. A result that does not
+     * stand has no trend, and no key.
      *
      * @param  list<int>  $resultIds
      * @return array<int, 'up'|'down'|'flat'|null>
@@ -211,13 +217,17 @@ final class PhrLabTrends
     public function directions(PhrPatient $patient, array $resultIds): array
     {
         $readings = $this->readings($patient);
-        $directions = array_fill_keys($resultIds, null);
-        /** @var array<string, LabReading> $previous the latest measurement of each series so far */
+        $asked = array_fill_keys($resultIds, true);
+        $directions = [];
+        /** @var array<string, LabReading> $previous the latest reading of each series so far */
         $previous = [];
-        /** @var array<string, LabReading> $current the measurement at the moment being read */
+        /** @var array<string, LabReading> $current the reading at the moment being read */
         $current = [];
         foreach ($readings as $reading) {
-            if ($reading->at === null || ! $reading->isMeasured()) {
+            if (isset($asked[$reading->result->id])) {
+                $directions[$reading->result->id] = null;
+            }
+            if ($reading->at === null || $reading->value === null) {
                 continue;
             }
             // Results of one moment (a duplicate, a correction) are each compared with the
@@ -227,7 +237,7 @@ final class PhrLabTrends
             }
             $current[$reading->series] = $reading;
             $before = $previous[$reading->series] ?? null;
-            if ($before !== null && array_key_exists($reading->result->id, $directions)) {
+            if ($before !== null && $before->isMeasured() && $reading->isMeasured() && isset($asked[$reading->result->id])) {
                 $directions[$reading->result->id] = ['down', 'flat', 'up'][($reading->value <=> $before->value) + 1];
             }
         }
@@ -253,7 +263,8 @@ final class PhrLabTrends
 
     /**
      * One reading for each measurement: the same test, moment and value read from two sources
-     * (a C-CDA and a FHIR export of one chart) is one measurement, with both records' ids.
+     * (a C-CDA and a FHIR export of one chart) is one measurement, with both records' ids. It
+     * takes the place of its latest record, so the last of a moment's values is the latest one.
      *
      * @param  list<LabReading>  $readings
      * @return list<array{0: LabReading, 1: list<int>}>
@@ -266,7 +277,9 @@ final class PhrLabTrends
             $key = $reading->at === null || $reading->value === null
                 ? 'result:'.$id
                 : implode("\0", [$reading->series, $reading->at->toDateTimeString(), $reading->comparator, $reading->value]);
-            $merged[$key] = [$reading, [...($merged[$key][1] ?? []), $id]];
+            $ids = [...($merged[$key][1] ?? []), $id];
+            unset($merged[$key]);
+            $merged[$key] = [$reading, $ids];
         }
 
         return array_values($merged);

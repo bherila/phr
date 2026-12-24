@@ -10,14 +10,17 @@ use App\Models\User;
 use App\Services\PHR\Export\PhrCcdaExporter;
 use App\Services\PHR\Export\PhrExportDataService;
 use App\Services\PHR\Export\PhrFhirExporter;
+use App\Services\PHR\Import\Ehi\Mapping\EhiTargetDigest;
 use App\Services\PHR\Import\PhrCcdaImporter;
 use App\Services\PHR\Import\PhrFhirImporter;
+use App\Services\PHR\Labs\LabReading;
 use App\Support\AgentApi\AgentApiResponseSchemaCatalog;
 use App\Support\AgentApi\AgentApiScopes;
 use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
 use Mcp\Server\Capability\Discovery\SchemaValidator;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\Concerns\ConfiguresPassportKeys;
 use Tests\TestCase;
@@ -83,12 +86,62 @@ final class PhrLabTrendsTest extends TestCase
 
         $this->sodium('<150', '2026-01-04');
         $this->assertNull($this->arrow($this->sodium('>120', '2026-01-05')), 'A bound has no direction');
-        $this->assertSame('flat', $this->arrow($this->sodium('140', '2026-01-06')), 'A bound is not compared with');
+        $this->assertNull($this->arrow($this->sodium('140', '2026-01-06')), 'A bound is not compared with, nor skipped for an older result');
         // Two records of one draw are each compared with the draw before.
         $first = $this->sodium('138', '2026-01-07');
         $second = $this->sodium('138', '2026-01-07');
         $this->assertSame(['down', 'down'], [$this->arrow($first), $this->arrow($second)]);
         $this->assertNull($this->arrow($this->lab(['analyte' => 'Sodium', 'value' => 'Hemolyzed', 'collection_datetime' => '2026-01-08'])));
+        $this->assertSame('up', $this->arrow($this->sodium('139', '2026-01-09')), 'Words are passed over');
+    }
+
+    public function test_only_a_result_that_stands_has_a_trend_to_open(): void
+    {
+        $standing = $this->sodium('139', '2026-01-01');
+        $rejected = $this->sodium('150', '2026-01-01', ['review_status' => 'rejected']);
+        $canceled = $this->sodium('151', '2026-01-01', ['result_status' => 'canceled']);
+        $rows = $this->actingAs($this->owner)->getJson($this->url("labs/{$rejected->id}"))->assertOk()->json('panel.rows');
+        $this->assertSame([$standing->id => true, $rejected->id => false, $canceled->id => false], array_column($rows, 'has_trend', 'id'));
+    }
+
+    /** @return iterable<string, array{0: string, 1: float|null, 2: float|null, 3: string|null}> */
+    public static function writtenValues(): iterable
+    {
+        // text, stored number, number read, comparator read
+        yield 'a limit with its unit' => ['<5 mmol/L', 5.0, 5.0, '<'];
+        yield 'a limit with its unit and no number' => ['> 60 mL/min/1.73', null, 60.0, '>'];
+        yield 'a limit in words' => ['> or = 60', 60.0, 60.0, '>='];
+        yield 'a limit in a sign' => ['≥1,200', null, 1200.0, '>='];
+        yield 'thousands' => ['1,234', null, 1234.0, null];
+        yield 'a decimal comma an import misread' => ['5,4', 54.0, null, null];
+        yield 'a decimal comma beside its number' => ['5,4', 5.4, 5.4, null];
+        yield 'a limit with a decimal comma' => ['<0,9', null, null, null];
+        yield 'a stored number' => ['140 mmol/L', 140.0, 140.0, null];
+    }
+
+    #[DataProvider('writtenValues')]
+    public function test_a_value_is_read_as_the_lab_wrote_it(string $text, ?float $stored, ?float $number, ?string $comparator): void
+    {
+        $reading = LabReading::of($this->sodium($text, '2026-01-01', ['value_numeric' => $stored, 'value_comparator' => '']));
+        $this->assertSame([$number, $comparator], [$reading->value, $reading->comparator]);
+    }
+
+    public function test_a_value_repeated_after_a_correction_is_the_one_shown(): void
+    {
+        $first = $this->sodium('139', '2026-01-01');
+        $second = $this->sodium('141', '2026-01-01');
+        $third = $this->sodium('139', '2026-01-01');
+        $cell = $this->panel('bmp')['draws'][0]['results']['sodium'];
+        $this->assertSame([$third->id, [$first->id, $third->id], [$second->id]], [$cell['result_id'], $cell['result_ids'], $cell['other_result_ids']]);
+        $this->assertSame($third->id, $this->actingAs($this->owner)->getJson($this->url('lab-trends'))->json('tests.0.latest.result_id'));
+    }
+
+    public function test_the_loinc_code_a_migration_added_leaves_a_pending_ehi_proposals_digest_as_it_was(): void
+    {
+        $lab = $this->sodium('139', '2026-01-01');
+        $older = (new PhrLabResult)->setRawAttributes(array_diff_key($lab->getAttributes(), ['loinc_code' => true]), true);
+        $this->assertSame(EhiTargetDigest::of($older), EhiTargetDigest::of($lab));
+        $this->assertNotSame(EhiTargetDigest::of($older), EhiTargetDigest::of($lab->forceFill(['loinc_code' => '2951-2'])));
     }
 
     public function test_one_measurement_from_two_sources_is_one_point_and_what_has_no_place_says_why(): void
@@ -190,6 +243,9 @@ final class PhrLabTrendsTest extends TestCase
         $unknown = $this->lab(['analyte' => 'Natrium', 'value' => '140', 'unit' => 'mmol/L']);
         $this->assertSame('2951-2', $offered($unknown)['Sodium']);
         $this->assertArrayNotHasKey('Hematocrit', $offered($unknown), 'Not a unit it is reported in');
+        $this->assertSame('14749-6', $offered($unknown)['Glucose'], 'The code for moles, as the result is');
+        $this->assertArrayNotHasKey('Vitamin D, 25-hydroxy', $offered($this->lab(['analyte' => 'Vit D', 'value' => '75', 'unit' => 'nmol/L'])), 'No code for moles');
+        $this->assertSame('2345-7', $offered($this->lab(['analyte' => 'Glukose', 'value' => '90', 'unit' => 'mg/dL']))['Glucose']);
         $this->assertSame([], $offered($this->lab(['analyte' => 'Sodium', 'test_name' => 'Urine electrolytes', 'value' => '40', 'unit' => 'mmol/L'])));
         $this->assertSame([], $offered($this->lab(['analyte' => 'Glucose', 'loinc_code' => '2339-0', 'value' => '90', 'unit' => 'mg/dL'])));
         $this->assertSame([], $offered($this->sodium('140', '2026-01-01')), 'Already recognized');
@@ -224,6 +280,22 @@ final class PhrLabTrendsTest extends TestCase
         $this->assertSame(['2951-2', 'Natrium', 'confirmed'], array_values($labs['Natrium']->refresh()->only(['loinc_code', 'test_name', 'review_status'])));
         $this->assertSame(3, PhrLabResult::query()->where('patient_id', $this->patient->id)->count());
 
+        // Nor one whose code has no text, which was read with no panel at all.
+        unset($bundle['entry'][0]['resource']['code']['text']);
+        $bundle['entry'][0]['resource']['code']['coding'][0]['display'] = 'Natrium';
+        PhrLabResult::query()->whereKey($labs['Natrium']->id)->update(['test_name' => null, 'review_status' => 'confirmed']);
+        app(PhrFhirImporter::class)->importBundle($bundle, $this->patient, $this->owner->id);
+        $this->assertSame([null, 'confirmed'], array_values($labs['Natrium']->refresh()->only(['test_name', 'review_status'])));
+
+        // A code a person cleared is not put back; one they never touched is.
+        $this->actingAs($this->owner)->patchJson($this->url("lab-results/{$labs['Natrium']->id}"), ['loinc_code' => null])->assertOk()->assertJsonPath('lab_result.loinc_code', null);
+        app(PhrFhirImporter::class)->importBundle($bundle, $this->patient, $this->owner->id);
+        $this->assertNull($labs['Natrium']->refresh()->loinc_code);
+        $this->patchJson($this->url("lab-results/{$labs['Natrium']->id}"), ['loinc_code' => null])->assertOk();
+        app(PhrFhirImporter::class)->importBundle($bundle, $this->patient, $this->owner->id);
+        $this->assertNull($labs['Natrium']->refresh()->loinc_code, 'Cleared twice is still cleared');
+        $this->patchJson($this->url("lab-results/{$labs['Natrium']->id}"), ['loinc_code' => '2951-2'])->assertOk()->assertJsonPath('lab_result.loinc_code', '2951-2');
+
         // PHR's own exports state the code, and read back with it and the source's name.
         PhrLabResult::query()->where('patient_id', $this->patient->id)->update(['review_status' => 'confirmed']);
         $data = app(PhrExportDataService::class)->load($this->patient);
@@ -237,6 +309,20 @@ final class PhrLabTrendsTest extends TestCase
         }
         $expected = ['Natrium' => '2951-2', 'Potassium' => null, 'TSH' => null];
         $this->assertSame(['fhir' => $expected, 'ccda' => $expected], $codes);
+    }
+
+    public function test_a_fhir_limit_is_not_read_as_a_measurement(): void
+    {
+        $limit = ['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => [['fullUrl' => 'urn:uuid:crp', 'resource' => [
+            'resourceType' => 'Observation', 'id' => 'crp', 'status' => 'final', 'category' => [['coding' => [['code' => 'laboratory']]]],
+            'code' => ['text' => 'CRP'], 'effectiveDateTime' => '2026-01-01T08:00:00Z',
+            'valueQuantity' => ['value' => 5, 'comparator' => '<', 'unit' => 'mg/L'],
+        ]]]];
+        app(PhrFhirImporter::class)->importBundle($limit, $this->patient, $this->owner->id);
+        $lab = PhrLabResult::query()->where('patient_id', $this->patient->id)->sole();
+        $this->assertSame(['<5 mg/L', null], [$lab->value, $lab->value_numeric]);
+        $point = $this->trend('crp')['points'][0];
+        $this->assertEquals([5, '<'], [$point['value'], $point['comparator']]);
     }
 
     public function test_an_agent_reads_the_same_trends_over_rest_and_mcp(): void

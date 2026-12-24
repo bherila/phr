@@ -37,7 +37,7 @@ const ReviewResponseSchema = PhrLabResultResponseSchema.extend({ can_manage: z.b
 /** The arrow against the reading before, which opens the test's whole trend where there is one to open. */
 function TrendArrow({ row, onDrill }: { row: PhrLabPanelResultRow, onDrill: PhrDetailPageProps['onDrill'] }) {
   const arrow = trendLabel(row.trend)
-  if (!onDrill) return <span aria-label={`Trend ${arrow}`}>{arrow}</span>
+  if (!onDrill || !row.has_trend) return <span aria-label={`Trend ${arrow}`}>{arrow}</span>
   return (
     <button
       type="button"

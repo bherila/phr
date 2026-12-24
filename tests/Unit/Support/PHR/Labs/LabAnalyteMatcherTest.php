@@ -31,6 +31,15 @@ final class LabAnalyteMatcherTest extends TestCase
         yield 'a longer name' => [null, 'Glucose, 2 hour', null, 'mg/dL', null];
         yield 'a urine panel' => [null, 'Glucose', 'Urinalysis, Complete', 'mg/dL', null];
         yield 'a urine ratio panel' => [null, 'Creatinine', 'Microalbumin/Creatinine Ratio, Random Urine', 'mg/dL', null];
+        foreach (['Protein/Creatinine Ratio', 'Protein/Creat Ratio, Ur', 'Prot+CreatU (Random)', 'U/A Complete', 'Electrolytes, Random U', 'Electrolytes, U', 'UPEP', 'Dialysate', 'UDS'] as $panel) {
+            yield "a urine or dialysate panel: {$panel}" => [null, 'Creatinine', $panel, 'mg/dL', null];
+        }
+        foreach (['Glucose Tol Test', '2 Hour Post Prandial', 'Protein Electro'] as $panel) {
+            yield "a timed or fractionated test: {$panel}" => [null, 'Glucose', $panel, 'mg/dL', null];
+        }
+        foreach (['Random Glucose', 'Electrolytes', 'BUN/Creatinine Ratio', 'Dialysis Labs, Monthly', 'Renal Function Panel'] as $panel) {
+            yield "a blood panel: {$panel}" => [null, 'Creatinine', $panel, 'mg/dL', 'creatinine'];
+        }
         yield 'another fluid' => [null, 'Albumin', 'Body Fluid Panel', 'g/dL', null];
         yield 'ionized calcium' => [null, 'Calcium, Ionized', null, 'mg/dL', null];
         yield 'electrophoresis' => [null, 'Albumin', 'Protein Electrophoresis', 'g/dL', null];

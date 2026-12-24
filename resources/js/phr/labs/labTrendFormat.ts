@@ -34,11 +34,13 @@ export function reportedAs(point: PhrLabTrendPoint): string | null {
   return [point.source_value, displayUnits(point.source_unit)].filter(Boolean).join(' ')
 }
 
+/** The range in the test's unit, or the lab's own words, with its unit where that is another one. */
 export function trendRange(point: PhrLabTrendPoint): string | null {
   const min = formatLabReferenceBound(point.range_min)
   const max = formatLabReferenceBound(point.range_max)
   if (min !== null && max !== null) return `${min}–${max}`
   if (max !== null) return `up to ${max}`
   if (min !== null) return `from ${min}`
-  return point.source_range
+  if (!point.converted || !point.source_range || !point.source_unit || point.source_range.includes(point.source_unit)) return point.source_range
+  return `${point.source_range} ${displayUnits(point.source_unit)}`
 }

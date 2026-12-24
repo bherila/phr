@@ -24,9 +24,10 @@ final class LabAnalyteMatcher
     /**
      * Words in a result's or its panel's name that say it is not the ordinary blood test of the
      * same name: another specimen, a timed or fractionated test, or a urine panel that prints a
-     * bare "Creatinine" or "Glucose".
+     * bare "Creatinine" or "Glucose". Read from folded names, so "U/A" is "u a" and a closing
+     * ", U" is a last word "u".
      */
-    private const string ANOTHER_TEST = '/\b(?:urine|urinary|urinalysis|ua|uacr|microalbumin|microalb|albumin creatinine|albumin creat|creatinine clearance|csf|cerebrospinal|spinal|fluid|pleural|peritoneal|ascites|synovial|stool|fecal|faecal|semen|saliva|sweat|24 ?h(?:r|rs|our|ours)?|drug|electrophoresis|tolerance|gtt|ogtt|gestational|ionized|ionised|blood gas(?:es)?|abg|vbg|poc|point of care|fingerstick|meter|cord)\b/';
+    private const string ANOTHER_TEST = '/\b(?:urine|urinary|urinalysis|ua|u a|ur|u(?= \||$)|uacr|upcr|uds|upep|spep|microalbumin|microalb|albumin creatinine|albumin creat|prot(?:ein)? creat(?:inine|u)?|creatu|creatinine clearance|csf|cerebrospinal|spinal|fluid|pleural|peritoneal|dialysate|ascites|synovial|stool|fecal|faecal|semen|saliva|sweat|24 ?h(?:r|rs|our|ours)?|drug|electro(?:phoresis)?|tolerance|tol test|post ?prandial|pp|gtt|ogtt|gestational|ionized|ionised|blood gas(?:es)?|abg|vbg|poc|point of care|fingerstick|meter|cord)\b/';
 
     /** Said of the blood test itself, and so no part of its name. */
     private const string SPECIMEN = '/ (?:serum|plasma|blood|serum plasma|serum or plasma|s|p)$/';

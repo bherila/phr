@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\SoftDeletesWithIdentity;
 use App\Traits\SerializesDatesAsLocal;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -149,6 +150,10 @@ class PhrLabResult extends Model
      * same goes for a value or date and its provenance: an edited "6" must not
      * keep the "<" or the raw text of the "<5" it replaced.
      *
+     * A LOINC code cleared on its own is stored as an empty string, which reads as null:
+     * someone said the source's code is wrong, so importing the source again must not put
+     * it back, as it does where no code was ever read.
+     *
      * @param  array<string, mixed>  $attributes
      */
     public function fill(array $attributes): static
@@ -165,6 +170,11 @@ class PhrLabResult extends Model
             }
         }
 
+        if (array_key_exists('loinc_code', $attributes) && $attributes['loinc_code'] === null
+            && ! $this->isDirty('analyte') && $this->getRawOriginal('loinc_code') !== null) {
+            $this->setAttribute('loinc_code', '');
+        }
+
         foreach (self::RANGE_BOUNDS as $bound => $inclusive) {
             if (array_key_exists($bound, $attributes)
                 && ! array_key_exists($inclusive, $attributes)
@@ -174,6 +184,12 @@ class PhrLabResult extends Model
         }
 
         return $this;
+    }
+
+    /** @return Attribute<string|null, string|null> */
+    protected function loincCode(): Attribute
+    {
+        return Attribute::get(static fn (?string $code): ?string => $code === '' ? null : $code);
     }
 
     /**

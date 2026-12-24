@@ -1178,6 +1178,10 @@ class PhrFhirImporter
             ]], ['import_source' => 'fhir']);
         }
 
+        // A limit is not a measurement: "<5" is kept as written, and has no number of its own.
+        $comparator = $quantity['comparator'] ?? null;
+        $isLimit = isset($quantity['value']) && in_array($comparator, ['<', '<=', '>=', '>'], true);
+
         return $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_lab_result', [[
             'external_id' => $externalId,
             'test_name' => $this->labTestName($resource, $patient, $externalId, $position),
@@ -1185,8 +1189,8 @@ class PhrFhirImporter
             'loinc_code' => $this->codeForSystem($resource['code'] ?? null, 'loinc'),
             'observed_at' => $resource['effectiveDateTime'] ?? null,
             'result_datetime' => $resource['issued'] ?? $resource['effectiveDateTime'] ?? null,
-            'value' => $value,
-            'value_numeric' => $quantity['value'] ?? null,
+            'value' => $isLimit ? $comparator.$value : $value,
+            'value_numeric' => $isLimit ? null : $quantity['value'] ?? null,
             'unit' => $quantity['unit'] ?? $quantity['code'] ?? null,
             'range_min' => data_get($resource, 'referenceRange.0.low.value'),
             'range_max' => data_get($resource, 'referenceRange.0.high.value'),
@@ -1200,16 +1204,16 @@ class PhrFhirImporter
 
     /**
      * The panel an Observation was reported in, else its own name. A result read before
-     * panels were, still holding its own name, keeps it: the source has not changed, so
-     * importing it again must not reopen its review.
+     * panels were, still holding its own name (or none, where its code has no text), keeps
+     * it: the source has not changed, so importing it again must not reopen its review.
      *
      * @param  array<string, mixed>  $resource
      */
-    private function labTestName(array $resource, PhrPatient $patient, ?string $externalId, ?int $position): mixed
+    private function labTestName(array $resource, PhrPatient $patient, ?string $externalId, ?int $position): ?string
     {
-        $own = data_get($resource, 'code.text');
+        $own = ValueCoercion::string(data_get($resource, 'code.text'));
         $panel = $position === null ? null : $this->labPanels[$position] ?? null;
-        if ($panel === null || $panel === $own || ! is_string($own) || $externalId === null) {
+        if ($panel === null || $panel === $own || $externalId === null) {
             return $panel ?? $own;
         }
         $keepsOwn = PhrLabResult::query()

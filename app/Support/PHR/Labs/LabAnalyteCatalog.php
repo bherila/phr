@@ -736,6 +736,23 @@ final class LabAnalyteCatalog
         return array_keys(array_filter(self::PANELS, static fn (array $panel): bool => in_array($analyte, $panel['analytes'], true)));
     }
 
+    /**
+     * The LOINC code that says a result reported in a unit is this test, or null when the catalog
+     * holds none that agrees with it: LOINC has one code for the mass and another for the moles.
+     *
+     * @param  string  $unit  as LabUnits::fold() writes it
+     */
+    public static function codeFor(string $analyte, string $unit): ?string
+    {
+        $codes = self::ANALYTES[$analyte]['loinc'];
+        if (preg_match('/mol|eq/', $unit) !== 1) {
+            return $codes[0];
+        }
+        $molar = array_values(array_filter($codes, static fn (string $code): bool => preg_match('/\[Moles\/volume]|IFCC/', self::LOINC_NAMES[$code]) === 1));
+
+        return $molar[0] ?? (str_contains(self::LOINC_NAMES[$codes[0]], '[Mass/volume]') ? null : $codes[0]);
+    }
+
     /** The panel an ordered test's name says it is, or null when it names none, or more than one. */
     public static function panelNamed(?string $testName): ?string
     {

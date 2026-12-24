@@ -42,6 +42,9 @@ it('writes readings as the lab did, or converted, with units a person reads', ()
   expect(trendValue({ ...CONVERTED, comparator: '<' })).toBe('<99.09')
   expect(trendValue({ ...POINT, value: null, source_value: 'Hemolyzed' })).toBe('Hemolyzed')
   expect([trendRange(POINT), trendRange(CONVERTED), trendRange({ ...POINT, range_max: null }), trendRange({ ...POINT, range_min: null, range_max: null })]).toEqual(['70–99', 'up to 100', 'from 70', '70-99'])
+  // A converted value never stands beside the lab's range as if both were in one unit.
+  const words = { ...CONVERTED, range_max: null, source_range: '3.9-5.5' }
+  expect([trendRange(words), trendRange({ ...words, source_range: '3.9-5.5 mmol/L' })]).toEqual(['3.9-5.5 mmol/L', '3.9-5.5 mmol/L'])
   expect([trendUnit('10*3/uL'), trendUnit('ug/dL'), trendUnit('')]).toEqual(['10³/µL', 'µg/dL', ''])
 })
 
