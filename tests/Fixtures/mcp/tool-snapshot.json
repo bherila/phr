@@ -1791,7 +1791,7 @@
                 "openWorldHint": false
             },
             "description": "Idempotently ingest a bounded Sinus Sentinel event batch using the device validation contract.",
-            "inputSchema": "sha256:69a42e1b41757b608d5d0793bd6e5f23084eac799d8c03fc97d1ce195be411c5",
+            "inputSchema": "sha256:05bfe19a9757cf2e7f86f9356b9b3a9060700d3a78e0a23685ad7a1486ef0d0c",
             "name": "respiratory_events.ingest",
             "outputSchema": "sha256:41513f36249eae7b7ca090a56f6350f49df89837d4c7a0271a4fb1b90eaff4b0",
             "title": "Ingest respiratory events"
@@ -1806,7 +1806,7 @@
             "description": "List bounded Sinus Sentinel events for an accessible patient.",
             "inputSchema": "sha256:f8fe2d2410de5ecdff0ea6d600efe8925c893bf6befa8ec8be02ac2b2a412620",
             "name": "respiratory_events.list",
-            "outputSchema": "sha256:b3cadef74848c70679c2de2774bca8374e6582eb5c063ed2cfcb37000d4172ce",
+            "outputSchema": "sha256:69c191a71fefda98ef52cecdfaec05ba8a41beb1800a4e1cdfc68e9204c090a0",
             "title": "List respiratory events"
         },
         "timeline.list": {

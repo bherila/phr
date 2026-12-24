@@ -116,6 +116,12 @@ patient-scoped duplicate lookup, and accepted/duplicate/rejected results. OAuth 
 add ordinary agent scopes, bounded cursor reads, audit metadata, and no-store headers;
 they do not weaken or replace the legacy device credential boundary.
 
+An event may carry how contested the device's decision was: `runner_up_class` (an event
+type, `speech` or `breathing`) with `runner_up_score`, `decision_margin` and `win_source`
+(`native` or `prototype`). All four are optional and null on events from a device that does
+not report them. An event with a field the service does not know is still rejected, so a
+device that sends a new field to an older installation must resend that event without it.
+
 Unified search uses a second fixed catalog of searchable columns and emits only a
 concise record envelope; it never serializes raw clinical text. EOB responses likewise
 omit raw parser payloads, member and tax identifiers, check numbers, and actor ids.

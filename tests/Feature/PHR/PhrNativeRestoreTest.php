@@ -1438,6 +1438,85 @@ final class PhrNativeRestoreTest extends TestCase
         @unlink($archivePath);
     }
 
+    public function test_an_archive_written_before_decision_uncertainty_still_restores(): void
+    {
+        $owner = User::factory()->create(['user_role' => 'user']);
+        $patient = $this->patientWithOwnerGrant((int) $owner->id);
+        $event = [
+            'phr_patient_id' => $patient->id,
+            'event_type' => 'cough',
+            'occurred_at' => now(),
+            'tz_offset_min' => 0,
+            'confidence' => 0.5,
+            'burst_count' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ];
+        DB::table('phr_respiratory_events')->insert([...$event, 'client_event_uuid' => 'synthetic-older-event']);
+        $columns = PhrNativeLifecycleCompatibility::TABLE_COLUMNS['phr_respiratory_events'];
+
+        $archivePath = $this->archiveCopy($patient, (int) $owner->id);
+        $this->mutateTableRecords($archivePath, 'phr_respiratory_events', static function (array $record) use ($columns): array {
+            foreach ($columns as $column) {
+                unset($record['attributes'][$column]);
+            }
+
+            return $record;
+        });
+
+        // Unchanged since the backup: the older record is recognised, not a conflict.
+        $unchanged = $this->readyAttempt($archivePath, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $unchanged->status, (string) $unchanged->failure_category);
+        $this->assertSame(1, $unchanged->plan_counts_json['tables']['phr_respiratory_events']['skip']);
+
+        DB::table('phr_patients')->where('id', $patient->id)->delete();
+        $attempt = $this->readyAttempt($archivePath, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
+        app(PhrNativeRestoreService::class)->apply($attempt->refresh());
+
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_COMPLETED, $attempt->refresh()->status);
+        $restored = DB::table('phr_respiratory_events')->where('phr_patient_id', $attempt->target_patient_root_id)->sole();
+        $this->assertSame('synthetic-older-event', $restored->client_event_uuid);
+        foreach ($columns as $column) {
+            $this->assertNull($restored->{$column});
+        }
+        @unlink($archivePath);
+    }
+
+    public function test_an_archive_carries_decision_uncertainty(): void
+    {
+        $owner = User::factory()->create(['user_role' => 'user']);
+        $patient = $this->patientWithOwnerGrant((int) $owner->id);
+        DB::table('phr_respiratory_events')->insert([
+            'phr_patient_id' => $patient->id,
+            'client_event_uuid' => 'synthetic-contested-event',
+            'event_type' => 'cough',
+            'occurred_at' => now(),
+            'tz_offset_min' => 0,
+            'confidence' => 0.5,
+            'burst_count' => 1,
+            'runner_up_class' => 'sniffle',
+            'runner_up_score' => 0.25,
+            'decision_margin' => 0.25,
+            'win_source' => 'native',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $archivePath = $this->archiveCopy($patient, (int) $owner->id);
+
+        DB::table('phr_patients')->where('id', $patient->id)->delete();
+        $attempt = $this->readyAttempt($archivePath, (int) $owner->id);
+        $this->assertSame(PhrNativeRestoreAttempt::STATUS_PREVIEW_READY, $attempt->status, (string) $attempt->failure_category);
+        app(PhrNativeRestoreService::class)->apply($attempt->refresh());
+
+        $restored = DB::table('phr_respiratory_events')->where('phr_patient_id', $attempt->refresh()->target_patient_root_id)->sole();
+        $this->assertSame('sniffle', $restored->runner_up_class);
+        $this->assertSame(0.25, (float) $restored->runner_up_score);
+        $this->assertSame(0.25, (float) $restored->decision_margin);
+        $this->assertSame('native', $restored->win_source);
+        @unlink($archivePath);
+    }
+
     public function test_an_archive_written_before_lab_and_encounter_context_still_restores(): void
     {
         $owner = User::factory()->create(['user_role' => 'user']);
