@@ -29,6 +29,12 @@ class RespiratoryEventResource extends JsonResource
             'peak_dbfs' => $event->peak_dbfs,
             'mean_dbfs' => $event->mean_dbfs,
             'noise_floor_dbfs' => $event->noise_floor_dbfs,
+            // How contested the device's decision was; null on events recorded
+            // before it reported this.
+            'runner_up_class' => $event->runner_up_class,
+            'runner_up_score' => $event->runner_up_score,
+            'decision_margin' => $event->decision_margin,
+            'win_source' => $event->win_source,
             'source' => $event->source,
             'device_id' => $event->device_id,
             'model_version' => $event->model_version,
