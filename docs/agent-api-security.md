@@ -318,6 +318,9 @@ it restores every log as standing.
 Respiratory events have no `deleted_at`: the browser removes them outright.
 `respiratory_events.delete` does exactly that, by the device's event UUIDs in a batch of
 at most 500, each answering `deleted` or `not_found`, as in the browser.
+`respiratory_events.ingest` checks the whole call against its input schema first, so one
+value outside it refuses the call and stores nothing; `ingest-batch` over REST validates
+per event and rejects only that one.
 
 EOBs (#444) are soft-deleted in the browser (the EOB page's delete) and by `eobs.delete`
 (`clinical:read` and `clinical:delete`: EOB writes use `clinical:write`, and every clinical
