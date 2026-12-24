@@ -475,7 +475,7 @@ final class PhrSinusEventFeedbackTest extends TestCase
     private function flag(string $uuid, bool $falsePositive, ?string $correctedTo): void
     {
         $this->postJson("/api/phr/patients/{$this->patientId}/respiratory-events/flag-batch", [
-            'events' => [['uuid' => $uuid, 'false_positive' => $falsePositive, 'corrected_to' => $correctedTo]],
+            'items' => [['uuid' => $uuid, 'false_positive' => $falsePositive, 'corrected_to' => $correctedTo]],
         ])->assertOk()->assertJsonPath('results.0.status', 'flagged');
     }
 
