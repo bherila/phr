@@ -5,7 +5,6 @@ namespace App\GenAiProcessor\Services;
 use App\GenAiProcessor\Models\GenAiImportJob;
 use App\GenAiProcessor\Support\PhrExternalImportStatusMap;
 use App\Models\User;
-use App\Services\PHR\Access\PhrPatientAccessService;
 use App\Support\Logging\SafeLog;
 use Bherila\GenAiLaravel\GenAiRequest;
 use Bherila\GenAiLaravel\Mcp\EnqueueOptions;
@@ -20,7 +19,6 @@ use Bherila\GenAiLaravel\Schema;
 use Bherila\GenAiLaravel\ToolChoice;
 use Bherila\GenAiLaravel\ToolConfig;
 use Bherila\GenAiLaravel\ToolDefinition;
-use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Storage;
@@ -35,7 +33,7 @@ final readonly class PhrExternalGenAiRequestService
         private McpClientFactory $clients,
         private McpQueueService $queue,
         private PhrGenAiRequestPreparationService $preparation,
-        private PhrPatientAccessService $patientAccess,
+        private PhrImportSourceAuthorization $authorization,
     ) {}
 
     public function enqueue(GenAiImportJob $job): McpRequest
@@ -261,45 +259,6 @@ final readonly class PhrExternalGenAiRequestService
     }
 
     /**
-     * Re-check the account, source document, and patient write grant that the
-     * claim, lease renewal, attachment read, and completion paths re-check.
-     *
-     * Only a permanent loss of that authorization is reported as
-     * PhrExternalEnqueueUnauthorized. A storage or database failure raised
-     * while checking is left to propagate unchanged so the caller keeps the
-     * import pending for the next recovery pass instead of terminalizing it.
-     */
-    private function authorizeSource(GenAiImportJob $job): User
-    {
-        $user = $job->user;
-        if (! $user instanceof User || ! $user->canLogin()) {
-            throw new PhrExternalEnqueueUnauthorized(
-                PhrExternalEnqueueUnauthorized::OWNER_UNAVAILABLE,
-                'The import owner is not available for external processing.',
-            );
-        }
-        $document = $job->sourceDocument()->whereNull('deleted_at')->first();
-        if ($document === null) {
-            throw new PhrExternalEnqueueUnauthorized(
-                PhrExternalEnqueueUnauthorized::SOURCE_DOCUMENT_UNAVAILABLE,
-                'The source document is no longer available.',
-            );
-        }
-        try {
-            $this->patientAccess->writablePatient((int) $document->patient_id, (int) $user->id);
-        } catch (AuthorizationException|ModelNotFoundException $exception) {
-            // The grant was downgraded, revoked, or the patient itself is gone.
-            throw new PhrExternalEnqueueUnauthorized(
-                PhrExternalEnqueueUnauthorized::PATIENT_GRANT_UNAVAILABLE,
-                'The patient write grant for the source document is no longer available.',
-                previous: $exception,
-            );
-        }
-
-        return $user;
-    }
-
-    /**
      * Authorize the source for either enqueue path, terminalizing the import
      * before rethrowing when the authorization is permanently gone.
      *
@@ -313,8 +272,8 @@ final readonly class PhrExternalGenAiRequestService
         int $ownedGeneration,
     ): User {
         try {
-            return $this->authorizeSource($job);
-        } catch (PhrExternalEnqueueUnauthorized $exception) {
+            return $this->authorization->assertCurrent($job);
+        } catch (PhrImportAuthorizationLost $exception) {
             $this->terminalizeUnauthorizedJob($job, $linked, $ownedMode, $ownedGeneration, $exception);
 
             throw $exception;
@@ -331,7 +290,7 @@ final readonly class PhrExternalGenAiRequestService
         ?McpRequest $linked,
         string $ownedMode,
         int $ownedGeneration,
-        PhrExternalEnqueueUnauthorized $reason,
+        PhrImportAuthorizationLost $reason,
     ): void {
         // Compare-and-swap on the row revision this call authorized. The link
         // alone is not enough on the fresh path: PhrGenAiExecutionModeService
@@ -362,7 +321,7 @@ final readonly class PhrExternalGenAiRequestService
             $this->cancelOrphanedRequest($linkedId);
         }
         // SafeLog: the job is already failed and its request cancelled, and the
-        // caller relies on PhrExternalEnqueueUnauthorized - not a log failure -
+        // caller relies on PhrImportAuthorizationLost - not a log failure -
         // reaching it to know the loss is permanent. The fixed reason code,
         // never the message or its previous chain, is what gets recorded.
         SafeLog::info('External GenAI import terminalized after authorization was lost.', [

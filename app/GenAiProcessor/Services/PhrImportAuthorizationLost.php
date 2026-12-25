@@ -6,7 +6,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * A permanent loss of the authorization external work depends on: the owning
+ * A permanent loss of the authorization an import depends on: the owning
  * account can no longer sign in, the source document was deleted, or the
  * patient write grant was revoked.
  *
@@ -19,7 +19,7 @@ use Throwable;
  * never depends on how a message is worded - or on a later construction
  * interpolating something into it - and the previous chain is never read.
  */
-final class PhrExternalEnqueueUnauthorized extends RuntimeException
+final class PhrImportAuthorizationLost extends RuntimeException
 {
     public const string OWNER_UNAVAILABLE = 'owner_unavailable';
 

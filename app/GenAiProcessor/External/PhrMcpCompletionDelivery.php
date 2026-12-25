@@ -5,11 +5,10 @@ namespace App\GenAiProcessor\External;
 use App\GenAiProcessor\Mail\GenAiJobCompleteMail;
 use App\GenAiProcessor\Models\GenAiImportJob;
 use App\GenAiProcessor\Services\PhrGenAiRequestPreparationService;
+use App\GenAiProcessor\Services\PhrImportAuthorizationLost;
 use App\GenAiProcessor\Services\PhrImportProposalApplicationService;
+use App\GenAiProcessor\Services\PhrImportSourceAuthorization;
 use App\GenAiProcessor\Support\PhrExternalImportStatusMap;
-use App\Models\PhrDocument;
-use App\Models\PhrPatient;
-use App\Models\PhrPatientUserAccess;
 use App\Models\User;
 use App\Support\Logging\SafeLog;
 use Bherila\GenAiLaravel\Contracts\CompletionDelivery;
@@ -22,7 +21,10 @@ use UnexpectedValueException;
 
 final readonly class PhrMcpCompletionDelivery implements CompletionDelivery
 {
-    public function __construct(private PhrImportProposalApplicationService $application) {}
+    public function __construct(
+        private PhrImportProposalApplicationService $application,
+        private PhrImportSourceAuthorization $authorization,
+    ) {}
 
     public function deliver(McpDelivery $delivery): bool
     {
@@ -67,7 +69,7 @@ final readonly class PhrMcpCompletionDelivery implements CompletionDelivery
             $created = $this->application->apply($job->id, $data, function (GenAiImportJob $lockedJob, User $lockedUser) use ($request): void {
                 $this->authorizeApplication($lockedJob, $lockedUser, $request);
             });
-        } catch (PhrExternalCompletionRejected|UnexpectedValueException|ModelNotFoundException $exception) {
+        } catch (PhrExternalCompletionRejected|PhrImportAuthorizationLost|UnexpectedValueException|ModelNotFoundException $exception) {
             GenAiImportJob::query()
                 ->whereKey($job->id)
                 ->where('mcp_request_id', $request->id)
@@ -160,32 +162,9 @@ final readonly class PhrMcpCompletionDelivery implements CompletionDelivery
             || ! in_array($job->status, ['pending', 'processing', 'parsed', 'imported'], true)) {
             throw new PhrExternalCompletionRejected('The import no longer accepts this external completion.');
         }
-        if (! $user->canLogin() || $user->genAiExecutionMode() !== GenAiImportJob::EXECUTION_EXTERNAL) {
+        if ($user->genAiExecutionMode() !== GenAiImportJob::EXECUTION_EXTERNAL) {
             throw new PhrExternalCompletionRejected('The import owner no longer permits external processing.');
         }
-        $document = PhrDocument::query()
-            ->where('genai_job_id', $job->id)
-            ->whereNull('deleted_at')
-            ->lockForUpdate()
-            ->first();
-        if (! $document instanceof PhrDocument) {
-            throw new PhrExternalCompletionRejected('The source document is no longer available.');
-        }
-        $patient = PhrPatient::query()->lockForUpdate()->find($document->patient_id);
-        if (! $patient instanceof PhrPatient) {
-            throw new PhrExternalCompletionRejected('The patient is no longer available.');
-        }
-        if ((int) $patient->owner_user_id === (int) $user->id) {
-            return;
-        }
-        $grant = PhrPatientUserAccess::query()
-            ->where('patient_id', $patient->id)
-            ->where('user_id', $user->id)
-            ->whereIn('access_level', [PhrPatientUserAccess::LEVEL_OWNER, PhrPatientUserAccess::LEVEL_MANAGER])
-            ->lockForUpdate()
-            ->first();
-        if (! $grant instanceof PhrPatientUserAccess) {
-            throw new PhrExternalCompletionRejected('Patient write access was revoked before completion delivery.');
-        }
+        $this->authorization->lockCurrent($job, $user);
     }
 }
