@@ -241,10 +241,31 @@ class PhrFhirExporter
     }
 
     /**
+     * A two-part reading's second part. One that is only a limit ("120/>100") has no number
+     * of its own; its bound goes out with its comparator, which the importer reads back.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function secondaryQuantity(PhrPatientVital $vital): ?array
+    {
+        if ($vital->value_numeric_secondary !== null) {
+            return ['value' => (float) $vital->value_numeric_secondary, 'unit' => $vital->secondary_unit];
+        }
+        // Without a first number the whole reading goes out as text, the limit with it.
+        if ($vital->value_numeric === null || preg_match('~/\s*(<=|>=|<|>)\s*(\d+(?:\.\d+)?)(?:\s|$)~', (string) $vital->vital_value, $m) !== 1) {
+            return null;
+        }
+
+        return ['value' => (float) $m[2], 'comparator' => $m[1], 'unit' => $vital->secondary_unit];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function vitalObservationResource(PhrPatientVital $vital): array
     {
+        $secondary = $this->secondaryQuantity($vital);
+
         return [
             'resourceType' => 'Observation',
             'id' => 'phr-vital-'.$vital->id,
@@ -259,12 +280,9 @@ class PhrFhirExporter
                 'unit' => $vital->unit,
             ] : null,
             'valueString' => $vital->value_numeric === null ? $vital->vital_value : null,
-            'component' => $vital->value_numeric_secondary !== null ? [[
+            'component' => $secondary !== null ? [[
                 'code' => $this->textCode(($vital->vital_name ?? 'Vital sign').' secondary'),
-                'valueQuantity' => [
-                    'value' => (float) $vital->value_numeric_secondary,
-                    'unit' => $vital->secondary_unit,
-                ],
+                'valueQuantity' => $secondary,
             ]] : null,
         ];
     }

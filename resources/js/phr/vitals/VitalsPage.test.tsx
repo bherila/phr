@@ -80,6 +80,16 @@ describe('VitalsPage', () => {
     expect(container).not.toHaveTextContent(/kPa\s*mmHg/)
   })
 
+  it('adds no unit to a limit whose text states one for each part', async () => {
+    const { vitals: [reading] } = await mockGet() as { vitals: Record<string, unknown>[] }
+    mockGet.mockResolvedValue({ vitals: [{ ...reading, vital_value: '>200 mmHg / 13.3 kPa', value_numeric: null, value_numeric_secondary: '13.3', secondary_unit: 'kPa' }], can_manage: false })
+    const { container } = render(<VitalsPage patientId={42} onDrill={jest.fn()} />)
+
+    expect(await screen.findByText('Blood Pressure')).toBeInTheDocument()
+    expect(container).toHaveTextContent('>200 mmHg / 13.3 kPa')
+    expect(container).not.toHaveTextContent(/kPa\s*mmHg/)
+  })
+
   it('drills into trend pane with derived metric keys', async () => {
     const onDrill = jest.fn()
 

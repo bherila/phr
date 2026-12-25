@@ -580,8 +580,14 @@ final readonly class PhrReviewQueueService
             );
         }
         if ($page !== 'medication-fills') {
-            // A record whose source has since withdrawn it says so in its notes.
-            return PhrSourceWithdrawal::flags($record->getAttributes()['notes'] ?? null);
+            // A record whose source has since withdrawn it says so in its notes, or a visit or document in its status.
+            $withdrawn = $record->getAttributes()[match ($page) {
+                'office-visits' => 'encounter_state',
+                'documents' => 'doc_status',
+                default => 'notes',
+            }] ?? null;
+
+            return PhrSourceWithdrawal::flags($withdrawn === 'entered-in-error' ? PhrSourceWithdrawal::NOTES[PhrSourceWithdrawal::ENTERED_IN_ERROR] : $withdrawn);
         }
         $printed = $record->getAttribute('patient_name_as_printed');
         if (! is_string($printed) || ! $this->names->mismatches($patient, $printed)) {

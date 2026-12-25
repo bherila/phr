@@ -5,7 +5,8 @@ namespace App\Support\PHR;
 /**
  * Why a source's entry is not a fact PHR records, and what a record says that an earlier
  * import made of one. The sentence starts the record's notes (a medication, which has
- * none, carries it in review_flags), and the review queue shows it as a flag.
+ * none, carries it in review_flags; a visit and a document carry the status
+ * entered-in-error instead), and the review queue shows it as a flag.
  */
 final class PhrSourceWithdrawal
 {

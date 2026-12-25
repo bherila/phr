@@ -92,6 +92,8 @@ class PhrFhirImporter
     private const array NOTED_MODELS = [
         'Observation' => [PhrLabResult::class, PhrPatientVital::class],
         'DocumentReference' => [PhrDocument::class],
+        // An assessment with no encounter in its file is stored as a visit of its own.
+        'ClinicalImpression' => [PhrOfficeVisit::class],
         'Condition' => [PhrCondition::class],
         'Procedure' => [PhrProcedure::class],
         'Immunization' => [PhrImmunization::class],
@@ -903,6 +905,9 @@ class PhrFhirImporter
                 }
                 if ($row instanceof PhrDocument) {
                     return ['doc_status' => 'entered-in-error'];
+                }
+                if ($row instanceof PhrOfficeVisit) {
+                    return ['encounter_state' => 'entered-in-error'];
                 }
                 $notes = (string) $row->getAttribute('notes');
 

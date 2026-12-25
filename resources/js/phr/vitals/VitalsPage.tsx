@@ -157,19 +157,21 @@ function trimNumeric(s: string | null | undefined): string {
   return isNaN(n) ? s : String(n)
 }
 
-/** Whether a two-part reading's parts are in different units: each then carries its own. As PhrPatientVital::unitsDiffer(). */
-function unitsDiffer(v: PhrVital): boolean {
+/** Whether a two-part reading shows a unit for each part, because they differ. As PhrPatientVital::displayUnit(). */
+function statesBothUnits(v: PhrVital): boolean {
   const [first, second] = [v.unit, v.secondary_unit].map((unit) => (unit ?? '').replace(/[[\] ]/g, '').toLowerCase())
-  return v.value_numeric !== null && v.value_numeric_secondary !== null && Boolean(first) && Boolean(second) && first !== second
+  // Where a part is only a limit (">200 mmHg / 13.3 kPa"), the text states both units.
+  const stated = (v.value_numeric !== null && v.value_numeric_secondary !== null) || (v.vital_value ?? '').includes(v.secondary_unit ?? '')
+  return stated && Boolean(first) && Boolean(second) && first !== second
 }
 
 function displayUnit(v: PhrVital): string | null {
-  return unitsDiffer(v) ? null : displayUnits(v.unit ?? v.secondary_unit) ?? null
+  return statesBothUnits(v) ? null : displayUnits(v.unit ?? v.secondary_unit) ?? null
 }
 
 function displayValue(v: PhrVital): string {
   if (v.value_numeric !== null && v.value_numeric_secondary !== null) {
-    if (unitsDiffer(v)) {
+    if (statesBothUnits(v)) {
       return `${trimNumeric(v.value_numeric)} ${displayUnits(v.unit)} / ${trimNumeric(v.value_numeric_secondary)} ${displayUnits(v.secondary_unit)}`
     }
     return `${trimNumeric(v.value_numeric)}/${trimNumeric(v.value_numeric_secondary)}`

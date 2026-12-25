@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Export;
 
 use App\Models\PhrPatient;
+use App\Models\PhrPatientVital;
 use App\Services\PHR\Documents\PhrDocumentTextReader;
 use App\Support\PHR\PhrLabReferenceRangeNotation;
 use App\Support\PHR\PhrMedicationCategory;
@@ -100,8 +101,8 @@ class PhrCcdaExporter
         $this->section($xml, 'Vital Signs', ['Date', 'Name', 'Value', 'Unit'], $data['vitals']->map(fn ($vital): array => [
             $vital->observed_at?->toDateString() ?? $vital->vital_date?->toDateString(),
             $vital->vital_name,
-            $vital->vital_value ?? $vital->value_numeric,
-            $vital->unit,
+            $vital instanceof PhrPatientVital ? $vital->displayValue() : ($vital->vital_value ?? $vital->value_numeric),
+            $vital instanceof PhrPatientVital ? $vital->displayUnit() : $vital->unit,
         ])->all());
         $this->section($xml, 'Social History', ['Category', 'Value'], []);
         $this->section($xml, 'Problems', ['Condition', 'Code', 'Status', 'Onset'], $data['conditions']->map(fn ($condition): array => [

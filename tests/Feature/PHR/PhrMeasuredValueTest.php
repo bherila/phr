@@ -7,6 +7,7 @@ use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientVital;
 use App\Services\PHR\Encounters\PhrStaySummary;
+use App\Services\PHR\Export\PhrCcdaExporter;
 use App\Services\PHR\Export\PhrCcdaResultEntries;
 use App\Services\PHR\Export\PhrExportDataService;
 use App\Services\PHR\Export\PhrPdfSummaryRenderer;
@@ -67,6 +68,18 @@ final class PhrMeasuredValueTest extends TestCase
         }
     }
 
+    public function test_a_c_cda_export_gives_each_part_of_a_reading_its_own_unit_when_they_differ(): void
+    {
+        $owner = $this->createUser();
+        $patient = PhrPatient::query()->create(['owner_user_id' => $owner->id, 'display_name' => 'Synthetic Patient']);
+        PhrPatientVital::query()->create(['patient_id' => $patient->id, 'user_id' => $owner->id, 'vital_name' => 'Blood pressure', 'vital_value' => '120/10.7', 'value_numeric' => '120', 'value_numeric_secondary' => '10.7', 'unit' => 'mmHg', 'secondary_unit' => 'kPa', 'vital_date' => '2026-01-01']);
+
+        $xml = app(PhrCcdaExporter::class)->documentXml(app(PhrExportDataService::class)->load($patient));
+
+        $this->assertStringContainsString('120 mmHg / 10.7 kPa', $xml);
+        $this->assertStringNotContainsString('120/10.7', $xml);
+    }
+
     /** @return array<string, array{string, string, string}> */
     public static function exportedValues(): array
     {
@@ -100,6 +113,8 @@ final class PhrMeasuredValueTest extends TestCase
         $this->assertSame(['120/80', 'mmHg'], [$sameUnit->displayValue(), $sameUnit->displayUnit()]);
         $mixed = new PhrPatientVital(['value_numeric' => '120', 'value_numeric_secondary' => '10.7', 'unit' => 'mmHg', 'secondary_unit' => 'kPa']);
         $this->assertSame(['120 mmHg / 10.7 kPa', null], [$mixed->displayValue(), $mixed->displayUnit()]);
+        $limit = new PhrPatientVital(['vital_value' => '>200 mmHg / 13.3 kPa', 'value_numeric_secondary' => '13.3', 'unit' => 'mmHg', 'secondary_unit' => 'kPa']);
+        $this->assertSame(['>200 mmHg / 13.3 kPa', null], [$limit->displayValue(), $limit->displayUnit()]);
         $this->assertSame('98.6', (new PhrPatientVital(['value_numeric' => '98.6000000000', 'unit' => 'F']))->displayValue());
         $this->assertNull((new PhrPatientVital(['vital_name' => 'Synthetic']))->displayValue());
     }

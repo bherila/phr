@@ -111,6 +111,10 @@ final class PhrFhirObservationImportTest extends TestCase
         return [
             'by code' => [$both(120, 80), ['120/80', '120', '80', 'mmHg', 'mmHg']],
             'by name' => [$both(120, 80, false), ['120/80', '120', '80', 'mmHg', 'mmHg']],
+            'a limit in another unit than the other part' => [['component' => [
+                ['code' => ['text' => 'Systolic'], 'valueQuantity' => ['value' => 200, 'comparator' => '>', 'unit' => 'mmHg']],
+                ['code' => ['text' => 'Diastolic'], 'valueQuantity' => ['value' => 13.3, 'unit' => 'kPa']],
+            ]], ['>200 mmHg / 13.3 kPa', null, '13.3', 'mmHg', 'kPa']],
             'a limit has no number' => [['component' => [
                 ['code' => ['text' => 'Systolic'], 'valueQuantity' => ['value' => 200, 'comparator' => '>', 'unit' => 'mmHg']],
                 ['code' => ['text' => 'Diastolic'], 'valueQuantity' => ['value' => 100, 'unit' => 'mmHg']],
@@ -135,23 +139,23 @@ final class PhrFhirObservationImportTest extends TestCase
         $this->assertSame(1, $this->import($bundle)->unchanged);
     }
 
-    /** @return array<string, array{string, string|null}> */
+    /** @return array<string, array{0: string, 1: string|null, 2?: string|null, 3?: string}> */
     public static function exportedPressures(): array
     {
-        return ['both' => ['120/80', '120'], 'only diastolic' => ['Diastolic 80', null], 'a limit' => ['>200/80', null]];
+        return ['both' => ['120/80', '120'], 'only diastolic' => ['Diastolic 80', null], 'a limit' => ['>200/80', null], 'a second part that is a limit' => ['120/>100', '120', null], 'that limit in another unit' => ['120 mmHg / >13.3 kPa', '120', null, 'kPa']];
     }
 
     #[DataProvider('exportedPressures')]
-    public function test_a_blood_pressure_phr_exported_comes_back_whole(string $value, ?string $systolic): void
+    public function test_a_blood_pressure_phr_exported_comes_back_whole(string $value, ?string $systolic, ?string $diastolic = '80', string $secondUnit = 'mmHg'): void
     {
-        PhrPatientVital::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'review_status' => PhrReviewStatus::CONFIRMED, 'vital_name' => 'Blood pressure', 'vital_date' => '2026-01-01', 'vital_value' => $value, 'value_numeric' => $systolic, 'value_numeric_secondary' => '80', 'unit' => 'mmHg', 'secondary_unit' => 'mmHg']);
+        PhrPatientVital::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'review_status' => PhrReviewStatus::CONFIRMED, 'vital_name' => 'Blood pressure', 'vital_date' => '2026-01-01', 'vital_value' => $value, 'value_numeric' => $systolic, 'value_numeric_secondary' => $diastolic, 'unit' => 'mmHg', 'secondary_unit' => $secondUnit]);
         $exported = json_decode(app(PhrFhirExporter::class)->bundleJson(app(PhrExportDataService::class)->load($this->patient)), true);
         PhrPatientVital::query()->delete();
 
         app(PhrFhirImporter::class)->importBundle($exported, $this->patient, $this->owner->id);
 
         $vital = PhrPatientVital::query()->where('import_source', 'fhir')->sole();
-        $this->assertSame([$value, $systolic, '80', 'mmHg', 'mmHg'], [$vital->vital_value, $this->number($vital->value_numeric), $this->number($vital->value_numeric_secondary), $vital->unit, $vital->secondary_unit]);
+        $this->assertSame([$value, $systolic, $diastolic, 'mmHg', $secondUnit], [$vital->vital_value, $this->number($vital->value_numeric), $this->number($vital->value_numeric_secondary), $vital->unit, $vital->secondary_unit]);
     }
 
     public function test_a_vital_that_is_a_limit_keeps_its_comparator(): void
@@ -243,6 +247,24 @@ final class PhrFhirObservationImportTest extends TestCase
 
         $stored = PhrDocument::query()->sole();
         $this->assertSame([1, 1, 'entered-in-error', PhrReviewStatus::PENDING], [$withdrawn->updated, $withdrawn->skipped, $stored->doc_status, $stored->review_status]);
+    }
+
+    public function test_an_assessment_its_source_withdrew_goes_back_to_review_and_a_new_one_is_not_imported(): void
+    {
+        $impression = ['resourceType' => 'ClinicalImpression', 'id' => 'note', 'status' => 'completed', 'date' => '2026-01-01', 'summary' => 'Synthetic assessment'];
+        $this->import([$impression]);
+        PhrOfficeVisit::query()->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        $withdrawal = [[...$impression, 'status' => 'entered-in-error'], [...$impression, 'id' => 'other', 'status' => 'entered-in-error']];
+
+        $withdrawn = $this->import($withdrawal);
+
+        $stored = PhrOfficeVisit::query()->sole();
+        $this->assertSame([1, 1, 'entered-in-error', PhrReviewStatus::PENDING, 'Synthetic assessment'], [$withdrawn->updated, $withdrawn->skipped, $stored->encounter_state, $stored->review_status, $stored->assessment]);
+        $records = $this->actingAs($this->owner)->getJson("/api/phr/patients/{$this->patient->id}/review")->assertOk()->json('groups.0.items');
+        $this->assertSame([['entered_in_error']], array_map(static fn (array $record): array => array_column($record['flags'], 'code'), $records));
+
+        PhrOfficeVisit::query()->update(['review_status' => PhrReviewStatus::REJECTED, 'encounter_state' => null]);
+        $this->assertSame(0, $this->import($withdrawal)->updated);
     }
 
     public function test_an_observation_stored_as_a_lab_and_as_a_vital_is_withdrawn_from_both(): void

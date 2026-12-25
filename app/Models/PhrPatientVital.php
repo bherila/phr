@@ -107,7 +107,7 @@ class PhrPatientVital extends Model
         $primary = $number($this->value_numeric);
         $secondary = $number($this->value_numeric_secondary);
         if ($primary !== null && $secondary !== null) {
-            return $this->unitsDiffer() ? "{$primary} {$this->unit} / {$secondary} {$this->secondary_unit}" : $primary.'/'.$secondary;
+            return self::unitsDiffer($this->unit, $this->secondary_unit) ? "{$primary} {$this->unit} / {$secondary} {$this->secondary_unit}" : $primary.'/'.$secondary;
         }
         $text = trim((string) $this->vital_value);
 
@@ -117,16 +117,18 @@ class PhrPatientVital extends Model
     /** The unit to show beside displayValue(). */
     public function displayUnit(): ?string
     {
-        return $this->value_numeric !== null && $this->value_numeric_secondary !== null && $this->unitsDiffer()
-            ? null
-            : $this->unit ?? $this->secondary_unit;
+        // Where a part is only a limit (">200 mmHg / 13.3 kPa"), the text states both units.
+        $stated = ($this->value_numeric !== null && $this->value_numeric_secondary !== null)
+            || str_contains((string) $this->vital_value, (string) $this->secondary_unit);
+
+        return $stated && self::unitsDiffer($this->unit, $this->secondary_unit) ? null : $this->unit ?? $this->secondary_unit;
     }
 
     /** Whether a two-part reading's parts are in different units: "mmHg" and "mm[Hg]" are one. */
-    private function unitsDiffer(): bool
+    public static function unitsDiffer(?string $unit, ?string $secondaryUnit): bool
     {
         $plain = static fn (?string $unit): string => mb_strtolower(str_replace(['[', ']', ' '], '', (string) $unit));
-        [$first, $second] = [$plain($this->unit), $plain($this->secondary_unit)];
+        [$first, $second] = [$plain($unit), $plain($secondaryUnit)];
 
         return $first !== '' && $second !== '' && $first !== $second;
     }

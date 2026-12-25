@@ -2,6 +2,7 @@
 
 namespace App\Services\PHR\Import;
 
+use App\Models\PhrPatientVital;
 use App\Support\PHR\PhrClinicalNote;
 
 /**
@@ -88,7 +89,8 @@ final class PhrFhirObservationValue
      * diastolic component; PHR's own export states the first as the value and the second as
      * a component named "<vital> secondary", with the reading as text where the first is not
      * a number. A part that is only a limit (">200") is kept in the text and has no number.
-     * Null for a vital that is neither.
+     * Parts
+     * in different units each state their own. Null for a vital that is neither.
      *
      * @param  array<array-key, mixed>  $observation
      * @return array{vital_value: string, value_numeric: int|float|string|null, value_numeric_secondary: int|float|string|null, unit: string|null, secondary_unit: string|null}|null
@@ -117,12 +119,14 @@ final class PhrFhirObservationValue
             return null;
         }
         $first ??= $own['amount'] === null ? null : $own;
+        $ownUnits = $first !== null && $second !== null && PhrPatientVital::unitsDiffer($first['unit'], $second['unit']);
 
         return [
             'vital_value' => match (true) {
                 $first === null && $own['text'] !== null => $own['text'],
                 $second === null => 'Systolic '.$first['amount'],
                 $first === null => 'Diastolic '.$second['amount'],
+                $ownUnits => "{$first['amount']} {$first['unit']} / {$second['amount']} {$second['unit']}",
                 default => $first['amount'].'/'.$second['amount'],
             },
             'value_numeric' => $first['number'] ?? null,
