@@ -4,9 +4,9 @@ namespace Tests\Feature\PHR\GenAi;
 
 use App\GenAiProcessor\Jobs\ParseImportJob;
 use App\GenAiProcessor\Models\GenAiImportJob;
-use App\GenAiProcessor\Services\PhrExternalEnqueueUnauthorized;
 use App\GenAiProcessor\Services\PhrExternalGenAiRequestService;
 use App\GenAiProcessor\Services\PhrGenAiExecutionModeService;
+use App\GenAiProcessor\Services\PhrImportAuthorizationLost;
 use App\GenAiProcessor\Support\PhrExternalImportStatusMap;
 use App\Models\PhrDocument;
 use App\Models\PhrPatient;
@@ -100,7 +100,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
             $this->fail('An unauthorized existing link was returned for reuse.');
-        } catch (PhrExternalEnqueueUnauthorized $exception) {
+        } catch (PhrImportAuthorizationLost $exception) {
             $this->assertStringContainsString('patient write grant', $exception->getMessage());
         }
 
@@ -121,7 +121,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
             ->where('user_id', $user->id)
             ->update(['access_level' => PhrPatientUserAccess::LEVEL_VIEWER]);
 
-        $this->expectException(PhrExternalEnqueueUnauthorized::class);
+        $this->expectException(PhrImportAuthorizationLost::class);
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
         } finally {
@@ -143,7 +143,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
         $user->forceFill(['user_role' => 'disabled'])->save();
         $this->assertFalse($user->refresh()->canLogin());
 
-        $this->expectException(PhrExternalEnqueueUnauthorized::class);
+        $this->expectException(PhrImportAuthorizationLost::class);
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
         } finally {
@@ -177,7 +177,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
             $this->fail('A transient access-service failure was treated as success.');
         } catch (QueryException $exception) {
-            $this->assertNotInstanceOf(PhrExternalEnqueueUnauthorized::class, $exception);
+            $this->assertNotInstanceOf(PhrImportAuthorizationLost::class, $exception);
         }
 
         $job->refresh();
@@ -197,7 +197,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
             app(PhrExternalGenAiRequestService::class)->enqueue($job);
             $this->fail('A missing staged document was queued for external processing.');
         } catch (RuntimeException $exception) {
-            $this->assertNotInstanceOf(PhrExternalEnqueueUnauthorized::class, $exception);
+            $this->assertNotInstanceOf(PhrImportAuthorizationLost::class, $exception);
             $this->assertSame('The staged source document is no longer available.', $exception->getMessage());
         }
 
@@ -270,7 +270,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
             ->where('user_id', $user->id)
             ->delete();
 
-        $this->expectException(PhrExternalEnqueueUnauthorized::class);
+        $this->expectException(PhrImportAuthorizationLost::class);
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job);
         } finally {
@@ -296,7 +296,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
         $this->interleaveDuringAuthorization(fn () => app(PhrGenAiExecutionModeService::class)
             ->update($user->refresh(), GenAiImportJob::EXECUTION_API));
 
-        $this->expectException(PhrExternalEnqueueUnauthorized::class);
+        $this->expectException(PhrImportAuthorizationLost::class);
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
         } finally {
@@ -321,7 +321,7 @@ final class ExternalGenAiEnqueueLifecycleTest extends TestCase
             $modes->update($user->refresh(), GenAiImportJob::EXECUTION_EXTERNAL);
         });
 
-        $this->expectException(PhrExternalEnqueueUnauthorized::class);
+        $this->expectException(PhrImportAuthorizationLost::class);
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
         } finally {

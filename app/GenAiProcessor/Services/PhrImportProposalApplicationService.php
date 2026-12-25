@@ -12,7 +12,10 @@ use UnexpectedValueException;
 /** Atomically turns validated model output into reviewable PHR proposals. */
 final readonly class PhrImportProposalApplicationService
 {
-    public function __construct(private PhrImportProposalDao $proposals) {}
+    public function __construct(
+        private PhrImportProposalDao $proposals,
+        private PhrImportSourceAuthorization $authorization,
+    ) {}
 
     /**
      * @param  array<array-key, mixed>  $data
@@ -49,7 +52,7 @@ final readonly class PhrImportProposalApplicationService
             ]);
 
             return $created;
-        });
+        }, 3); // The authorization's locks can deadlock with a patient deletion; the loser runs again.
     }
 
     /** @param array<array-key, mixed> $data */
@@ -58,11 +61,13 @@ final readonly class PhrImportProposalApplicationService
         return $this->apply(
             $jobId,
             $data,
-            static function (GenAiImportJob $job, User $user): void {
+            function (GenAiImportJob $job, User $user): void {
                 if ($job->execution_mode !== GenAiImportJob::EXECUTION_API
                     || $user->genAiExecutionMode() !== GenAiImportJob::EXECUTION_API) {
                     throw new PhrImportExecutionModeChanged('The import no longer permits API execution results.');
                 }
+                // Under locks, so access cannot end between this and the commit.
+                $this->authorization->lockCurrent($job, $user);
             },
         );
     }

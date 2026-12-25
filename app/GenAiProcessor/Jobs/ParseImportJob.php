@@ -6,11 +6,12 @@ use App\GenAiProcessor\Mail\GenAiJobCompleteMail;
 use App\GenAiProcessor\Mail\GenAiJobDeferredMail;
 use App\GenAiProcessor\Models\GenAiDailyQuota;
 use App\GenAiProcessor\Models\GenAiImportJob;
-use App\GenAiProcessor\Services\PhrExternalEnqueueUnauthorized;
 use App\GenAiProcessor\Services\PhrExternalGenAiRequestService;
 use App\GenAiProcessor\Services\PhrGenAiRequestPreparationService;
+use App\GenAiProcessor\Services\PhrImportAuthorizationLost;
 use App\GenAiProcessor\Services\PhrImportExecutionModeChanged;
 use App\GenAiProcessor\Services\PhrImportProposalApplicationService;
+use App\GenAiProcessor\Services\PhrImportSourceAuthorization;
 use App\GenAiProcessor\Support\PhrExternalImportStatusMap;
 use App\Models\User;
 use App\Services\GenAiFileHelper;
@@ -146,6 +147,10 @@ class ParseImportJob implements ShouldQueue
         $fileStream = null;
 
         try {
+            // This run may start long after the import was requested: a job deferred by
+            // the quota waits until the next day. Ask again before the document is sent.
+            app(PhrImportSourceAuthorization::class)->assertCurrent($job);
+
             $fileStream = Storage::disk('s3')->readStream($job->s3_path);
             if (! $fileStream) {
                 $job->markFailed('File not found in storage');
@@ -194,6 +199,10 @@ class ParseImportJob implements ShouldQueue
                 'genai-import-'.time(),
                 $prompt,
             );
+
+            // The call can take minutes, and access can end during it. The answer holds
+            // patient data, so ask before any of it is kept, readable or not.
+            app(PhrImportSourceAuthorization::class)->assertCurrent($job->refresh());
 
             $rawResponse = json_encode($response);
             $inputTokens = null;
@@ -261,6 +270,8 @@ class ParseImportJob implements ShouldQueue
                     'exception' => $mailEx::class,
                 ]);
             }
+        } catch (PhrImportAuthorizationLost $lost) {
+            $this->cancelApiGeneration($job, $apiGeneration, $lost);
         } catch (GenAiRateLimitException) {
             $this->failApiGeneration($job, $apiGeneration, 'API rate limit exceeded. Please wait and try again.');
         } catch (GenAiFatalException) {
@@ -304,6 +315,24 @@ class ParseImportJob implements ShouldQueue
             'status' => 'failed',
             'error_message' => $errorMessage,
             'retry_count' => DB::raw('retry_count + 1'),
+        ]);
+    }
+
+    /**
+     * Stop an import whose owner may no longer act on its patient, as the external path
+     * does: failed, unreviewed, and with no mail. The provider's answer is dropped with it,
+     * and no retry is charged, so someone who still has access can run the import again.
+     */
+    private function cancelApiGeneration(GenAiImportJob $job, int $apiGeneration, PhrImportAuthorizationLost $reason): void
+    {
+        $this->writeApiGeneration($job, $apiGeneration, [
+            'status' => 'failed',
+            'error_message' => 'Processing was cancelled because access or source state changed.',
+            'raw_response' => null,
+        ]);
+        SafeLog::info('ParseImportJob: import cancelled after authorization was lost', [
+            'job_id' => $job->id,
+            'reason_code' => $reason->reasonCode,
         ]);
     }
 
@@ -371,7 +400,7 @@ class ParseImportJob implements ShouldQueue
                 'import_status' => $job->status,
                 'request_status' => $this->requestStatusForDiagnostic($request),
             ]);
-        } catch (PhrExternalEnqueueUnauthorized) {
+        } catch (PhrImportAuthorizationLost) {
             // The enqueue path already failed the job and cancelled any
             // orphaned request. Leaving it pending here would restart the
             // recovery loop this terminal state exists to stop.

@@ -6,9 +6,9 @@ use App\GenAiProcessor\Jobs\ParseImportJob;
 use App\GenAiProcessor\Mail\GenAiJobCompleteMail;
 use App\GenAiProcessor\Mail\GenAiJobDeferredMail;
 use App\GenAiProcessor\Models\GenAiImportJob;
-use App\GenAiProcessor\Services\PhrExternalEnqueueUnauthorized;
 use App\GenAiProcessor\Services\PhrExternalGenAiRequestService;
 use App\GenAiProcessor\Services\PhrGenAiExecutionModeService;
+use App\GenAiProcessor\Services\PhrImportAuthorizationLost;
 use App\Models\PhrDocument;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
@@ -304,13 +304,13 @@ final class GenAiDiagnosticLoggingResilienceTest extends TestCase
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
             $this->fail('An unauthorized link was reused.');
-        } catch (PhrExternalEnqueueUnauthorized $exception) {
-            $this->assertSame(PhrExternalEnqueueUnauthorized::PATIENT_GRANT_UNAVAILABLE, $exception->reasonCode);
+        } catch (PhrImportAuthorizationLost $exception) {
+            $this->assertSame(PhrImportAuthorizationLost::PATIENT_GRANT_UNAVAILABLE, $exception->reasonCode);
             $message = $exception->getMessage();
         }
 
         $this->assertSame(
-            ['job_id' => $job->id, 'reason_code' => PhrExternalEnqueueUnauthorized::PATIENT_GRANT_UNAVAILABLE],
+            ['job_id' => $job->id, 'reason_code' => PhrImportAuthorizationLost::PATIENT_GRANT_UNAVAILABLE],
             $this->loggedContext('External GenAI import terminalized after authorization was lost.'),
         );
         $everything = json_encode(array_map(
@@ -333,7 +333,7 @@ final class GenAiDiagnosticLoggingResilienceTest extends TestCase
         try {
             app(PhrExternalGenAiRequestService::class)->enqueue($job->refresh());
             $this->fail('An unauthorized link was reused.');
-        } catch (PhrExternalEnqueueUnauthorized $exception) {
+        } catch (PhrImportAuthorizationLost $exception) {
             // The caller must still learn the loss is permanent: a log
             // failure escaping in its place reads as a transient error.
             $message = $exception->getMessage();
@@ -343,7 +343,7 @@ final class GenAiDiagnosticLoggingResilienceTest extends TestCase
         if (! $fallbackThrows) {
             $fallback = $this->fallback();
             $this->assertStringContainsString('External GenAI import terminalized after authorization was lost.', $fallback);
-            $this->assertStringContainsString(PhrExternalEnqueueUnauthorized::PATIENT_GRANT_UNAVAILABLE, $fallback);
+            $this->assertStringContainsString(PhrImportAuthorizationLost::PATIENT_GRANT_UNAVAILABLE, $fallback);
             $this->assertStringNotContainsString($message, $fallback);
             $this->assertStringNotContainsString(self::CANARY, $fallback);
         }
@@ -585,7 +585,7 @@ final class GenAiDiagnosticLoggingResilienceTest extends TestCase
 
     /**
      * A write-grant check that denies with an exception whose message carries
-     * the canary. It becomes the `previous` of PhrExternalEnqueueUnauthorized,
+     * the canary. It becomes the `previous` of PhrImportAuthorizationLost,
      * so nothing about it may reach a log.
      */
     private function denyWritesWithCanaryInThePreviousException(): void
