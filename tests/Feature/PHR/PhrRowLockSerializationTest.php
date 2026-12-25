@@ -251,7 +251,7 @@ final class PhrRowLockSerializationTest extends TestCase
             $waiting = $this->runOnSecondConnection($review);
         });
 
-        app(PhrImportModelUpserter::class)->amendStored(PhrAllergy::class, $this->patient->id, $identity['import_source'], [$identity['external_id']], static fn (): array => ['notes' => 'Synthetic withdrawal']);
+        app(PhrImportModelUpserter::class)->amendStored(PhrAllergy::class, $this->patient->id, $identity['import_source'], $identity['external_id'], static fn (): array => ['notes' => 'Synthetic withdrawal']);
 
         $this->assertPaused($pause);
         $this->assertWaitedForLock($waiting, 'A review cannot pass a withdrawal that holds the record.');

@@ -196,12 +196,11 @@ class PhrStructuredDataImporter
      * (see PhrImportModelUpserter::amendStored()).
      *
      * @param  class-string<Model>  $modelClass
-     * @param  list<string>  $externalIds
      * @param  Closure(Model): array<string, mixed>  $changes
      */
-    public function amendStored(string $modelClass, PhrPatient $patient, string $importSource, array $externalIds, Closure $changes): ?Model
+    public function amendStored(string $modelClass, PhrPatient $patient, string $importSource, string $externalId, Closure $changes): ?Model
     {
-        return $this->upserter->amendStored($modelClass, (int) $patient->id, $importSource, $externalIds, $changes);
+        return $this->upserter->amendStored($modelClass, (int) $patient->id, $importSource, $externalId, $changes);
     }
 
     /**

@@ -113,7 +113,8 @@ class PhrRecordAttributeMapper
                 'analyte' => ValueCoercion::requiredString($record['analyte'] ?? $record['name'] ?? $record['test_name'] ?? null),
                 'loinc_code' => PhrClinicalNote::loinc($record['loinc_code'] ?? null),
                 'value' => ValueCoercion::string($record['value'] ?? $record['raw_value'] ?? $record['result'] ?? null),
-                'value_numeric' => ValueCoercion::numeric($record['value_numeric'] ?? $record['numeric_value'] ?? $record['value'] ?? null),
+                // A source may say its value is words (a year), which no number is read from.
+                'value_numeric' => ($record['value_is_text'] ?? false) === true ? null : ValueCoercion::numeric($record['value_numeric'] ?? $record['numeric_value'] ?? $record['value'] ?? null),
                 'unit' => ValueCoercion::string($record['unit'] ?? null),
                 'range_min' => ValueCoercion::numeric($record['range_min'] ?? $record['reference_range_low'] ?? null),
                 'range_max' => ValueCoercion::numeric($record['range_max'] ?? $record['reference_range_high'] ?? null),
@@ -132,7 +133,7 @@ class PhrRecordAttributeMapper
                 'vital_date' => ValueCoercion::date($record['vital_date'] ?? $record['date'] ?? $record['observed_at'] ?? null),
                 'observed_at' => ValueCoercion::dateTime($record['observed_at'] ?? $record['date_time'] ?? null),
                 'vital_value' => ValueCoercion::string($record['vital_value'] ?? $record['value'] ?? $record['raw_value'] ?? null),
-                'value_numeric' => ValueCoercion::numeric($record['value_numeric'] ?? $record['value'] ?? null),
+                'value_numeric' => ($record['value_is_text'] ?? false) === true ? null : ValueCoercion::numeric($record['value_numeric'] ?? $record['value'] ?? null),
                 'value_numeric_secondary' => ValueCoercion::numeric($record['value_numeric_secondary'] ?? $record['secondary_value'] ?? null),
                 'unit' => ValueCoercion::string($record['unit'] ?? null),
                 'secondary_unit' => ValueCoercion::string($record['secondary_unit'] ?? null),

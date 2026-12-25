@@ -12,6 +12,7 @@ use App\Services\PHR\Export\PhrExportDataService;
 use App\Services\PHR\Export\PhrPdfSummaryRenderer;
 use App\Services\PHR\Import\PhrFhirImporter;
 use App\Support\PHR\PhrReviewStatus;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Smalot\PdfParser\Parser;
 use Tests\TestCase;
 use XMLWriter;
@@ -66,10 +67,22 @@ final class PhrMeasuredValueTest extends TestCase
         }
     }
 
-    public function test_a_c_cda_export_states_such_a_value_as_a_number_and_its_unit(): void
+    /** @return array<string, array{string, string, string}> */
+    public static function exportedValues(): array
+    {
+        return [
+            'a number' => ['140 mmol/L', 'mmol/L', '<value xsi:type="PQ" value="140" unit="mmol/L"/>'],
+            'grouped thousands' => ['1,234 mmol/L', 'mmol/L', '<value xsi:type="PQ" value="1234" unit="mmol/L"/>'],
+            'a comma that may be a decimal one' => ['5,4 mmol/L', 'mmol/L', '<value xsi:type="ST">5,4 mmol/L</value>'],
+            'a range' => ['5-10 /HPF', '/HPF', '<value xsi:type="ST">5-10 /HPF</value>'],
+        ];
+    }
+
+    #[DataProvider('exportedValues')]
+    public function test_a_c_cda_export_states_such_a_value_as_a_number_and_its_unit_or_as_written(string $value, string $unit, string $expected): void
     {
         $patient = PhrPatient::query()->findOrFail((int) $this->actingAs($this->createUser())->postJson('/api/phr/patients', ['display_name' => 'Synthetic Patient'])->json('patient.id'));
-        $lab = PhrLabResult::query()->create(['patient_id' => $patient->id, 'user_id' => $patient->owner_user_id, 'analyte' => 'Synthetic sodium', 'value' => '140 mmol/L', 'value_numeric' => '140', 'unit' => 'mmol/L']);
+        $lab = PhrLabResult::query()->create(['patient_id' => $patient->id, 'user_id' => $patient->owner_user_id, 'analyte' => 'Synthetic sodium', 'value' => $value, 'unit' => $unit]);
         $xml = new XMLWriter;
         $xml->openMemory();
         $xml->startElement('entries');
@@ -77,12 +90,16 @@ final class PhrMeasuredValueTest extends TestCase
         (new PhrCcdaResultEntries('synthetic-key'))->write($xml, [$lab]);
         $xml->endElement();
 
-        $this->assertStringContainsString('<value xsi:type="PQ" value="140" unit="mmol/L"/>', $xml->outputMemory());
+        $this->assertStringContainsString($expected, $xml->outputMemory());
     }
 
     public function test_a_blood_pressure_reads_as_both_numbers_and_a_bare_number_without_padding(): void
     {
         $this->assertSame('120/80', (new PhrPatientVital(['value_numeric' => '120.0000000000', 'value_numeric_secondary' => '80.0000000000', 'unit' => 'mmHg']))->displayValue());
+        $sameUnit = new PhrPatientVital(['value_numeric' => '120', 'value_numeric_secondary' => '80', 'unit' => 'mmHg', 'secondary_unit' => 'mm[Hg]']);
+        $this->assertSame(['120/80', 'mmHg'], [$sameUnit->displayValue(), $sameUnit->displayUnit()]);
+        $mixed = new PhrPatientVital(['value_numeric' => '120', 'value_numeric_secondary' => '10.7', 'unit' => 'mmHg', 'secondary_unit' => 'kPa']);
+        $this->assertSame(['120 mmHg / 10.7 kPa', null], [$mixed->displayValue(), $mixed->displayUnit()]);
         $this->assertSame('98.6', (new PhrPatientVital(['value_numeric' => '98.6000000000', 'unit' => 'F']))->displayValue());
         $this->assertNull((new PhrPatientVital(['vital_name' => 'Synthetic']))->displayValue());
     }

@@ -189,7 +189,7 @@ class OfficeVisitResource extends JsonResource
                 'id' => $vital->id,
                 'name' => $vital->vital_name,
                 'value' => $vital->displayValue(),
-                'unit' => $vital->unit,
+                'unit' => $vital->displayUnit(),
                 'observed_at' => $vital->observed_at?->toDateTimeString() ?? $vital->vital_date?->toDateString(),
                 'review_status' => $vital->review_status,
             ]),

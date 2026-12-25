@@ -20,19 +20,27 @@ final class PhrFhirObservationValue
 
     /**
      * The value of an Observation or a component: its text (a quantity with its unit, as
-     * the source wrote it), its number where it is one, and its unit.
+     * the source wrote it), its number where it is one, its amount (the number with any
+     * comparator, without the unit) and its unit. A limit is not a measurement: "<5" is
+     * kept as written, and has no number of its own. Nor is a date, even one of only a year.
      *
      * @param  array<array-key, mixed>  $holder
-     * @return array{text: string|null, number: int|float|string|null, unit: string|null}
+     * @return array{text: string|null, number: int|float|string|null, amount: string|null, unit: string|null, is_text: bool}
      */
     public static function of(array $holder): array
     {
         $quantity = $holder['valueQuantity'] ?? null;
         if (is_array($quantity) && $quantity !== []) {
-            return ['text' => self::quantity($quantity, withComparator: false), 'number' => self::number($quantity), 'unit' => self::unit($quantity)];
+            $comparator = self::comparator($quantity);
+            $number = self::number($quantity);
+
+            return [
+                'text' => self::quantity($quantity), 'number' => $comparator === '' ? $number : null,
+                'amount' => $number === null ? null : $comparator.$number, 'unit' => self::unit($quantity), 'is_text' => false,
+            ];
         }
         if (is_int($holder['valueInteger'] ?? null)) {
-            return ['text' => (string) $holder['valueInteger'], 'number' => $holder['valueInteger'], 'unit' => null];
+            return ['text' => (string) $holder['valueInteger'], 'number' => $holder['valueInteger'], 'amount' => (string) $holder['valueInteger'], 'unit' => null, 'is_text' => false];
         }
         if (is_array($holder['valueRange'] ?? null)) {
             return self::range($holder['valueRange']);
@@ -48,7 +56,7 @@ final class PhrFhirObservationValue
             default => null,
         };
 
-        return ['text' => $text, 'number' => null, 'unit' => null];
+        return ['text' => $text, 'number' => null, 'amount' => null, 'unit' => null, 'is_text' => $text !== null && $text === ($holder['valueDateTime'] ?? null)];
     }
 
     /**
@@ -61,8 +69,7 @@ final class PhrFhirObservationValue
     {
         $parts = [];
         foreach (self::components($observation) as $component) {
-            $quantity = $component['valueQuantity'] ?? null;
-            $text = is_array($quantity) ? self::quantity($quantity) : self::of($component)['text'];
+            $text = self::of($component)['text'];
             $name = self::concept($component['code'] ?? null);
             if ($text !== null && $text !== '') {
                 $parts[] = $name === null ? $text : $name.': '.$text;
@@ -79,7 +86,9 @@ final class PhrFhirObservationValue
     /**
      * A two-part vital sign. A blood pressure states its numbers as a systolic and a
      * diastolic component; PHR's own export states the first as the value and the second as
-     * a component named "<vital> secondary". Null for a vital that is neither.
+     * a component named "<vital> secondary", with the reading as text where the first is not
+     * a number. A part that is only a limit (">200") is kept in the text and has no number.
+     * Null for a vital that is neither.
      *
      * @param  array<array-key, mixed>  $observation
      * @return array{vital_value: string, value_numeric: int|float|string|null, value_numeric_secondary: int|float|string|null, unit: string|null, secondary_unit: string|null}|null
@@ -90,14 +99,14 @@ final class PhrFhirObservationValue
         $first = $second = null;
         foreach (self::components($observation) as $component) {
             $value = self::of($component);
-            if ($value['number'] === null) {
+            if ($value['amount'] === null) {
                 continue;
             }
             $name = mb_strtolower((string) self::concept($component['code'] ?? null));
-            if ($own['number'] !== null) {
-                if ($name === mb_strtolower(self::concept($observation['code'] ?? null).' secondary')) {
-                    $second ??= $value;
-                }
+            if ($name === mb_strtolower(self::concept($observation['code'] ?? null).' secondary')) {
+                $second ??= $value;
+            } elseif ($own['amount'] !== null) {
+                continue;
             } elseif (self::isCode($component, self::SYSTOLIC) || str_contains($name, 'systolic')) {
                 $first ??= $value;
             } elseif (self::isCode($component, self::DIASTOLIC) || str_contains($name, 'diastolic')) {
@@ -107,13 +116,14 @@ final class PhrFhirObservationValue
         if ($first === null && $second === null) {
             return null;
         }
-        $first ??= $own['number'] === null ? null : $own;
+        $first ??= $own['amount'] === null ? null : $own;
 
         return [
             'vital_value' => match (true) {
-                $second === null => 'Systolic '.$first['number'],
-                $first === null => 'Diastolic '.$second['number'],
-                default => $first['number'].'/'.$second['number'],
+                $first === null && $own['text'] !== null => $own['text'],
+                $second === null => 'Systolic '.$first['amount'],
+                $first === null => 'Diastolic '.$second['amount'],
+                default => $first['amount'].'/'.$second['amount'],
             },
             'value_numeric' => $first['number'] ?? null,
             'value_numeric_secondary' => $second['number'] ?? null,
@@ -194,7 +204,7 @@ final class PhrFhirObservationValue
      * A range's two ends, or the one it has: both ends are within it.
      *
      * @param  array<array-key, mixed>  $range
-     * @return array{text: string|null, number: null, unit: string|null}
+     * @return array{text: string|null, number: null, amount: null, unit: string|null, is_text: bool}
      */
     private static function range(array $range): array
     {
@@ -209,23 +219,30 @@ final class PhrFhirObservationValue
             default => null,
         };
 
-        return ['text' => $text === null ? null : trim($text.' '.$unit), 'number' => null, 'unit' => $text === null ? null : $unit];
+        return ['text' => $text === null ? null : trim($text.' '.$unit), 'number' => null, 'amount' => null, 'unit' => $text === null ? null : $unit, 'is_text' => false];
     }
 
     /**
      * @param  array<array-key, mixed>  $quantity
      * @param  list<string>  $unitless  units that say there is none
      */
-    private static function quantity(array $quantity, bool $withComparator = true, array $unitless = []): ?string
+    private static function quantity(array $quantity, array $unitless = []): ?string
     {
         $number = self::number($quantity);
         if ($number === null) {
             return null;
         }
         $unit = self::unit($quantity);
-        $comparator = $withComparator && in_array($quantity['comparator'] ?? null, ['<', '<=', '>=', '>'], true) ? $quantity['comparator'] : '';
 
-        return trim($comparator.$number.' '.(in_array($unit, $unitless, true) ? '' : $unit));
+        return trim(self::comparator($quantity).$number.' '.(in_array($unit, $unitless, true) ? '' : $unit));
+    }
+
+    /** @param  array<array-key, mixed>  $quantity */
+    private static function comparator(array $quantity): string
+    {
+        $comparator = $quantity['comparator'] ?? null;
+
+        return in_array($comparator, ['<', '<=', '>=', '>'], true) ? $comparator : '';
     }
 
     /** @param  array<array-key, mixed>  $quantity */

@@ -109,7 +109,7 @@ final class PhrStaySummary
             'vitals' => $this->datedRecords($patientId, (int) $visit->id, $window, 'vital', PhrPatientVital::class, fn (PhrPatientVital $vital): array => [
                 'name' => $this->text($vital->vital_name) ?? 'Vital sign',
                 'value' => $this->text($vital->displayValue()),
-                'unit' => $this->text($vital->unit),
+                'unit' => $this->text($vital->displayUnit()),
             ]),
             'procedures' => $this->datedRecords($patientId, (int) $visit->id, $window, 'procedure', PhrProcedure::class, fn (PhrProcedure $procedure): array => [
                 'name' => $this->text($procedure->name) ?? 'Procedure',

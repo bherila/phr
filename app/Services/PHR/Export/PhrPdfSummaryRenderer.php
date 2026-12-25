@@ -67,7 +67,7 @@ class PhrPdfSummaryRenderer
                 $this->section('Vitals', $data['vitals']->map(fn (PhrPatientVital $vital): array => [
                     $vital->observed_at?->toDateString() ?? $vital->vital_date?->toDateString(),
                     $vital->vital_name,
-                    trim((string) $vital->displayValue().' '.(string) $vital->unit),
+                    trim((string) $vital->displayValue().' '.(string) $vital->displayUnit()),
                 ])->all()),
                 $this->section('Conditions', $data['conditions']->map(fn (PhrCondition $condition): array => [
                     $condition->name,

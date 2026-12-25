@@ -157,8 +157,21 @@ function trimNumeric(s: string | null | undefined): string {
   return isNaN(n) ? s : String(n)
 }
 
+/** Whether a two-part reading's parts are in different units: each then carries its own. As PhrPatientVital::unitsDiffer(). */
+function unitsDiffer(v: PhrVital): boolean {
+  const [first, second] = [v.unit, v.secondary_unit].map((unit) => (unit ?? '').replace(/[[\] ]/g, '').toLowerCase())
+  return v.value_numeric !== null && v.value_numeric_secondary !== null && Boolean(first) && Boolean(second) && first !== second
+}
+
+function displayUnit(v: PhrVital): string | null {
+  return unitsDiffer(v) ? null : displayUnits(v.unit ?? v.secondary_unit) ?? null
+}
+
 function displayValue(v: PhrVital): string {
   if (v.value_numeric !== null && v.value_numeric_secondary !== null) {
+    if (unitsDiffer(v)) {
+      return `${trimNumeric(v.value_numeric)} ${displayUnits(v.unit)} / ${trimNumeric(v.value_numeric_secondary)} ${displayUnits(v.secondary_unit)}`
+    }
     return `${trimNumeric(v.value_numeric)}/${trimNumeric(v.value_numeric_secondary)}`
   }
   if (v.vital_value) {
@@ -258,7 +271,7 @@ export default function VitalsPage({ patientId, onDrill, openRecord }: PhrListPa
           <div className="min-w-0">
             <div>{v.vital_name ?? '—'}</div>
             <div className={`mt-0.5 flex flex-wrap gap-x-2 text-xs font-normal text-muted-foreground ${RECORD_ONLY_BELOW_MEDIUM}`}>
-              <span>{displayValue(v)} {displayUnits(v.unit ?? v.secondary_unit)}</span>
+              <span>{displayValue(v)} {displayUnit(v)}</span>
               <span>{formatDate(vitalDate(v)) || 'No date'}</span>
             </div>
           </div>
@@ -266,7 +279,7 @@ export default function VitalsPage({ patientId, onDrill, openRecord }: PhrListPa
       ),
     },
     { id: 'value', header: 'Value', showFrom: 'medium', numeric: true, headerClassName: head, className: 'px-3 py-2 font-semibold text-foreground wrap-anywhere', cell: displayValue },
-    { id: 'unit', header: 'Unit', showFrom: 'medium', headerClassName: head, className: 'px-3 py-2 text-muted-foreground', cell: (v) => displayUnits(v.unit ?? (v.secondary_unit ?? '—')) },
+    { id: 'unit', header: 'Unit', showFrom: 'medium', headerClassName: head, className: 'px-3 py-2 text-muted-foreground', cell: (v) => displayUnit(v) ?? '—' },
     { id: 'site', header: 'Body Site', showFrom: 'wide', headerClassName: head, className: 'px-3 py-2 text-muted-foreground', cell: (v) => v.body_site ?? '—' },
     { id: 'date', header: 'Date', fit: true, showFrom: 'medium', headerClassName: head, className: 'px-3 py-2 text-muted-foreground', cell: (v) => formatDate(vitalDate(v)) || '—' },
     {

@@ -94,7 +94,8 @@ class PhrPatientVital extends Model
     /**
      * The reading as a person should see it, to go beside its unit: a two-part one (blood
      * pressure) as systolic/diastolic, else the recorded text without the unit a source wrote in
-     * it as well, else the number, without the zeros its column pads it with.
+     * it as well, else the number, without the zeros its column pads it with. Two parts in
+     * different units each carry their own, and displayUnit() then gives none to add.
      */
     public function displayValue(): ?string
     {
@@ -106,11 +107,28 @@ class PhrPatientVital extends Model
         $primary = $number($this->value_numeric);
         $secondary = $number($this->value_numeric_secondary);
         if ($primary !== null && $secondary !== null) {
-            return $primary.'/'.$secondary;
+            return $this->unitsDiffer() ? "{$primary} {$this->unit} / {$secondary} {$this->secondary_unit}" : $primary.'/'.$secondary;
         }
         $text = trim((string) $this->vital_value);
 
         return $text === '' ? $primary : MeasuredValue::withoutUnit($text, $this->unit);
+    }
+
+    /** The unit to show beside displayValue(). */
+    public function displayUnit(): ?string
+    {
+        return $this->value_numeric !== null && $this->value_numeric_secondary !== null && $this->unitsDiffer()
+            ? null
+            : $this->unit ?? $this->secondary_unit;
+    }
+
+    /** Whether a two-part reading's parts are in different units: "mmHg" and "mm[Hg]" are one. */
+    private function unitsDiffer(): bool
+    {
+        $plain = static fn (?string $unit): string => mb_strtolower(str_replace(['[', ']', ' '], '', (string) $unit));
+        [$first, $second] = [$plain($this->unit), $plain($this->secondary_unit)];
+
+        return $first !== '' && $second !== '' && $first !== $second;
     }
 
     /**

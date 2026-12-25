@@ -88,9 +88,10 @@ class PhrFhirImporter
         PhrSourceWithdrawal::NOT_A_LAB => '%d observation(s) that are not lab results or vital signs, such as social history and questionnaires, were not imported: PHR has no place for them.',
     ];
 
-    /** Resource types whose records can carry a withdrawal note => their models. */
+    /** Resource types whose records can say that their source withdrew them => their models. */
     private const array NOTED_MODELS = [
         'Observation' => [PhrLabResult::class, PhrPatientVital::class],
+        'DocumentReference' => [PhrDocument::class],
         'Condition' => [PhrCondition::class],
         'Procedure' => [PhrProcedure::class],
         'Immunization' => [PhrImmunization::class],
@@ -886,16 +887,22 @@ class PhrFhirImporter
     {
         $this->leftOut[$reason] = ($this->leftOut[$reason] ?? 0) + 1;
         $type = (string) ($resource['resourceType'] ?? '');
-        $externalIds = in_array($type, ['MedicationStatement', 'MedicationRequest'], true)
-            ? array_values(array_unique([PhrMedicationCategory::scopedExternalId($externalId, PhrMedicationCategory::fromFhir($resource['category'] ?? null)), $externalId]))
-            : [$externalId];
+        if (in_array($type, ['MedicationStatement', 'MedicationRequest'], true)) {
+            $scoped = PhrMedicationCategory::scopedExternalId($externalId, PhrMedicationCategory::fromFhir($resource['category'] ?? null));
+            $this->adoptUnscoped($patient, $externalId, $scoped);
+            $externalId = $scoped;
+        }
+        $result = new PhrImportResult;
         $note = PhrSourceWithdrawal::NOTES[$reason];
         foreach (self::NOTED_MODELS[$type] ?? [] as $modelClass) {
-            $stored = $this->structuredImporter->amendStored($modelClass, $patient, 'fhir', $externalIds, static function (Model $row) use ($note, $reason, $resource): array {
+            $stored = $this->structuredImporter->amendStored($modelClass, $patient, 'fhir', $externalId, static function (Model $row) use ($note, $reason, $resource): array {
                 if ($row instanceof PhrMedication) {
                     $flags = $row->review_flags ?? [];
 
                     return in_array($reason, array_column($flags, 'code'), true) ? [] : ['review_flags' => [...$flags, ['code' => $reason, 'message' => $note]]];
+                }
+                if ($row instanceof PhrDocument) {
+                    return ['doc_status' => 'entered-in-error'];
                 }
                 $notes = (string) $row->getAttribute('notes');
 
@@ -905,15 +912,21 @@ class PhrFhirImporter
                     ...($row instanceof PhrLabResult && $reason !== PhrSourceWithdrawal::NOT_A_LAB ? ['result_status' => $resource['status'] ?? 'entered-in-error'] : []),
                 ];
             });
-            if ($stored !== null) {
-                $changed = $stored->wasChanged();
-                $this->leftOutStored += $changed ? 1 : 0;
-
-                return $changed ? new PhrImportResult(updated: 1) : new PhrImportResult(unchanged: 1);
+            if ($stored === null) {
+                continue;
+            }
+            if ($stored->wasChanged()) {
+                $this->leftOutStored++;
+                $result->addUpdated();
+            } else {
+                $result->addUnchanged();
             }
         }
+        if ($result->updated + $result->unchanged === 0) {
+            $result->addSkipped();
+        }
 
-        return new PhrImportResult(skipped: 1);
+        return $result;
     }
 
     /**
@@ -1326,6 +1339,7 @@ class PhrFhirImporter
                 'vital_date' => $resource['effectiveDateTime'] ?? null,
                 'vital_value' => $value,
                 'value_numeric' => $stated['number'],
+                'value_is_text' => $stated['is_text'],
                 'unit' => $stated['unit'],
                 'raw_text' => json_encode($resource),
                 // A blood pressure's two numbers.
@@ -1333,9 +1347,6 @@ class PhrFhirImporter
             ]], ['import_source' => 'fhir']);
         }
 
-        // A limit is not a measurement: "<5" is kept as written, and has no number of its own.
-        $comparator = data_get($resource, 'valueQuantity.comparator');
-        $isLimit = $stated['number'] !== null && in_array($comparator, ['<', '<=', '>=', '>'], true);
         $own = ValueCoercion::string(data_get($resource, 'code.text'));
         $panel = $position === null ? null : $this->labPanels[$position] ?? null;
 
@@ -1347,8 +1358,9 @@ class PhrFhirImporter
                 ?? $this->codeForSystemExactly($resource['code'] ?? null, 'urn:oid:'.PhrClinicalNote::LOINC_OID),
             'observed_at' => $resource['effectiveDateTime'] ?? null,
             'result_datetime' => $resource['issued'] ?? $resource['effectiveDateTime'] ?? null,
-            'value' => $isLimit ? $comparator.$value : $value,
-            'value_numeric' => $isLimit ? null : $stated['number'],
+            'value' => $value,
+            'value_numeric' => $stated['number'],
+            'value_is_text' => $stated['is_text'],
             'unit' => $stated['unit'],
             'range_min' => data_get($resource, 'referenceRange.0.low.value'),
             'range_max' => data_get($resource, 'referenceRange.0.high.value'),

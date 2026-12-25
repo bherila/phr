@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Export;
 
 use App\Models\PhrLabResult;
+use App\Services\PHR\Import\ValueCoercion;
 use App\Support\PHR\MeasuredValue;
 use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrLabReferenceRangeNotation;
@@ -268,7 +269,8 @@ final class PhrCcdaResultEntries
             if ($text === null) {
                 $xml->writeAttribute('nullFlavor', 'NI');
             } else {
-                $xml->text($text);
+                // Text that is no quantity (a range, "5,4") keeps the unit written in it.
+                $xml->text(($lab instanceof PhrLabResult ? $this->text($lab->valueWithComparator()) : null) ?? $text);
             }
         }
         $xml->endElement();
@@ -282,8 +284,9 @@ final class PhrCcdaResultEntries
      */
     private function plainNumber(string $text): ?string
     {
-        $number = str_replace(',', '', trim($text));
-        if (! is_numeric($number)
+        // A comma that groups thousands is dropped; "5,4" may be a decimal comma, and is no number.
+        $number = ValueCoercion::numeric($text);
+        if ($number === null
             || preg_match('/^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/', $number, $m) !== 1) {
             return null;
         }

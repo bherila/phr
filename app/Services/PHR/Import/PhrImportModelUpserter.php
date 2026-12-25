@@ -103,13 +103,12 @@ class PhrImportModelUpserter
      * record is never created.
      *
      * @param  class-string<Model>  $modelClass
-     * @param  list<string>  $externalIds
      * @param  Closure(Model): array<string, mixed>  $changes
      */
-    public function amendStored(string $modelClass, int $patientId, string $importSource, array $externalIds, Closure $changes): ?Model
+    public function amendStored(string $modelClass, int $patientId, string $importSource, string $externalId, Closure $changes): ?Model
     {
-        $existing = $modelClass::query()->where(['patient_id' => $patientId, 'import_source' => $importSource])
-            ->whereIn('external_id', $externalIds)->whereNull('retracted_at')->first();
+        $existing = $modelClass::query()->where(['patient_id' => $patientId, 'import_source' => $importSource, 'external_id' => $externalId])
+            ->whereNull('retracted_at')->first();
         if ($existing === null) {
             return null;
         }

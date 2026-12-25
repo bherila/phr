@@ -202,7 +202,7 @@ class PhrPatientSearchController extends Controller
             'vital_name', 'vital_value', 'unit', 'body_site', 'notes',
         ])->latest('observed_at')->limit($limit)->get()->toBase()->map(fn (PhrPatientVital $vital): array => $this->result(
             'Vital', $vital->id, $vital->vital_name ?: 'Vital',
-            $this->join([trim($vital->displayValue().' '.$vital->unit), $vital->body_site]), $vital->observed_at?->toDateString() ?? $vital->vital_date?->toDateString(), 'vitals-reading-detail',
+            $this->join([trim($vital->displayValue().' '.$vital->displayUnit()), $vital->body_site]), $vital->observed_at?->toDateString() ?? $vital->vital_date?->toDateString(), 'vitals-reading-detail',
         ));
     }
 
