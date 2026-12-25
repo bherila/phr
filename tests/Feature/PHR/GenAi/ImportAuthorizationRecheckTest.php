@@ -11,9 +11,11 @@ use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Models\User;
 use Closure;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
@@ -87,6 +89,39 @@ final class ImportAuthorizationRecheckTest extends TestCase
         (new ParseImportJob($job->id))->handle();
 
         Http::assertSent(static fn (Request $request): bool => str_ends_with($request->url(), '/v1/messages'));
+        $this->assertCancelled($job);
+        Mail::assertNothingSent();
+    }
+
+    /** @param  Closure(User, PhrPatient, PhrDocument): mixed  $lose */
+    #[DataProvider('losses')]
+    public function test_an_unreadable_answer_is_not_kept_when_access_ended_while_the_provider_worked(Closure $lose): void
+    {
+        [$uploader, $patient, $document, $job] = $this->sharedApiImport();
+        $this->fakeImportProvider(static fn () => $lose($uploader, $patient, $document), 'Synthetic unreadable answer');
+
+        (new ParseImportJob($job->id))->handle();
+
+        $this->assertCancelled($job);
+        Mail::assertNothingSent();
+    }
+
+    /** Access ends after the answer was accepted, so only the check under locks can see it. */
+    public function test_results_are_not_kept_when_access_ends_just_before_they_are_written(): void
+    {
+        [$uploader, $patient, , $job] = $this->sharedApiImport();
+        $this->fakeImportProvider();
+        $revoked = false;
+        DB::listen(static function (QueryExecuted $query) use ($uploader, $patient, &$revoked): void {
+            if (! $revoked && str_starts_with($query->sql, 'update') && str_contains($query->sql, 'raw_response')) {
+                $revoked = true;
+                PhrPatientUserAccess::query()->where('patient_id', $patient->id)->where('user_id', $uploader->id)->delete();
+            }
+        });
+
+        (new ParseImportJob($job->id))->handle();
+
+        $this->assertTrue($revoked);
         $this->assertCancelled($job);
         Mail::assertNothingSent();
     }

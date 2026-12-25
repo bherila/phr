@@ -66,7 +66,7 @@ final readonly class PhrImportProposalApplicationService
                     || $user->genAiExecutionMode() !== GenAiImportJob::EXECUTION_API) {
                     throw new PhrImportExecutionModeChanged('The import no longer permits API execution results.');
                 }
-                // The provider call can take minutes, and access can end during it.
+                // Under locks, so access cannot end between this and the commit.
                 $this->authorization->lockCurrent($job, $user);
             },
         );

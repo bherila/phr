@@ -200,6 +200,10 @@ class ParseImportJob implements ShouldQueue
                 $prompt,
             );
 
+            // The call can take minutes, and access can end during it. The answer holds
+            // patient data, so ask before any of it is kept, readable or not.
+            app(PhrImportSourceAuthorization::class)->assertCurrent($job->refresh());
+
             $rawResponse = json_encode($response);
             $inputTokens = null;
             $outputTokens = null;

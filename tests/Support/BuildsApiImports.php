@@ -54,18 +54,19 @@ trait BuildsApiImports
         return [$uploader, $patient, $document, $job];
     }
 
-    /** The provider answers with a valid import, after running $during. */
-    protected function fakeImportProvider(?Closure $during = null): void
+    /** The provider answers with $answer, a valid import by default, after running $during. */
+    protected function fakeImportProvider(?Closure $during = null, ?string $answer = null): void
     {
+        $answer ??= json_encode($this->importAnswer(), JSON_THROW_ON_ERROR);
         Http::fake([
             'api.anthropic.com/v1/files*' => Http::response(['id' => 'file_synthetic']),
-            'api.anthropic.com/v1/messages' => function () use ($during) {
+            'api.anthropic.com/v1/messages' => function () use ($during, $answer) {
                 if ($during !== null) {
                     $during();
                 }
 
                 return Http::response([
-                    'content' => [['type' => 'text', 'text' => json_encode($this->importAnswer(), JSON_THROW_ON_ERROR)]],
+                    'content' => [['type' => 'text', 'text' => $answer]],
                     'usage' => ['input_tokens' => 11, 'output_tokens' => 22],
                 ]);
             },
