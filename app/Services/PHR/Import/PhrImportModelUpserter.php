@@ -2,9 +2,11 @@
 
 namespace App\Services\PHR\Import;
 
+use App\Support\PHR\PhrReviewStatus;
 use App\Support\PHR\PhrRowLock;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 
 class PhrImportModelUpserter
@@ -91,6 +93,47 @@ class PhrImportModelUpserter
 
             return $existing;
         });
+    }
+
+    /**
+     * Changes the row an earlier import wrote, where one stands, for a source that has
+     * withdrawn it. `$changes` is given the row under its lock, and returns what to write;
+     * a change reopens the review, as any other the source makes does. It returns null for a
+     * row that is not the record withdrawn. Null when no such row stands, when a person
+     * rejected it, or when one deleted it meanwhile: a withdrawn record is never created.
+     *
+     * @param  class-string<Model>  $modelClass
+     * @param  Closure(Model): (array<string, mixed>|null)  $changes
+     */
+    public function amendStored(string $modelClass, int $patientId, string $importSource, string $externalId, Closure $changes): ?Model
+    {
+        $existing = $modelClass::query()->where(['patient_id' => $patientId, 'import_source' => $importSource, 'external_id' => $externalId])
+            ->whereNull('retracted_at')->first();
+        if ($existing === null) {
+            return null;
+        }
+
+        try {
+            return DB::transaction(static function () use ($existing, $changes): ?Model {
+                $existing = PhrRowLock::refresh($existing);
+                if ($existing->getAttribute('review_status') === PhrReviewStatus::REJECTED) {
+                    return null;
+                }
+                $changed = $changes($existing);
+                if ($changed === null) {
+                    return null;
+                }
+                $existing->fill($changed);
+                if ($existing->isDirty()) {
+                    $existing->setAttribute('review_status', PhrReviewStatus::PENDING);
+                }
+                $existing->save();
+
+                return $existing;
+            });
+        } catch (ModelNotFoundException) {
+            return null;
+        }
     }
 
     private static function isBlank(mixed $value): bool

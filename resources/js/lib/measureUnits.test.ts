@@ -1,4 +1,4 @@
-import { displayUnits } from './measureUnits'
+import { displayUnits, valueWithoutUnit } from './measureUnits'
 
 describe('displayUnits', () => {
   it.each([
@@ -27,5 +27,24 @@ describe('displayUnits', () => {
     expect(displayUnits(null)).toBeNull()
     expect(displayUnits(undefined)).toBeUndefined()
     expect(displayUnits('')).toBe('')
+  })
+})
+
+/** The same cases as tests/Unit/Support/PHR/MeasuredValueTest.php. */
+describe('valueWithoutUnit', () => {
+  it.each([
+    ['140 mmol/L', 'mmol/L', '140'],
+    ['<5mg/L', 'MG/L', '<5'],
+    ['120/80 mmHg', 'mmHg', '120/80'],
+    ['5 µg/dL', 'µg/dL', '5'],
+    ['42 %', '%', '42'],
+    ['2.31', '1', '2.31'],
+    ['2.31 1', '1', '2.31'],
+    ['Trace mg/dL', 'mg/dL', 'Trace mg/dL'],
+    ['Negative', null, 'Negative'],
+    ['140 mmol/L', 'mg/dL', '140 mmol/L'],
+    [null, 'mg/dL', null],
+  ])('reads %s in %s as %s', (value, unit, expected) => {
+    expect(valueWithoutUnit(value, unit)).toBe(expected)
   })
 })

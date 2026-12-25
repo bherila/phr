@@ -37,6 +37,7 @@ use App\Support\PHR\DisplayPreferences;
 use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrSourceWithdrawal;
 use App\Support\PHR\Validation\EpisodeDataRules;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
@@ -579,7 +580,14 @@ final readonly class PhrReviewQueueService
             );
         }
         if ($page !== 'medication-fills') {
-            return [];
+            // A record whose source has since withdrawn it says so in its notes, or a visit or document in its status.
+            $withdrawn = $record->getAttributes()[match ($page) {
+                'office-visits' => 'encounter_state',
+                'documents' => 'doc_status',
+                default => 'notes',
+            }] ?? null;
+
+            return PhrSourceWithdrawal::flags($withdrawn === 'entered-in-error' ? PhrSourceWithdrawal::NOTES[PhrSourceWithdrawal::ENTERED_IN_ERROR] : $withdrawn);
         }
         $printed = $record->getAttribute('patient_name_as_printed');
         if (! is_string($printed) || ! $this->names->mismatches($patient, $printed)) {
@@ -739,7 +747,7 @@ final readonly class PhrReviewQueueService
                 (string) ($a('analyte') ?: $a('test_name') ?: 'Lab result'),
                 $this->join([$this->measure($record instanceof PhrLabResult ? $record->displayValue() : $a('value'), $a('unit')), $a('test_name') !== $a('analyte') ? $a('test_name') : null, $this->date($a('result_datetime') ?? $a('collection_datetime'))]),
             ],
-            'vitals' => [(string) ($a('vital_name') ?: 'Vital'), $this->join([$this->measure($a('vital_value'), $a('unit')), $this->date($a('observed_at') ?? $a('vital_date'))])],
+            'vitals' => [(string) ($a('vital_name') ?: 'Vital'), $this->join([$this->measure($record instanceof PhrPatientVital ? $record->displayValue() : $a('vital_value'), $record instanceof PhrPatientVital ? $record->displayUnit() : $a('unit')), $this->date($a('observed_at') ?? $a('vital_date'))])],
             'office-visits' => [
                 (string) ($a('visit_type') ?: $a('chief_complaint') ?: 'Visit'),
                 $this->join([$this->date($a('visit_started_at') ?? $a('visit_date')), $a('provider_name'), $a('facility_name')]),

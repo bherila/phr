@@ -108,8 +108,8 @@ final class PhrStaySummary
             ]),
             'vitals' => $this->datedRecords($patientId, (int) $visit->id, $window, 'vital', PhrPatientVital::class, fn (PhrPatientVital $vital): array => [
                 'name' => $this->text($vital->vital_name) ?? 'Vital sign',
-                'value' => $this->vitalValue($vital),
-                'unit' => $this->text($vital->unit),
+                'value' => $this->text($vital->displayValue()),
+                'unit' => $this->text($vital->displayUnit()),
             ]),
             'procedures' => $this->datedRecords($patientId, (int) $visit->id, $window, 'procedure', PhrProcedure::class, fn (PhrProcedure $procedure): array => [
                 'name' => $this->text($procedure->name) ?? 'Procedure',
@@ -514,32 +514,6 @@ final class PhrStaySummary
         }
 
         return null;
-    }
-
-    /**
-     * As the Vitals page shows it: a two-part reading (blood pressure) as systolic/diastolic,
-     * else the recorded text, else the number.
-     */
-    private function vitalValue(PhrPatientVital $vital): ?string
-    {
-        $primary = $this->number($vital->value_numeric);
-        $secondary = $this->number($vital->value_numeric_secondary);
-        if ($primary !== null && $secondary !== null) {
-            return $primary.'/'.$secondary;
-        }
-
-        return $this->text($vital->vital_value) ?? $primary;
-    }
-
-    /** A stored decimal without its trailing zeros: 120.0000000000 → 120, 37.50 → 37.5. */
-    private function number(mixed $value): ?string
-    {
-        $text = $this->text($value);
-        if ($text === null || ! is_numeric($text)) {
-            return $text;
-        }
-
-        return str_contains($text, '.') ? rtrim(rtrim($text, '0'), '.') : $text;
     }
 
     private function text(mixed $value): ?string

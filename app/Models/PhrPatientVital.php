@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\SoftDeletesWithIdentity;
+use App\Support\PHR\MeasuredValue;
 use App\Traits\SerializesDatesAsLocal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -88,6 +89,48 @@ class PhrPatientVital extends Model
     public function sourceDocument(): BelongsTo
     {
         return $this->belongsTo(PhrDocument::class, 'source_document_id');
+    }
+
+    /**
+     * The reading as a person should see it, to go beside its unit: a two-part one (blood
+     * pressure) as systolic/diastolic, else the recorded text without the unit a source wrote in
+     * it as well, else the number, without the zeros its column pads it with. Two parts in
+     * different units each carry their own, and displayUnit() then gives none to add.
+     */
+    public function displayValue(): ?string
+    {
+        $number = static fn (mixed $value): ?string => match (true) {
+            $value === null || $value === '' => null,
+            str_contains((string) $value, '.') => rtrim(rtrim((string) $value, '0'), '.'),
+            default => (string) $value,
+        };
+        $primary = $number($this->value_numeric);
+        $secondary = $number($this->value_numeric_secondary);
+        if ($primary !== null && $secondary !== null) {
+            return self::unitsDiffer($this->unit, $this->secondary_unit) ? "{$primary} {$this->unit} / {$secondary} {$this->secondary_unit}" : $primary.'/'.$secondary;
+        }
+        $text = trim((string) $this->vital_value);
+
+        return $text === '' ? $primary : MeasuredValue::withoutUnit($text, $this->unit);
+    }
+
+    /** The unit to show beside displayValue(). */
+    public function displayUnit(): ?string
+    {
+        // Where a part is only a limit (">200 mmHg / 13.3 kPa"), the text states both units.
+        $stated = ($this->value_numeric !== null && $this->value_numeric_secondary !== null)
+            || str_contains((string) $this->vital_value, (string) $this->secondary_unit);
+
+        return $stated && self::unitsDiffer($this->unit, $this->secondary_unit) ? null : $this->unit ?? $this->secondary_unit;
+    }
+
+    /** Whether a two-part reading's parts are in different units: "mmHg" and "mm[Hg]" are one. */
+    public static function unitsDiffer(?string $unit, ?string $secondaryUnit): bool
+    {
+        $plain = static fn (?string $unit): string => mb_strtolower(str_replace(['[', ']', ' '], '', (string) $unit));
+        [$first, $second] = [$plain($unit), $plain($secondaryUnit)];
+
+        return $first !== '' && $second !== '' && $first !== $second;
     }
 
     /**

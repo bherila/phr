@@ -1,4 +1,4 @@
-import { displayUnits } from '@/lib/measureUnits'
+import { displayUnits, valueWithoutUnit } from '@/lib/measureUnits'
 const INFINITY_PLACEHOLDER_THRESHOLD = 99999
 const DECIMAL_NUMBER_PATTERN = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))$/
 
@@ -113,6 +113,7 @@ interface LabValueResult {
   value: string | null
   value_numeric: string | null
   value_comparator?: string | null | undefined
+  unit?: string | null | undefined
 }
 
 /** Whether the result is a number (right-aligned) rather than a word such as "Not Detected". */
@@ -120,9 +121,12 @@ export function isNumericLabValue(result: LabValueResult): boolean {
   return formatLabValueNumber(result.value_numeric) !== null
 }
 
-/** The value as the source wrote it, with an inequality it stated only beside the value. */
+/**
+ * The value as the source wrote it, with an inequality it stated only beside the value, and
+ * without a unit it wrote in the value as well: the unit is shown beside it.
+ */
 export function formatLabValue(result: LabValueResult): string | null {
-  const value = result.value ?? formatLabValueNumber(result.value_numeric)
+  const value = valueWithoutUnit(result.value, result.unit) ?? formatLabValueNumber(result.value_numeric)
   const comparator = result.value_comparator
   if (value === null || !comparator || value.trimStart().startsWith(comparator)) {
     return value

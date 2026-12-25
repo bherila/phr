@@ -2,11 +2,17 @@
 
 namespace App\Services\PHR\Import;
 
+use App\Models\PhrAllergy;
+use App\Models\PhrCondition;
 use App\Models\PhrDocument;
+use App\Models\PhrImmunization;
+use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationTransition;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatient;
+use App\Models\PhrPatientVital;
+use App\Models\PhrProcedure;
 use App\Services\PHR\Documents\PhrDocumentRelations;
 use App\Services\PHR\Encounters\PhrEncounterLinks;
 use App\Services\PHR\Export\PhrFhirExporter;
@@ -15,7 +21,9 @@ use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrEncounterVocabulary;
 use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrSourceWithdrawal;
 use App\Support\PHR\PhrVisitParticipants;
+use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
@@ -60,6 +68,52 @@ class PhrFhirImporter
         'on-hold' => 'on_hold',
         'draft' => 'on_hold',
     ];
+
+    /**
+     * Observation categories that are not lab results. PHR has no place for these (a smoking
+     * status, a questionnaire's score), so they are left out rather than filed under Labs. An
+     * Observation that states no category, or one not listed here, is read as a lab result.
+     */
+    private const array NOT_LAB_CATEGORIES = [
+        'social-history', 'survey', 'exam', 'imaging', 'procedure', 'therapy', 'activity',
+        'sdoh', 'functional-status', 'disability-status', 'cognitive-status',
+        'treatment-intervention-preference', 'care-experience-preference', 'observation-adi-documentation',
+    ];
+
+    /** Why an entry is left out => what the import's result says of how many. */
+    private const array LEFT_OUT_WARNINGS = [
+        PhrSourceWithdrawal::ENTERED_IN_ERROR => '%d record(s) the source marks as entered in error were not imported.',
+        PhrSourceWithdrawal::CANCELED => '%d canceled test(s) were not imported.',
+        PhrSourceWithdrawal::NOT_GIVEN => '%d vaccine(s) the source says were not given were not imported.',
+        PhrSourceWithdrawal::DO_NOT_GIVE => '%d medication(s) the source says should not be given were not imported.',
+        PhrSourceWithdrawal::NOT_A_LAB => '%d observation(s) that are not lab results or vital signs, such as social history and questionnaires, were not imported: PHR has no place for them.',
+    ];
+
+    /** Resource types whose records can say that their source withdrew them => their models. */
+    private const array NOTED_MODELS = [
+        'Observation' => [PhrLabResult::class, PhrPatientVital::class],
+        'DocumentReference' => [PhrDocument::class],
+        // An assessment with no encounter in its file is stored as a visit of its own.
+        'ClinicalImpression' => [PhrOfficeVisit::class],
+        'Condition' => [PhrCondition::class],
+        'Procedure' => [PhrProcedure::class],
+        'Immunization' => [PhrImmunization::class],
+        'AllergyIntolerance' => [PhrAllergy::class],
+        'MedicationStatement' => [PhrMedication::class],
+        'MedicationRequest' => [PhrMedication::class],
+    ];
+
+    /** @var array<string, int> why entries of the bundle being read were left out => how many */
+    private array $leftOut = [];
+
+    /** How many records an earlier import made of those entries went back to review. */
+    private int $leftOutStored = 0;
+
+    /** Records a source withdrew that an entry not known to be later states again. */
+    private int $keptWithdrawn = 0;
+
+    /** Withdrawn entries whose id a different stored record has. */
+    private int $otherRecords = 0;
 
     /** @var array<int, string> the lab panel each Observation in the bundle belongs to; see labPanels() */
     private array $labPanels = [];
@@ -121,6 +175,8 @@ class PhrFhirImporter
         $teams = $this->foldedCareTeams();
         $this->medicationPairs = $this->medicationPairs();
         $this->labPanels = $this->labPanels();
+        $this->leftOut = [];
+        $this->leftOutStored = $this->keptWithdrawn = $this->otherRecords = 0;
         foreach ($bundleEntries as $position => $entry) {
             if (! is_array($entry) || ! is_array($entry['resource'] ?? null)) {
                 $result->addSkipped();
@@ -146,6 +202,18 @@ class PhrFhirImporter
         // Addenda name the document they append to, which may come later in the bundle.
         $this->documentReferences->linkRelations($patient, $index);
         $this->importTransitions($patient, $written, $result);
+        foreach ($this->leftOut as $reason => $count) {
+            $result->warn(sprintf(self::LEFT_OUT_WARNINGS[$reason], $count));
+        }
+        if ($this->keptWithdrawn > 0) {
+            $result->warn(sprintf('%d record(s) stay withdrawn: the source withdrew them, and this file does not say its version is newer.', $this->keptWithdrawn));
+        }
+        if ($this->otherRecords > 0) {
+            $result->warn(sprintf('%d record(s) the source withdrew have the ID of a different record in PHR, which was left as it is. Check whether they are the same.', $this->otherRecords));
+        }
+        if ($this->leftOutStored > 0) {
+            $result->warn(sprintf('%d record(s) an earlier import made of such entries went back to review, each saying why.', $this->leftOutStored));
+        }
 
         return $result;
     }
@@ -524,7 +592,7 @@ class PhrFhirImporter
         $into = [];
         $of = [];
         foreach ($this->resources as $position => $resource) {
-            if (($resource['resourceType'] ?? null) !== 'ClinicalImpression') {
+            if (($resource['resourceType'] ?? null) !== 'ClinicalImpression' || ($resource['status'] ?? null) === 'entered-in-error') {
                 continue;
             }
             $target = $this->resolve($resource['encounter'] ?? $resource['context'] ?? null, $position);
@@ -693,10 +761,14 @@ class PhrFhirImporter
     {
         $resourceType = (string) ($resource['resourceType'] ?? '');
         $externalId = self::externalId($resource, $fullUrl);
+        $reason = $this->reasonToLeaveOut($resource);
+        if ($reason !== null) {
+            return $this->leaveOut($resource, $patient, $externalId, $reason);
+        }
 
         return match ($resourceType) {
             'Observation' => $this->importObservation($resource, $patient, $actorUserId, $externalId, $position),
-            'Condition' => $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_problem_list', [[
+            'Condition' => $this->importFact($resource, $patient, $actorUserId, 'phr_problem_list', [
                 'external_id' => $externalId,
                 'name' => $this->codeableText($resource['code'] ?? null),
                 'icd10_code' => $this->codeForSystem($resource['code'] ?? null, 'icd-10'),
@@ -706,9 +778,9 @@ class PhrFhirImporter
                 'clinical_status' => $this->codeableText($resource['clinicalStatus'] ?? null),
                 'verification_status' => $this->codeableText($resource['verificationStatus'] ?? null),
                 'raw_text' => json_encode($resource),
-            ]], ['import_source' => 'fhir']),
+            ]),
             'MedicationStatement', 'MedicationRequest' => $this->importMedication($resource, $patient, $actorUserId, $externalId, $position),
-            'Procedure' => $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_procedure', [[
+            'Procedure' => $this->importFact($resource, $patient, $actorUserId, 'phr_procedure', [
                 'external_id' => $externalId,
                 'name' => $this->codeableText($resource['code'] ?? null),
                 'cpt_code' => $this->codeForSystem($resource['code'] ?? null, 'cpt'),
@@ -717,8 +789,8 @@ class PhrFhirImporter
                 'performed_on' => $resource['performedDateTime'] ?? $resource['performedDate'] ?? null,
                 'status' => $resource['status'] ?? 'completed',
                 'raw_text' => json_encode($resource),
-            ]], ['import_source' => 'fhir']),
-            'Immunization' => $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_immunization', [[
+            ]),
+            'Immunization' => $this->importFact($resource, $patient, $actorUserId, 'phr_immunization', [
                 'external_id' => $externalId,
                 'vaccine_name' => $this->codeableText($resource['vaccineCode'] ?? null),
                 'cvx_code' => $this->codeForSystem($resource['vaccineCode'] ?? null, 'cvx'),
@@ -726,8 +798,8 @@ class PhrFhirImporter
                 'manufacturer' => data_get($resource, 'manufacturer.display'),
                 'lot_number' => $resource['lotNumber'] ?? null,
                 'raw_text' => json_encode($resource),
-            ]], ['import_source' => 'fhir']),
-            'AllergyIntolerance' => $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_allergy', [[
+            ]),
+            'AllergyIntolerance' => $this->importFact($resource, $patient, $actorUserId, 'phr_allergy', [
                 'external_id' => $externalId,
                 'substance' => $this->codeableText($resource['code'] ?? null),
                 'category' => is_array($resource['category'] ?? null) ? implode(',', $resource['category']) : ($resource['category'] ?? null),
@@ -736,7 +808,7 @@ class PhrFhirImporter
                 'verification_status' => $this->codeableText($resource['verificationStatus'] ?? null),
                 'reaction' => $this->codeableText(data_get($resource, 'reaction.0.manifestation.0')),
                 'raw_text' => json_encode($resource),
-            ]], ['import_source' => 'fhir']),
+            ]),
             'Encounter' => $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_office_visit', [
                 $this->encounterRecord($resource, $externalId, $impressions, $position, $careTeams),
             ], ['import_source' => 'fhir']),
@@ -754,6 +826,156 @@ class PhrFhirImporter
             'DocumentReference' => $this->documentReferences->import($resource, $index, $patient, $actorUserId, $externalId),
             default => new PhrImportResult(skipped: 1),
         };
+    }
+
+    /**
+     * Writes what a resource states, unless its source has withdrawn the stored record and
+     * this statement is not known to be the later one: that record is then left as it is.
+     *
+     * @param  array<string, mixed>  $resource
+     * @param  array<string, mixed>  $record
+     * @param  (Closure(Model, array<string, mixed>): array<string, mixed>)|null  $reconcile
+     */
+    private function importFact(array $resource, PhrPatient $patient, int $actorUserId, string $jobType, array $record, ?Closure $reconcile = null): PhrImportResult
+    {
+        $restated = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
+
+        return $this->structuredImporter->importUnreviewed($patient, $actorUserId, $jobType, [$record], ['import_source' => 'fhir', 'reconcile' => function (Model $stored, array $attributes) use ($resource, $record, $restated, $reconcile): array {
+            $notes = $stored instanceof PhrMedication ? implode("\n", array_column($stored->review_flags ?? [], 'message')) : (string) $stored->getAttribute('notes');
+            if (PhrSourceWithdrawal::stands($notes, $restated) && PhrFhirSameRecord::plausible($stored, $resource, [$record['name'] ?? null])) {
+                $this->keptWithdrawn++;
+
+                return array_intersect_key($attributes, ['source_document_id' => true]);
+            }
+
+            return $reconcile === null ? $attributes : $reconcile($stored, $attributes);
+        }]);
+    }
+
+    /**
+     * Why an entry is no fact about the patient that PHR can hold, or null when it is one.
+     * An Encounter entered in error is still read: a visit's state says so.
+     *
+     * @param  array<string, mixed>  $resource
+     */
+    private function reasonToLeaveOut(array $resource): ?string
+    {
+        $type = $resource['resourceType'] ?? null;
+        $status = $resource['status'] ?? null;
+        if ($type !== 'Encounter' && ($status === 'entered-in-error' || $this->isEnteredInError($resource['verificationStatus'] ?? null))) {
+            return PhrSourceWithdrawal::ENTERED_IN_ERROR;
+        }
+
+        return match (true) {
+            $type === 'Observation' && $status === 'cancelled' => PhrSourceWithdrawal::CANCELED,
+            $type === 'Observation' && $this->isNotALab($resource) => PhrSourceWithdrawal::NOT_A_LAB,
+            $type === 'Immunization' && $status === 'not-done' => PhrSourceWithdrawal::NOT_GIVEN,
+            $this->isProhibition($resource) => PhrSourceWithdrawal::DO_NOT_GIVE,
+            default => null,
+        };
+    }
+
+    /** Whether a Condition's or an AllergyIntolerance's verificationStatus withdraws it. */
+    private function isEnteredInError(mixed $concept): bool
+    {
+        $codings = is_array($concept) && is_array($concept['coding'] ?? null) ? $concept['coding'] : [];
+
+        return in_array('entered-in-error', array_column(array_filter($codings, is_array(...)), 'code'), true)
+            || (is_array($concept) && ($concept['text'] ?? null) === 'entered-in-error');
+    }
+
+    /**
+     * A MedicationRequest that asks for a medication not to be given.
+     *
+     * @param  array<string, mixed>  $resource
+     */
+    private function isProhibition(array $resource): bool
+    {
+        return ($resource['resourceType'] ?? null) === 'MedicationRequest' && ($resource['doNotPerform'] ?? null) === true;
+    }
+
+    /**
+     * Whether an Observation's categories say it is something other than a lab result or a vital sign.
+     *
+     * @param  array<string, mixed>  $resource
+     */
+    private function isNotALab(array $resource): bool
+    {
+        $other = false;
+        foreach (is_array($resource['category'] ?? null) ? $resource['category'] : [] as $category) {
+            foreach (is_array($category) && is_array($category['coding'] ?? null) ? $category['coding'] : [] as $coding) {
+                $code = strtolower((string) (is_array($coding) && is_scalar($coding['code'] ?? null) ? $coding['code'] : ''));
+                if (str_contains($code, 'lab') || str_contains($code, 'vital-signs')) {
+                    return false;
+                }
+                $other = $other || in_array($code, self::NOT_LAB_CATEGORIES, true);
+            }
+        }
+
+        return $other;
+    }
+
+    /**
+     * Imports nothing, and counts why. A record an earlier import made of the entry (before
+     * the source withdrew it, or before PHR read that it had) goes back to review saying so:
+     * whether to reject it stays with the person.
+     *
+     * @param  array<string, mixed>  $resource
+     */
+    private function leaveOut(array $resource, PhrPatient $patient, string $externalId, string $reason): PhrImportResult
+    {
+        $this->leftOut[$reason] = ($this->leftOut[$reason] ?? 0) + 1;
+        $type = (string) ($resource['resourceType'] ?? '');
+        if (in_array($type, ['MedicationStatement', 'MedicationRequest'], true)) {
+            $scoped = PhrMedicationCategory::scopedExternalId($externalId, PhrMedicationCategory::fromFhir($resource['category'] ?? null));
+            $this->adoptUnscoped($patient, $externalId, $scoped);
+            $externalId = $scoped;
+        }
+        $result = new PhrImportResult;
+        $sentence = PhrSourceWithdrawal::NOTES[$reason];
+        $note = PhrSourceWithdrawal::note($reason, PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated')));
+        $names = [in_array($type, ['MedicationStatement', 'MedicationRequest'], true) ? $this->medicationRecord($resource, $externalId)['name'] ?? null : null];
+        foreach (self::NOTED_MODELS[$type] ?? [] as $modelClass) {
+            $stored = $this->structuredImporter->amendStored($modelClass, $patient, 'fhir', $externalId, function (Model $row) use ($sentence, $note, $reason, $resource, $names): ?array {
+                if (! PhrFhirSameRecord::plausible($row, $resource, $names)) {
+                    $this->otherRecords++;
+
+                    return null;
+                }
+                if ($row instanceof PhrMedication) {
+                    $flags = $row->review_flags ?? [];
+
+                    return in_array($reason, array_column($flags, 'code'), true) ? [] : ['review_flags' => [...$flags, ['code' => $reason, 'message' => $note]]];
+                }
+                if ($row instanceof PhrDocument) {
+                    return ['doc_status' => 'entered-in-error'];
+                }
+                if ($row instanceof PhrOfficeVisit) {
+                    return ['encounter_state' => 'entered-in-error'];
+                }
+                $notes = (string) $row->getAttribute('notes');
+
+                return [
+                    ...(str_contains($notes, $sentence) ? [] : ['notes' => trim($note."\n".$notes)]),
+                    // Trends leave out a result with either of these statuses.
+                    ...($row instanceof PhrLabResult && $reason !== PhrSourceWithdrawal::NOT_A_LAB ? ['result_status' => $resource['status'] ?? 'entered-in-error'] : []),
+                ];
+            });
+            if ($stored === null) {
+                continue;
+            }
+            if ($stored->wasChanged()) {
+                $this->leftOutStored++;
+                $result->addUpdated();
+            } else {
+                $result->addUnchanged();
+            }
+        }
+        if ($result->updated + $result->unchanged === 0) {
+            $result->addSkipped();
+        }
+
+        return $result;
     }
 
     /**
@@ -780,11 +1002,6 @@ class PhrFhirImporter
      */
     private function importMedication(array $resource, PhrPatient $patient, int $actorUserId, string $externalId, ?int $position): PhrImportResult
     {
-        $status = $resource['status'] ?? null;
-        if ($status === 'entered-in-error') {
-            return new PhrImportResult(skipped: 1);
-        }
-
         $record = $this->medicationRecord($resource, $externalId);
         // A statement's paired request (requests that pair are not read on their own).
         $paired = $position === null ? null : ($this->medicationPairs['request_of'][$position] ?? null);
@@ -815,7 +1032,7 @@ class PhrFhirImporter
 
         $this->adoptUnscoped($patient, $externalId, (string) $record['external_id']);
 
-        return $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_medication', [$record], ['import_source' => 'fhir']);
+        return $this->importFact($resource, $patient, $actorUserId, 'phr_medication', $record);
     }
 
     /**
@@ -926,7 +1143,7 @@ class PhrFhirImporter
         foreach ($this->resources as $position => $resource) {
             $type = $resource['resourceType'] ?? null;
             $home = PhrMedicationCategory::isHomeList(PhrMedicationCategory::fromFhir($resource['category'] ?? null));
-            if (! $home || ($resource['status'] ?? null) === 'entered-in-error') {
+            if (! $home || ($resource['status'] ?? null) === 'entered-in-error' || $this->isProhibition($resource)) {
                 continue;
             }
             if ($type === 'MedicationStatement') {
@@ -1160,31 +1377,29 @@ class PhrFhirImporter
      */
     private function importObservation(array $resource, PhrPatient $patient, int $actorUserId, ?string $externalId, ?int $position = null): PhrImportResult
     {
-        $quantity = is_array($resource['valueQuantity'] ?? null) ? $resource['valueQuantity'] : [];
-        $value = $quantity !== []
-            ? trim((string) ($quantity['value'] ?? '').' '.(string) ($quantity['unit'] ?? $quantity['code'] ?? ''))
-            : ($resource['valueString'] ?? $resource['valueCodeableConcept']['text'] ?? null);
+        $stated = PhrFhirObservationValue::of($resource);
+        $value = $stated['text'] ?? PhrFhirObservationValue::componentsText($resource);
 
         if ($this->hasCategory($resource, 'vital-signs')) {
-            return $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_vital', [[
+            return $this->importFact($resource, $patient, $actorUserId, 'phr_vital', [
                 'external_id' => $externalId,
                 'vital_name' => $this->codeableText($resource['code'] ?? null),
                 'observed_at' => $resource['effectiveDateTime'] ?? null,
                 'vital_date' => $resource['effectiveDateTime'] ?? null,
                 'vital_value' => $value,
-                'value_numeric' => $quantity['value'] ?? null,
-                'unit' => $quantity['unit'] ?? $quantity['code'] ?? null,
+                'value_numeric' => $stated['number'],
+                'value_is_text' => $stated['is_text'],
+                'unit' => $stated['unit'],
                 'raw_text' => json_encode($resource),
-            ]], ['import_source' => 'fhir']);
+                // A blood pressure's two numbers.
+                ...(PhrFhirObservationValue::pair($resource) ?? []),
+            ]);
         }
 
-        // A limit is not a measurement: "<5" is kept as written, and has no number of its own.
-        $comparator = $quantity['comparator'] ?? null;
-        $isLimit = isset($quantity['value']) && in_array($comparator, ['<', '<=', '>=', '>'], true);
         $own = ValueCoercion::string(data_get($resource, 'code.text'));
         $panel = $position === null ? null : $this->labPanels[$position] ?? null;
 
-        return $this->structuredImporter->importUnreviewed($patient, $actorUserId, 'phr_lab_result', [[
+        return $this->importFact($resource, $patient, $actorUserId, 'phr_lab_result', [
             'external_id' => $externalId,
             'test_name' => $panel ?? $own,
             'analyte' => $this->codeableText($resource['code'] ?? null),
@@ -1192,9 +1407,10 @@ class PhrFhirImporter
                 ?? $this->codeForSystemExactly($resource['code'] ?? null, 'urn:oid:'.PhrClinicalNote::LOINC_OID),
             'observed_at' => $resource['effectiveDateTime'] ?? null,
             'result_datetime' => $resource['issued'] ?? $resource['effectiveDateTime'] ?? null,
-            'value' => $isLimit ? $comparator.$value : $value,
-            'value_numeric' => $isLimit ? null : $quantity['value'] ?? null,
-            'unit' => $quantity['unit'] ?? $quantity['code'] ?? null,
+            'value' => $value,
+            'value_numeric' => $stated['number'],
+            'value_is_text' => $stated['is_text'],
+            'unit' => $stated['unit'],
             'range_min' => data_get($resource, 'referenceRange.0.low.value'),
             'range_max' => data_get($resource, 'referenceRange.0.high.value'),
             'range_min_inclusive' => $this->boundInclusive(data_get($resource, 'referenceRange.0.low')),
@@ -1202,9 +1418,9 @@ class PhrFhirImporter
             'reference_range_text' => data_get($resource, 'referenceRange.0.text'),
             'abnormal_flag' => $this->codeableText(data_get($resource, 'interpretation.0')),
             'raw_text' => json_encode($resource),
-        ]], ['import_source' => 'fhir', 'reconcile' => static fn (Model $stored, array $attributes): array => self::keepsTestName($stored->getAttribute('test_name'), $stored->getAttribute('analyte'), $own, $panel)
+        ], static fn (Model $stored, array $attributes): array => self::keepsTestName($stored->getAttribute('test_name'), $stored->getAttribute('analyte'), $own, $panel)
             ? [...$attributes, 'test_name' => $stored->getAttribute('test_name')]
-            : $attributes]);
+            : $attributes);
     }
 
     /**

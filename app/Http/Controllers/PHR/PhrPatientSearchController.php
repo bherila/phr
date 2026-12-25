@@ -191,7 +191,7 @@ class PhrPatientSearchController extends Controller
             'analyte', 'test_name', 'ordering_provider', 'resulting_lab', 'result_comment', 'message_from_provider', 'notes',
         ])->latest('result_datetime')->limit($limit)->get()->toBase()->map(fn (PhrLabResult $lab): array => $this->result(
             'Lab', $lab->id, $lab->analyte ?: ($lab->test_name ?: 'Lab result'),
-            $this->join([$lab->displayValue(), $lab->unit, $lab->resulting_lab]), $lab->result_datetime?->toDateString(), 'lab-panel-detail',
+            $this->join([trim($lab->displayValue().' '.$lab->unit), $lab->resulting_lab]), $lab->result_datetime?->toDateString(), 'lab-panel-detail',
         ));
     }
 
@@ -202,7 +202,7 @@ class PhrPatientSearchController extends Controller
             'vital_name', 'vital_value', 'unit', 'body_site', 'notes',
         ])->latest('observed_at')->limit($limit)->get()->toBase()->map(fn (PhrPatientVital $vital): array => $this->result(
             'Vital', $vital->id, $vital->vital_name ?: 'Vital',
-            $this->join([$vital->vital_value, $vital->unit, $vital->body_site]), $vital->observed_at?->toDateString() ?? $vital->vital_date?->toDateString(), 'vitals-reading-detail',
+            $this->join([trim($vital->displayValue().' '.$vital->displayUnit()), $vital->body_site]), $vital->observed_at?->toDateString() ?? $vital->vital_date?->toDateString(), 'vitals-reading-detail',
         ));
     }
 

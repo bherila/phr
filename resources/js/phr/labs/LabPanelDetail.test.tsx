@@ -117,6 +117,22 @@ describe('LabPanelDetail', () => {
     expect(textValue).not.toHaveClass('text-right')
   })
 
+  it('shows a unit the source wrote in the value once', async () => {
+    mockFetch.mockResolvedValue({
+      ok: true, status: 200, statusText: 'OK',
+      text: async () => JSON.stringify({ panel: {
+        id: 5, panel_name: 'Synthetic BMP', collection_datetime: null, ordering_provider: null, resulting_lab: null, source: null, source_document_id: null, source_document_url: null,
+        rows: [{ id: 1, analyte: 'Sodium', value: '140 mmol/L', value_numeric: '140.0000000000', unit: 'mmol/L', range_min: null, range_max: null, range_unit: null, reference_range_text: null, abnormal_flag: null, result_datetime: null, collection_datetime: null, trend: null }],
+      } }),
+    } as Response)
+
+    render(<LabPanelDetail patientId={42} recordId="5" />)
+
+    const [stacked] = within(await screen.findByRole('list', { name: 'Results' })).getAllByRole('listitem')
+    expect(stacked!.firstElementChild).toHaveTextContent(/^Sodium140mmol\/L$/)
+    expect(within(screen.getByRole('table')).getByText('140').closest('td')).toHaveTextContent(/^140mmol\/L$/)
+  })
+
   it('opens a trend only for a result that is in one', async () => {
     const row = { value: '3.3', value_numeric: '3.3', unit: 'mmol/L', range_min: null, range_max: null, range_unit: null, reference_range_text: null, abnormal_flag: null, result_datetime: null, collection_datetime: null, trend: null }
     mockFetch.mockResolvedValue({
@@ -135,6 +151,16 @@ describe('LabPanelDetail', () => {
     render(<LabPanelDetail patientId={42} recordId="5" onDrill={jest.fn()} />)
     const table = await screen.findByRole('table')
     expect(within(table).getAllByRole('button', { name: /over time/ }).map((button) => button.getAttribute('aria-label'))).toEqual(['Potassium over time'])
+  })
+
+  it('shows the notes of the selected result, which may say its source withdrew it', async () => {
+    const lab = { ...Object.fromEntries(['test_name', 'collection_datetime', 'result_datetime', 'result_status', 'ordering_provider', 'resulting_lab', 'value', 'value_numeric', 'unit', 'range_min', 'range_max', 'range_unit', 'reference_range_text', 'normal_value', 'abnormal_flag', 'message_from_provider', 'result_comment', 'lab_director', 'source', 'created_at', 'updated_at'].map((key) => [key, null])), id: 5, patient_id: 42, user_id: 7, analyte: 'Sodium', notes: 'The source says this was entered in error.' }
+    const panel = { id: 5, panel_name: 'Synthetic Panel', collection_datetime: null, ordering_provider: null, resulting_lab: null, source: null, source_document_id: null, source_document_url: null, rows: [] }
+    globalThis.fetch = ((input: string) => Promise.resolve({ ok: true, status: 200, statusText: 'OK', text: async () => JSON.stringify(input.endsWith('/lab-results/5') ? { lab_result: lab, can_manage: true } : { panel, count: 0 }) } as Response)) as typeof fetch
+
+    render(<LabPanelDetail patientId={42} recordId="5" />)
+
+    expect(within(await screen.findByRole('region', { name: 'Selected result review' })).getByText('The source says this was entered in error.')).toBeInTheDocument()
   })
 
   it('keeps a typed LOINC code when saving it fails', async () => {

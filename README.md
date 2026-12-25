@@ -111,6 +111,16 @@ Document processing can also produce structured proposals from extracted content
 Those proposals are staged for review before acceptance into the clinical model, so
 source material and interpreted data remain distinguishable.
 
+A FHIR import leaves out, and counts in its result, what is not a fact PHR records: an
+entry the source marks as entered in error, a canceled test, a vaccine that was not
+given, a medication request that says not to give it, and an observation that is neither
+a lab result nor a vital sign (social history, questionnaires), for which PHR has no
+place. If an earlier import already made a record of one, the record goes back to review
+with a note saying why; rejecting it stays with a person. Reading an older file again does
+not undo that: only an entry whose `meta.lastUpdated` is later than the withdrawal's does.
+FHIR ids are unique only within one server, so an entry withdrawn under the id of a stored
+record that it shares no name, code or day with leaves that record as it is, with a warning.
+
 When a C-CDA, FHIR or MyChart file is imported from a stored document (an agent's
 `imports.create`), every clinical row it writes carries `source_document_id` for that
 document, and labs and vitals carry the format as their `source` (`ccda_import`,

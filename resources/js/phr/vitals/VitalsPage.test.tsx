@@ -60,6 +60,36 @@ describe('VitalsPage', () => {
     expect(onDrill).toHaveBeenCalledWith({ id: 'vitals-reading-detail', instance: '12' })
   })
 
+  it('shows a unit the source wrote in the value once', async () => {
+    const { vitals: [reading] } = await mockGet() as { vitals: Record<string, unknown>[] }
+    mockGet.mockResolvedValue({ vitals: [{ ...reading, vital_name: 'Weight', vital_value: '70.5 kg', value_numeric: '70.5', value_numeric_secondary: null, unit: 'kg', secondary_unit: null }], can_manage: false })
+    const { container } = render(<VitalsPage patientId={42} onDrill={jest.fn()} />)
+
+    expect(await screen.findByText('Weight')).toBeInTheDocument()
+    expect(container).toHaveTextContent('70.5 kg')
+    expect(container).not.toHaveTextContent(/kg\s*kg/)
+  })
+
+  it('gives each part of a reading its own unit when they differ', async () => {
+    const { vitals: [reading] } = await mockGet() as { vitals: Record<string, unknown>[] }
+    mockGet.mockResolvedValue({ vitals: [{ ...reading, value_numeric_secondary: '10.7', secondary_unit: 'kPa' }], can_manage: false })
+    const { container } = render(<VitalsPage patientId={42} onDrill={jest.fn()} />)
+
+    expect(await screen.findByText('Blood Pressure')).toBeInTheDocument()
+    expect(container).toHaveTextContent('120 mmHg / 10.7 kPa')
+    expect(container).not.toHaveTextContent(/kPa\s*mmHg/)
+  })
+
+  it('adds no unit to a limit whose text states one for each part', async () => {
+    const { vitals: [reading] } = await mockGet() as { vitals: Record<string, unknown>[] }
+    mockGet.mockResolvedValue({ vitals: [{ ...reading, vital_value: '>200 mmHg / 13.3 kPa', value_numeric: null, value_numeric_secondary: '13.3', secondary_unit: 'kPa' }], can_manage: false })
+    const { container } = render(<VitalsPage patientId={42} onDrill={jest.fn()} />)
+
+    expect(await screen.findByText('Blood Pressure')).toBeInTheDocument()
+    expect(container).toHaveTextContent('>200 mmHg / 13.3 kPa')
+    expect(container).not.toHaveTextContent(/kPa\s*mmHg/)
+  })
+
   it('drills into trend pane with derived metric keys', async () => {
     const onDrill = jest.fn()
 

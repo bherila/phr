@@ -16,3 +16,20 @@ export function displayUnits(text: string | null | undefined): string | null | u
   if (!text) return text
   return text.replace(AFTER_A_NUMBER, MICROGRAM).replace(AS_A_UNIT, MICROGRAM)
 }
+
+/**
+ * A measurement's text apart from its unit. Some sources write the unit in the value as well
+ * ("140 mmol/L" in mmol/L); whatever shows a value beside its unit reads the value through this.
+ * `App\Support\PHR\MeasuredValue` is the same rule on the server.
+ */
+export function valueWithoutUnit(value: string | null, unit: string | null | undefined): string | null {
+  const text = value?.trim() ?? ''
+  const word = unit?.trim() ?? ''
+  if (word === '' || !text.toLowerCase().endsWith(word.toLowerCase())) return value
+  const rest = text.slice(0, -word.length)
+  const number = rest.trimEnd()
+  // A unit of "1" is not the last digit of "2.31": one that starts with a digit is a word of its own.
+  if (/^\d/.test(word) && number === rest) return value
+  // Only a number's unit goes: "Trace mg/dL" keeps its words.
+  return /\d$/.test(number) ? number : value
+}

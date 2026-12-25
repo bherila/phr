@@ -192,6 +192,18 @@ class PhrStructuredDataImporter
     }
 
     /**
+     * Changes the row an earlier import wrote of something its source has since withdrawn
+     * (see PhrImportModelUpserter::amendStored()).
+     *
+     * @param  class-string<Model>  $modelClass
+     * @param  Closure(Model): (array<string, mixed>|null)  $changes
+     */
+    public function amendStored(string $modelClass, PhrPatient $patient, string $importSource, string $externalId, Closure $changes): ?Model
+    {
+        return $this->upserter->amendStored($modelClass, (int) $patient->id, $importSource, $externalId, $changes);
+    }
+
+    /**
      * @param  array<array-key, mixed>  $payload
      * @param  array{import_source?: string, source?: string, external_id?: string|null, genai_job_id?: int|null, source_document_id?: int|null, review_status?: string, content?: array<string, mixed>, stored_file?: array<string, string>, reconcile?: Closure(Model, array<string, mixed>): array<string, mixed>}  $options
      */

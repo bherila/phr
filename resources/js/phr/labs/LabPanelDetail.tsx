@@ -185,6 +185,7 @@ export default function LabPanelDetail({ patientId, recordId, onDrill }: PhrDeta
         <section aria-label="Selected result review" className="contents">
           <p className="text-sm text-muted-foreground">Selected result: {anchor.analyte ?? anchor.test_name ?? 'Lab result'}</p>
           {canManage ? <RecordReviewBar status={anchor.review_status} label={anchor.analyte ?? anchor.test_name ?? 'selected lab result'} busy={reviewing || busy} onReview={(decision) => void review(decision)} /> : reviewStatusBadge(anchor.review_status)}
+          {anchor.notes && <p className="text-sm whitespace-pre-wrap text-foreground">{anchor.notes}</p>}
           {canManage && <LoincCode key={anchor.id} result={anchor} onSave={saveLoinc} />}
         </section>
       )}
