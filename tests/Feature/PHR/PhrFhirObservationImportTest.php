@@ -232,9 +232,73 @@ final class PhrFhirObservationImportTest extends TestCase
         $again = $this->import($bundle);
         $this->assertSame([0, count($bundle) - 1], [$again->updated, $again->unchanged], 'A person who kept them is not asked again.');
 
-        $this->import($standing);
-        $lab->refresh();
-        $this->assertSame([null, null, PhrReviewStatus::PENDING], [$lab->notes, $lab->result_status, $lab->review_status], 'A source that states it again is read again.');
+        $older = $this->import($standing);
+        $this->assertSame([0, 'entered-in-error', PhrReviewStatus::CONFIRMED], [$older->updated, $lab->refresh()->result_status, $lab->review_status], 'The file from before undoes no withdrawal.');
+        $this->assertContains((count($bundle) - 1).' record(s) stay withdrawn: the source withdrew them, and this file does not say its version is newer.', $older->warnings);
+    }
+
+    /** @return array<string, array{string|null, string|null, bool}> */
+    public static function restatements(): array
+    {
+        return [
+            'an older file' => ['2026-01-03T08:00:00Z', '2026-01-02T08:00:00Z', false],
+            'the same moment' => ['2026-01-03T08:00:00Z', '2026-01-03T09:00:00+01:00', false],
+            'a file that gives no date' => ['2026-01-03T08:00:00Z', null, false],
+            'a withdrawal that gave no date' => [null, '2026-01-04T08:00:00Z', false],
+            'a later statement' => ['2026-01-03T08:00:00Z', '2026-01-03T08:00:01.500Z', true],
+        ];
+    }
+
+    #[DataProvider('restatements')]
+    public function test_only_a_later_statement_undoes_a_withdrawal(?string $withdrawnAt, ?string $restatedAt, bool $undone): void
+    {
+        $lab = $this->observation('lab', 'laboratory', ['valueQuantity' => ['value' => 5, 'unit' => 'mg/L']]);
+        $drug = ['resourceType' => 'MedicationRequest', 'id' => 'drug', 'status' => 'active', 'intent' => 'order', 'medicationCodeableConcept' => ['text' => 'Synthetic drug'], 'category' => [['coding' => [['code' => 'inpatient']]]]];
+        $dated = static fn (array $resource, ?string $at): array => $at === null ? $resource : [...$resource, 'meta' => ['lastUpdated' => $at]];
+        $trends = fn (): array => $this->actingAs($this->owner)->getJson("/api/phr/patients/{$this->patient->id}/lab-trends")->assertOk()->json('unmatched');
+        $this->import([$lab, $drug]);
+        $this->assertCount(1, $trends());
+        $this->import([$dated([...$lab, 'status' => 'entered-in-error'], $withdrawnAt), $dated([...$drug, 'status' => 'entered-in-error'], $withdrawnAt)]);
+        $this->assertSame([], $trends());
+
+        $result = $this->import([$dated($lab, $restatedAt), $dated($drug, $restatedAt)]);
+
+        $this->assertCount($undone ? 1 : 0, $trends());
+        $this->assertSame($undone ? [2, 0] : [0, 2], [$result->updated, $result->unchanged]);
+        $this->assertSame($undone, PhrLabResult::query()->sole()->notes === null);
+        $this->assertSame($undone, PhrMedication::query()->sole()->review_flags === null);
+    }
+
+    public function test_a_withdrawal_reaches_no_other_record_that_has_the_same_id(): void
+    {
+        $value = ['valueQuantity' => ['value' => 5, 'unit' => 'mg/L']];
+        $stored = $this->observation('123', 'laboratory', $value, 'Synthetic sodium');
+        $this->import([$stored]);
+        PhrLabResult::query()->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        // Another server's 123, of another test on another day.
+        $other = [...$this->observation('123', 'laboratory', $value, 'Synthetic glucose'), 'status' => 'cancelled', 'effectiveDateTime' => '2026-02-02T08:00:00Z'];
+
+        $result = $this->import([$other]);
+
+        $lab = PhrLabResult::query()->sole();
+        $this->assertSame([1, null, null, PhrReviewStatus::CONFIRMED], [$result->skipped, $lab->notes, $lab->result_status, $lab->review_status]);
+        $this->assertContains('1 record(s) the source withdrew have the ID of a different record in PHR, which was left as it is. Check whether they are the same.', $result->warnings);
+
+        // One fact in common is enough: a person may have corrected the name.
+        PhrLabResult::query()->update(['analyte' => 'Synthetic natrium', 'test_name' => null]);
+        $this->assertSame(1, $this->import([[...$stored, 'status' => 'cancelled']])->updated);
+        $this->assertSame('cancelled', $lab->refresh()->result_status);
+
+        // The other server's own result is not held back by this one's withdrawal.
+        $this->import([[...$other, 'status' => 'final']]);
+        $this->assertSame(['Synthetic glucose', null], [$lab->refresh()->analyte, $lab->result_status]);
+    }
+
+    public function test_a_withdrawal_that_states_only_its_id_is_taken_at_its_word(): void
+    {
+        $this->import([$this->observation('123', 'laboratory', ['valueInteger' => 5])]);
+
+        $this->assertSame(1, $this->import([['resourceType' => 'Observation', 'id' => '123', 'status' => 'entered-in-error']])->updated);
     }
 
     public function test_a_document_its_source_withdrew_goes_back_to_review_and_a_new_one_is_not_imported(): void

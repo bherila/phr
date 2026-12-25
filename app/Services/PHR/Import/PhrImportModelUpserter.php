@@ -98,12 +98,12 @@ class PhrImportModelUpserter
     /**
      * Changes the row an earlier import wrote, where one stands, for a source that has
      * withdrawn it. `$changes` is given the row under its lock, and returns what to write;
-     * a change reopens the review, as any other the source makes does. Null when no row
-     * stands, when a person rejected it, or when one deleted it meanwhile: a withdrawn
-     * record is never created.
+     * a change reopens the review, as any other the source makes does. It returns null for a
+     * row that is not the record withdrawn. Null when no such row stands, when a person
+     * rejected it, or when one deleted it meanwhile: a withdrawn record is never created.
      *
      * @param  class-string<Model>  $modelClass
-     * @param  Closure(Model): array<string, mixed>  $changes
+     * @param  Closure(Model): (array<string, mixed>|null)  $changes
      */
     public function amendStored(string $modelClass, int $patientId, string $importSource, string $externalId, Closure $changes): ?Model
     {
@@ -119,7 +119,11 @@ class PhrImportModelUpserter
                 if ($existing->getAttribute('review_status') === PhrReviewStatus::REJECTED) {
                     return null;
                 }
-                $existing->fill($changes($existing));
+                $changed = $changes($existing);
+                if ($changed === null) {
+                    return null;
+                }
+                $existing->fill($changed);
                 if ($existing->isDirty()) {
                     $existing->setAttribute('review_status', PhrReviewStatus::PENDING);
                 }

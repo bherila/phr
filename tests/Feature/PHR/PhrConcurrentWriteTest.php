@@ -328,6 +328,19 @@ final class PhrConcurrentWriteTest extends TestCase
         $this->assertSame([null, PhrReviewStatus::CONFIRMED], [DB::table('phr_allergies')->where('id', $deleted->id)->value('notes'), DB::table('phr_allergies')->where('id', $deleted->id)->value('review_status')]);
     }
 
+    public function test_an_older_file_undoes_no_withdrawal_made_while_it_is_read(): void
+    {
+        $allergy = PhrAllergy::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'import_source' => 'fhir', 'review_status' => PhrReviewStatus::CONFIRMED, 'external_id' => 'AllergyIntolerance/read', 'substance' => 'Synthetic pollen']);
+        $this->afterFirstRead(PhrAllergy::class, $allergy->id, static fn () => PhrAllergy::query()->whereKey($allergy->id)->update(['notes' => 'The source says this was entered in error.']));
+
+        $result = app(PhrFhirImporter::class)->importBundle(['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => [['resource' => [
+            'resourceType' => 'AllergyIntolerance', 'id' => 'read', 'code' => ['text' => 'Synthetic pollen'], 'criticality' => 'high',
+        ]]]], $this->patient, $this->owner->id);
+
+        $this->assertSame([0, 1], [$result->updated, $result->unchanged]);
+        $this->assertSame(['The source says this was entered in error.', null], [$allergy->refresh()->notes, $allergy->criticality]);
+    }
+
     public function test_choosing_a_lab_test_reaches_no_result_changed_while_the_others_are_read(): void
     {
         [$first, $second] = array_map(fn (string $value): PhrLabResult => PhrLabResult::query()->create([
