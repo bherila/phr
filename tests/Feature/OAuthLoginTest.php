@@ -15,6 +15,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Testing\TestResponse;
 use Laravel\Passport\Client;
 use Tests\TestCase;
 
@@ -229,7 +230,8 @@ class OAuthLoginTest extends TestCase
             'user_id' => $user->getKey(),
         ]);
 
-        $this->post('/logout')->assertRedirect(
+        $this->assertProviderHandoff(
+            $this->post('/logout'),
             'https://identity.example.test/oauth/end-session?client_id=phr-client&post_logout_redirect_uri=http%3A%2F%2Flocalhost',
         );
         $this->assertDatabaseHas('auth_audit_log', [
@@ -317,7 +319,8 @@ class OAuthLoginTest extends TestCase
 
         // Signing out only here would leave the provider still recognising this person, so
         // the next protected page would hand them back without a prompt.
-        $response->assertRedirect(
+        $this->assertProviderHandoff(
+            $response,
             'https://identity.example.test/oauth/end-session?client_id=phr-client&post_logout_redirect_uri=http%3A%2F%2Flocalhost',
         );
         $this->assertGuest();
@@ -464,7 +467,8 @@ class OAuthLoginTest extends TestCase
 
     public function test_an_expired_session_still_signs_out_at_the_provider(): void
     {
-        $this->post('/logout')->assertRedirect(
+        $this->assertProviderHandoff(
+            $this->post('/logout'),
             'https://identity.example.test/oauth/end-session?client_id=phr-client&post_logout_redirect_uri='.urlencode(url('/')),
         );
 
@@ -483,7 +487,8 @@ class OAuthLoginTest extends TestCase
             };
         });
 
-        $this->withHeaders(['Sec-Fetch-Site' => 'same-origin'])->post('/logout')->assertRedirect(
+        $this->assertProviderHandoff(
+            $this->withHeaders(['Sec-Fetch-Site' => 'same-origin'])->post('/logout'),
             'https://identity.example.test/oauth/end-session?client_id=phr-client&post_logout_redirect_uri='.urlencode(url('/')),
         );
         $this->withHeaders(['Sec-Fetch-Site' => 'cross-site'])->post('/logout')->assertStatus(419);
@@ -501,7 +506,7 @@ class OAuthLoginTest extends TestCase
     public function test_the_public_logout_handoff_is_rate_limited(): void
     {
         for ($attempt = 0; $attempt < 20; $attempt++) {
-            $this->post('/logout')->assertRedirectContains('https://identity.example.test/oauth/end-session?');
+            $this->post('/logout')->assertOk()->assertSee('0;url=https://identity.example.test/oauth/end-session?');
         }
 
         $this->post('/logout')->assertTooManyRequests();
@@ -537,6 +542,15 @@ class OAuthLoginTest extends TestCase
             ->getJson('/oauth/callback?state=expected-state&code=authorization-code')->assertForbidden();
 
         $this->assertGuest();
+    }
+
+    private function assertProviderHandoff(TestResponse $response, string $destination): void
+    {
+        $response->assertOk()
+            ->assertSee('<meta http-equiv="refresh" content="0;url='.e($destination).'">', false)
+            ->assertSee('href="'.e($destination).'"', false);
+
+        $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
     }
 
     private function boundUser(string $subject): User
