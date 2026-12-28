@@ -1,6 +1,7 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react'
 
 import { RECORD_ONLY_BELOW_MEDIUM, RECORD_ONLY_BELOW_WIDE, type RecordColumn, RecordTable } from '@/components/record-list/RecordTable'
+import { SegmentedControl } from '@/components/SegmentedControl'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,10 +19,12 @@ import { cn } from '@/lib/utils'
 import { AiResultDetails, type AiResultView,aiResultView } from '@/phr/imports/ai/AiImportReview'
 import { ehiFailureText, ehiImportsUrl,ehiReviewUrl } from '@/phr/imports/ehi/ehiApi'
 import { formatSourceDate, isOptionalVisit, proposalView, retainReason } from '@/phr/imports/ehi/ehiProposalView'
+import { labReports } from '@/phr/labs/labReports'
 import { pushPhrLocation } from '@/phr/shell/phrLocation'
 import { PHR_PAGES, type PhrListPageProps } from '@/phr/shell/phrPages'
 import { isPhrShellPath, patientPageUrl, type PhrPageId } from '@/phr/shell/phrRoutes'
 
+import { LabReportCard, type LabRow,labRow } from './LabReportCard'
 import { RejectedMedications } from './RejectedMedications'
 import { answerFillEobLink, decideReviewItems, type DuplicateAction, type EobCandidate, type EobLinkAnswer, type FillDuplicate, type FillSummary, getReviewQueue, resolveFillDuplicate, type ReviewDecision, type ReviewGroup, type ReviewItem, type ReviewQueue, sectionOf } from './reviewApi'
 import { setReviewSummary } from './reviewSummary'
@@ -459,23 +462,12 @@ export default function ReviewPage({ patientId }: PhrListPageProps): ReactElemen
                 : `${total} proposed ${total === 1 ? 'change' : 'changes'} from ${sources} ${sources === 1 ? 'source' : 'sources'}. Nothing here changes the record until you approve it.`}
           </p>
         </div>
-        <div role="radiogroup" aria-label="Group by" className="flex rounded-lg bg-secondary p-0.5">
-          {[{ value: false, label: 'By source' }, { value: true, label: 'By section' }].map((option) => (
-            <button
-              key={option.label}
-              type="button"
-              role="radio"
-              aria-checked={bySection === option.value}
-              onClick={() => setBySection(option.value)}
-              className={cn(
-                'h-8 rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                bySection === option.value ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Group by"
+          options={[{ value: 'source', label: 'By source' }, { value: 'section', label: 'By section' }]}
+          value={bySection ? 'section' : 'source'}
+          onChange={(value) => setBySection(value === 'section')}
+        />
       </div>
 
       {queue !== null && !canManage && total > 0 && (
@@ -519,7 +511,14 @@ export default function ReviewPage({ patientId }: PhrListPageProps): ReactElemen
         const rejectable = group.rows.filter((row) => !row.claimOnly)
         const selected = batchable.filter(isChecked)
         const headingId = `review-group-${group.key.replaceAll(/[^a-z0-9]+/gi, '-')}`
-        const allChecked = batchable.length > 0 && selected.length === batchable.length
+        // A lab report is decided as the one document it was; everything else is listed row by row.
+        const labRows = bySection ? [] : group.rows.map(labRow).filter((row): row is LabRow => row !== null)
+        const reports = labReports(labRows, ({ lab }) => ({ date: lab.at, lab: lab.resulting_lab }))
+        const listed = labRows.length === 0 ? group.rows : group.rows.filter((row) => !labRows.some((lab) => lab.row === row))
+        const listedBatchable = batchable.filter((row) => listed.includes(row))
+        const allChecked = listedBatchable.length > 0 && listedBatchable.every(isChecked)
+        // One report and nothing else: its own two buttons are the source's.
+        const oneReport = reports.length === 1 && listed.length === 0
         return (
           <section key={group.key} aria-labelledby={headingId} className="min-w-0 rounded-xl border border-border bg-card wrap-anywhere">
             <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-4 md:px-5">
@@ -540,20 +539,36 @@ export default function ReviewPage({ patientId }: PhrListPageProps): ReactElemen
                   <span>Open each one and approve it on its own.</span>
                 </span>
               )}
-              {rejectable.length > 0 && (
+              {!oneReport && rejectable.length > 0 && (
                 <Button type="button" variant="outline" disabled={!canManage || busy} onClick={() => setConfirming({ group, decision: 'reject', rows: rejectable })}>
                   Reject all
                 </Button>
               )}
-              {batchable.length > 0 && (
-                <Button type="button" disabled={!canManage || busy || selected.length === 0} onClick={() => setConfirming({ group, decision: 'approve', rows: selected })}>
+              {!oneReport && batchable.length > 0 && (
+                <Button type="button" variant={reports.length > 0 ? 'outline' : 'default'} disabled={!canManage || busy || selected.length === 0} onClick={() => setConfirming({ group, decision: 'approve', rows: selected })}>
                   Approve {selected.length} selected
                 </Button>
               )}
             </div>
-            <RecordTable
+            {reports.length > 0 && (
+              <div className="space-y-3 p-3 md:p-4">
+                {reports.map((report) => (
+                  <LabReportCard
+                    key={report.key}
+                    report={report}
+                    failures={failures}
+                    disabled={!canManage || busy}
+                    isChecked={isChecked}
+                    onToggle={(row) => setRowChecked([row.item.key], !isChecked(row))}
+                    onOpen={(row) => openReviewRow(row, toggleExpanded)}
+                    onDecide={(decision, rows) => setConfirming({ group, decision, rows })}
+                  />
+                ))}
+              </div>
+            )}
+            {listed.length > 0 && <RecordTable
               label={group.title}
-              rows={group.rows}
+              rows={listed}
               rowId={(row) => row.item.key}
               columns={reviewColumns(bySection, failures, expanded, toggleExpanded)}
               onOpen={(row) => openReviewRow(row, toggleExpanded)}
@@ -570,13 +585,13 @@ export default function ReviewPage({ patientId }: PhrListPageProps): ReactElemen
               selectionColumn={{
                 label: (row) => row.title,
                 className: 'w-11 pr-0 pl-4 md:pl-5',
-                header: batchable.length > 0 ? (
+                header: listedBatchable.length > 0 ? (
                   <input
                     type="checkbox"
                     aria-label={`Select all in ${group.title}`}
                     checked={allChecked}
                     disabled={!canManage || busy}
-                    onChange={(event) => setRowChecked(batchable.map((row) => row.item.key), event.target.checked)}
+                    onChange={(event) => setRowChecked(listedBatchable.map((row) => row.item.key), event.target.checked)}
                     className="size-4 accent-primary"
                   />
                 ) : <span className="sr-only">Select</span>,
@@ -639,7 +654,7 @@ export default function ReviewPage({ patientId }: PhrListPageProps): ReactElemen
                   </td>
                 </tr>
               )}
-            />
+            />}
             {group.note && (
               <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground md:px-5">
                 {group.note}

@@ -196,7 +196,7 @@ describe('DocumentsPage', () => {
     const paneLayout = screen.getByTestId('documents-pane-layout')
 
     expect(paneLayout.parentElement).toHaveClass('@container')
-    expect(paneLayout.className).toContain('@min-[72rem]:grid-cols-[260px_minmax(0,1fr)_minmax(360px,420px)]')
+    expect(paneLayout.className).toContain('@min-[60rem]:grid-cols-[minmax(0,1fr)_minmax(360px,420px)]')
     expect(paneLayout.className).not.toContain('xl:grid-cols')
   })
 
@@ -210,6 +210,56 @@ describe('DocumentsPage', () => {
     await waitFor(() => {
       expect(mockGet).toHaveBeenLastCalledWith('/api/phr/patients/42/documents?type=lab_report')
     })
+  })
+
+  it('puts the documents before nothing but one row of filters, and uploads from a dialog', async () => {
+    mockPost.mockResolvedValue({ document: makeDocument({ id: 11, title: 'Synthetic referral', document_type: 'consult_note' }) })
+    render(<DocumentsPage patientId={42} />)
+    await screen.findAllByText('January Labs')
+    expect(screen.queryByLabelText('File')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add document' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add document' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upload' }))
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('Choose a document file.')
+
+    const file = new File(['synthetic'], 'referral.txt', { type: 'text/plain' })
+    fireEvent.change(within(dialog).getByLabelText('File'), { target: { files: [file] } })
+    fireEvent.change(within(dialog).getByLabelText('Type'), { target: { value: 'consult_note' } })
+    fireEvent.change(within(dialog).getByLabelText('Tags (comma-separated)'), { target: { value: 'referral, Referral, heart' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upload' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const [url, body] = mockPost.mock.calls[0] as [string, FormData]
+    expect(url).toBe('/api/phr/patients/42/documents')
+    expect([body.get('file'), body.get('document_type'), body.getAll('tags[]')]).toEqual([file, 'consult_note', ['referral', 'heart']])
+    expect(screen.getAllByText('Synthetic referral').length).toBeGreaterThan(0)
+  })
+
+  it('keeps a refused upload in its dialog, with what was typed', async () => {
+    mockPost.mockRejectedValue(new Error('The file is too large.'))
+    render(<DocumentsPage patientId={42} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add document' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Add document' })
+    fireEvent.change(within(dialog).getByLabelText('File'), { target: { files: [new File(['x'], 'big.pdf')] } })
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Synthetic scan' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Upload' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The file is too large.')
+    expect(within(dialog).getByLabelText('Title')).toHaveValue('Synthetic scan')
+    expect(within(dialog).getByRole('button', { name: 'Upload' })).toBeEnabled()
+  })
+
+  it('tells an empty record from filters that match nothing, and offers no upload to a viewer', async () => {
+    mockGet.mockResolvedValue({ documents: [], can_manage: false })
+    render(<DocumentsPage patientId={42} />)
+    expect(await screen.findByText('No documents yet.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Add document' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull()
+
+    fireEvent.change(screen.getAllByLabelText('Tag')[0]!, { target: { value: 'heart' } })
+    expect(await screen.findByText('No documents match the current filters.')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(await screen.findByText('No documents yet.')).toBeInTheDocument()
   })
 
   it('shows the inline viewer side panel with linked rows', async () => {

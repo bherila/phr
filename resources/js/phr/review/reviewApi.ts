@@ -44,6 +44,29 @@ const EobCandidateSchema = z.object({
 })
 export type EobCandidate = z.infer<typeof EobCandidateSchema>
 
+const nullableText = z.string().nullable()
+
+/** What a lab result is judged by, so a person can decide without opening each one. */
+const LabFactsSchema = z.object({
+  panel: nullableText,
+  at: nullableText,
+  resulting_lab: nullableText,
+  value: nullableText,
+  value_numeric: nullableText,
+  value_comparator: nullableText,
+  unit: nullableText,
+  range_min: nullableText,
+  range_max: nullableText,
+  range_min_inclusive: z.boolean().nullable(),
+  range_max_inclusive: z.boolean().nullable(),
+  range_unit: nullableText,
+  reference_range_text: nullableText,
+  abnormal_flag: nullableText,
+  /** The same test's measurement before this one, and this one, both in the test's unit. */
+  previous: z.object({ at: nullableText, value: z.number(), current: z.number(), unit: nullableText }).nullable(),
+})
+export type LabFacts = z.infer<typeof LabFactsSchema>
+
 export const RecordItemSchema = z.object({
   type: z.literal('record'),
   key: z.string(),
@@ -62,6 +85,8 @@ export const RecordItemSchema = z.object({
   review_status: z.string().optional(),
   /** Where to open the record when it has no page of its own under its section (an EOB). */
   open_path: z.string().optional(),
+  /** Only for a lab result. */
+  lab: LabFactsSchema.optional(),
   change: z.enum(['new', 'update']),
   version: z.string(),
   updated_at: z.string().nullable(),

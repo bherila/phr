@@ -246,7 +246,9 @@ waiting for its own round trips. **(shipped)**
   returns for the signed-in person. On a patient view that is the current page's list request
   (with its default query), the open record's detail, and the Health Log's first log entries.
   Every patient view also gets the sidebar's review counts (`/review/summary`), and Review gets
-  its queue. Summary and Imaging also get the patient record they fetch. Patients gets the
+  its queue. Summary gets the patient record and the lists its cards read (allergies, conditions,
+  lab tests, vitals, medications, visits, imaging studies and refill reminders), and Labs gets its
+  results and its tests. Imaging also gets the patient record. Patients gets the
   selection cards' overview, Data Hub its inventory, deletions and restores, and Config its
   default AI Providers tab. Nothing is preloaded for
   sections not on screen, nor for the list under a full-width detail (document viewer, imaging
@@ -274,6 +276,45 @@ waiting for its own round trips. **(shipped)**
   - Shell responses are `Cache-Control: private, no-store, max-age=0` with `Pragma: no-cache`.
   - Someone without access to the patient gets the same 404 page as before, with no preload.
   - An entry that would take the map past 256 KB is left out and loads from the network.
+
+## Summary
+
+`/phr/patient/{id}` answers "how is this person, and what needs doing?" in this order. **(shipped)**
+
+- **Allergies and conditions**, the current ones, side by side. "None recorded" is what the record
+  holds, not a finding that there are none.
+- **To do**: how many items wait for review, with the way there, then refills that are due.
+- **Latest numbers**: up to six cards. Lab tests that are out of range come first, then those
+  measured most often, then blood pressure and weight.
+  Each card (`NumberCard`) has the value, its date, how it stands against its range, the change
+  since the result before it, and a small trend that opens the full one.
+- **Taking now** and **Recent** (labs, visits and imaging, newest first).
+
+Each card loads and fails on its own. Export is a button that opens a dialog, since it is
+occasional.
+
+## Labs
+
+`/phr/patient/{id}/labs` has three views of the same results, kept in the address as `?view=`.
+**(shipped)**
+
+| View | Shows |
+|---|---|
+| Latest (no `view`) | One entry per test: out-of-range tests as cards, then the rest in a table with the value, a range bar, the change and the date. An entry opens the test's trend |
+| By report (`reports`) | One fold per lab and collection date, newest open, out-of-range results first |
+| Every result (`every`) | Every result under its panel, for sorting, filtering and reviewing one at a time |
+
+- **Out of range is decided in one place** (`labs/labStanding.ts`), which Labs, Summary and Review
+  share. "Above 99" or "Below 60" names the limit that was passed.
+- **Counts are of tests, by their latest result.** A test that was high once and is back in range
+  is not counted as out of range.
+- If the tests cannot be loaded, the page shows Every result, so no result is out of reach.
+
+## Documents
+
+The documents come first. **(shipped)** Filters are one row above them, folded behind a Filters button when
+the list is narrow, and Add document opens the upload in a dialog. The chosen document is beside
+the list when there is room, and under it otherwise.
 
 ## Medications and fills
 
@@ -391,6 +432,11 @@ route's own authorization and conflict checks.
     else guesses. These start unchecked, since approving one adds a separate record.
   - **Already in PHR** and **Evidence only**: EHI proposals that add the export as evidence
     of an existing record, or keep a row with the export without adding anything.
+- **Lab reports.** In By source, results from one lab and collection date are one card
+  (`review/LabReportCard.tsx`) inside their source's group: the out-of-range results on top with
+  "Above" or "Below" the limit and the change since the last result, and those in range folded
+  with their count. **Approve all N** decides the whole report at once, or the rows still
+  checked, with the same confirmation as any batch. By section keeps one row per result. **(shipped)**
 - **Batches.** Batches are for records and parsed imports, not AI proposals. A batch asks
   for confirmation with its count, then decides each item in turn. A refusal (a record changed since the page loaded, a proposal already decided) does
   not stop the rest; it is shown on its row, and the list reloads.

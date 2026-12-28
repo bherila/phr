@@ -1,64 +1,33 @@
 import { FlaskConical, Plus } from 'lucide-react'
-import type { ComponentProps, FormEvent } from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
-import { RECORD_ONLY_BELOW_MEDIUM, RECORD_ONLY_BELOW_WIDE, type RecordColumn, RecordTable } from '@/components/record-list/RecordTable'
 import { SkeletonBlock } from '@/components/record-list/Skeleton'
+import { SegmentedControl } from '@/components/SegmentedControl'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { fetchWrapper } from '@/fetchWrapper'
-import { formatDate } from '@/lib/dateFormat'
-import { displayUnits } from '@/lib/measureUnits'
 import { recordChanged, useRecordChanges } from '@/phr/clinical/recordChanges'
-import { type PhrReviewDecision, ReviewActions, ShowRejectedToggle } from '@/phr/clinical/review'
+import { type PhrReviewDecision, ShowRejectedToggle } from '@/phr/clinical/review'
 import { recordReviewDecision } from '@/phr/clinical/reviewDecision'
-import { ReviewDot } from '@/phr/clinical/ReviewDot'
-import { reviewStatusBadge, reviewStatusNeedsAttention } from '@/phr/clinical/ui'
 import { EhiPendingBanner } from '@/phr/imports/ehi/EhiPendingBanner'
-import { formatLabReferenceRange, formatLabValue, isNumericLabValue } from '@/phr/labs/formatLabResult'
-import { flagClass, trendUnit, trendValue } from '@/phr/labs/labTrendFormat'
+import { AddLabDialog } from '@/phr/labs/AddLabDialog'
+import { LabReports } from '@/phr/labs/LabReports'
+import { LabResultsTable } from '@/phr/labs/LabResultsTable'
+import { resultStanding } from '@/phr/labs/labStanding'
+import { latestLabs, outOfRange } from '@/phr/labs/labTests'
+import { LatestLabs, LatestLabsTable } from '@/phr/labs/LatestLabs'
 import { useKnownPatientCanManage } from '@/phr/patients/usePhrPatients'
-import { reviewStateChanged } from '@/phr/review/reviewSummary'
-import { errorMessage, numericPayload } from '@/phr/shared'
-import { drillOpener, type PhrListPageProps } from '@/phr/shell/phrPages'
+import { errorMessage } from '@/phr/shared'
+import { replacePhrLocation } from '@/phr/shell/phrLocation'
+import type { PhrListPageProps } from '@/phr/shell/phrPages'
 import { openRecordId } from '@/phr/shell/phrRoutes'
 import {
   type PhrLabResult,
-  type PhrLabResultFormData,
-  PhrLabResultFormSchema,
   PhrLabResultResponseSchema,
   PhrLabResultsResponseSchema,
   type PhrLabTests,
   PhrLabTestsResponseSchema,
 } from '@/phr/types'
-
-const emptyForm: PhrLabResultFormData = {
-  test_name: '',
-  analyte: '',
-  value: '',
-  value_numeric: '',
-  unit: '',
-  result_datetime: '',
-  range_min: '',
-  range_max: '',
-  abnormal_flag: '',
-  notes: '',
-  loinc_code: '',
-}
-
-interface LabeledInputProps extends Omit<ComponentProps<typeof Input>, 'onChange'> {
-  label: string
-  onChange: (value: string) => void
-}
-
-function LabeledInput({ label, onChange, ...props }: LabeledInputProps) {
-  return (
-    <label className="grid gap-1 text-sm font-medium text-foreground">
-      {label}
-      <Input {...props} onChange={(e) => onChange(e.target.value)} />
-    </label>
-  )
-}
 
 interface LabResultGroup {
   key: string
@@ -111,261 +80,54 @@ function groupLabResults(results: PhrLabResult[]): LabResultGroup[] {
   return Array.from(groupsByKey.values())
 }
 
-interface LabResultsTableProps {
-  label: string
-  loading?: boolean
-  results: PhrLabResult[]
-  showPanelColumn: boolean
-  onDrill: PhrListPageProps['onDrill']
-  openRowId: string | null
-  canManage: boolean
-  reviewingId: number | null
-  onReview: (result: PhrLabResult, decision: PhrReviewDecision) => void
+/** How the page shows the same results: each test once, by the report it came on, or all of them. */
+const VIEWS = [
+  { value: 'latest', label: 'Latest' },
+  { value: 'reports', label: 'By report' },
+  { value: 'every', label: 'Every result' },
+] as const
+type LabView = typeof VIEWS[number]['value']
+
+/** The view a link asked for, or the one Back returns to. */
+function initialView(): LabView {
+  const asked = new URLSearchParams(window.location.search).get('view')
+  return VIEWS.find((view) => view.value === asked)?.value ?? 'latest'
 }
 
-const HEAD = 'px-3 py-2 font-medium text-muted-foreground'
-
-function LabResultsTable({ label, loading = false, results, showPanelColumn, onDrill, openRowId, canManage, reviewingId, onReview }: LabResultsTableProps) {
-  const columns: RecordColumn<PhrLabResult>[] = [
-    {
-      id: 'analyte',
-      header: 'Analyte',
-      headerClassName: HEAD,
-      className: 'px-3 py-2 font-medium text-foreground',
-      cell: (result) => (
-        <div className="flex min-w-0 items-start gap-2 wrap-anywhere">
-          <span className={`shrink-0 pt-1.5 ${RECORD_ONLY_BELOW_WIDE}`}><ReviewDot status={result.review_status} /></span>
-          <div className="min-w-0">
-            <div>{result.analyte ?? '—'}</div>
-            {showPanelColumn && result.test_name && <div className={`mt-0.5 text-xs font-normal text-muted-foreground ${RECORD_ONLY_BELOW_WIDE}`}>{result.test_name}</div>}
-            <div className={`mt-0.5 flex flex-wrap gap-x-2 text-xs font-normal text-muted-foreground ${RECORD_ONLY_BELOW_MEDIUM}`}>
-              <span className={flagClass(result.abnormal_flag)}>{formatLabValue(result) ?? '—'} {displayUnits(result.unit)} {result.abnormal_flag !== 'N' ? result.abnormal_flag : ''}</span>
-              <span>{formatDate(result.result_datetime ?? result.collection_datetime) || 'No date'}</span>
-            </div>
-          </div>
-        </div>
-      ),
-    },
-    ...(showPanelColumn ? [{
-      id: 'panel',
-      showFrom: 'wide' as const,
-      header: 'Panel',
-      headerClassName: HEAD,
-      className: 'px-3 py-2 text-muted-foreground',
-      cell: (result: PhrLabResult) => result.test_name ?? '—',
-    }] : []),
-    {
-      id: 'value',
-      showFrom: 'medium',
-      header: 'Value',
-      headerClassName: HEAD,
-      numeric: isNumericLabValue,
-      className: 'px-3 py-2 wrap-anywhere',
-      cell: (result) => (
-        <span className={flagClass(result.abnormal_flag)}>
-          {formatLabValue(result) ?? '—'}
-          {result.unit && <span className="ml-1 text-xs text-muted-foreground">{displayUnits(result.unit)}</span>}
-        </span>
-      ),
-    },
-    { id: 'range', header: 'Range', showFrom: 'wide', headerClassName: HEAD, className: 'px-3 py-2 text-muted-foreground', cell: (result) => formatLabReferenceRange(result) ?? '—' },
-    {
-      id: 'flag',
-      showFrom: 'medium',
-      header: 'Flag',
-      headerClassName: `${HEAD} text-center`,
-      fit: true,
-      className: 'px-3 py-2 text-center font-semibold',
-      cell: (result) => <span className={flagClass(result.abnormal_flag)}>{result.abnormal_flag && result.abnormal_flag !== 'N' ? result.abnormal_flag : ''}</span>,
-    },
-    {
-      id: 'date',
-      showFrom: 'medium',
-      header: 'Date',
-      fit: true,
-      headerClassName: HEAD,
-      className: 'px-3 py-2 text-muted-foreground',
-      cell: (result) => formatDate(result.result_datetime ?? result.collection_datetime) || '—',
-    },
-    {
-      id: 'review',
-      showFrom: 'wide',
-      header: 'Review',
-      showWhenAnyRow: (result) => reviewStatusNeedsAttention(result.review_status),
-      fit: true,
-      headerClassName: HEAD,
-      className: 'px-3 py-2',
-      cell: (result) => (
-        <div className="flex items-center gap-2">
-          {reviewStatusBadge(result.review_status)}
-          {canManage && (
-            <ReviewActions
-              status={result.review_status}
-              label={result.analyte ?? result.test_name ?? 'lab result'}
-              busy={reviewingId === result.id}
-              onReview={(decision) => onReview(result, decision)}
-            />
-          )}
-        </div>
-      ),
-    },
-  ]
-
-  return (
-    <RecordTable
-      label={label}
-      loading={loading}
-      rows={results}
-      rowId={(result) => String(result.id)}
-      columns={columns}
-      openRowId={openRowId}
-      onOpen={drillOpener(onDrill, (result: PhrLabResult) => ({ id: 'lab-panel-detail', instance: String(result.id) }))}
-      tableClassName="w-full text-sm"
-      headClassName="border-b border-border bg-muted/40"
-      rowClassName="border-b border-border last:border-0 hover:bg-muted/20"
-    />
-  )
-}
-
-interface AddLabFormProps {
-  patientId: number
-  onAdded: (result: PhrLabResult) => void
-}
-
-function AddLabForm({ patientId, onAdded }: AddLabFormProps) {
-  const [form, setForm] = useState<PhrLabResultFormData>(emptyForm)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [open, setOpen] = useState(false)
-
-  async function handleSubmit(e: FormEvent<HTMLFormElement>): Promise<void> {
-    e.preventDefault()
-    setError(null)
-    const parsed = PhrLabResultFormSchema.safeParse(form)
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? 'Invalid input.')
-      return
-    }
-    setBusy(true)
-    try {
-      const raw: unknown = await fetchWrapper.post(
-        `/api/phr/patients/${patientId}/lab-results`,
-        numericPayload(parsed.data, ['value_numeric', 'range_min', 'range_max']),
-      )
-      onAdded(PhrLabResultResponseSchema.parse(raw).lab_result)
-      void reviewStateChanged(patientId)
-      setForm(emptyForm)
-      setOpen(false)
-    } catch (err) {
-      setError(errorMessage(err))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  if (!open) {
-    return (
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        <Plus className="size-4" />
-        Add Lab Result
-      </Button>
-    )
-  }
-
-  return (
-    <div className="rounded-lg border border-border bg-card p-4">
-      <h3 className="mb-3 text-sm font-semibold text-card-foreground">Add Lab Result</h3>
-      <form onSubmit={(e) => void handleSubmit(e)}>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <LabeledInput label="Panel / Test Name" value={form.test_name ?? ''} onChange={(v) => setForm({ ...form, test_name: v })} />
-          <LabeledInput label="Analyte *" value={form.analyte} onChange={(v) => setForm({ ...form, analyte: v })} required />
-          <LabeledInput label="Value" value={form.value ?? ''} onChange={(v) => setForm({ ...form, value: v })} />
-          <LabeledInput label="Value (Numeric)" inputMode="decimal" value={form.value_numeric ?? ''} onChange={(v) => setForm({ ...form, value_numeric: v })} />
-          <LabeledInput label="Unit" value={form.unit ?? ''} onChange={(v) => setForm({ ...form, unit: v })} />
-          <LabeledInput label="Result Date/Time" type="datetime-local" value={form.result_datetime ?? ''} onChange={(v) => setForm({ ...form, result_datetime: v })} />
-          <LabeledInput label="Range Min" inputMode="decimal" value={form.range_min ?? ''} onChange={(v) => setForm({ ...form, range_min: v })} />
-          <LabeledInput label="Range Max" inputMode="decimal" value={form.range_max ?? ''} onChange={(v) => setForm({ ...form, range_max: v })} />
-          <LabeledInput label="LOINC Code (if the report prints one)" value={form.loinc_code ?? ''} onChange={(v) => setForm({ ...form, loinc_code: v })} />
-          <LabeledInput label="Abnormal Flag (H/L/HH/LL/C)" value={form.abnormal_flag ?? ''} onChange={(v) => setForm({ ...form, abnormal_flag: v })} />
-        </div>
-        {error && <p className="mt-2 text-sm text-destructive">{error}</p>}
-        <div className="mt-4 flex gap-2">
-          <Button type="submit" size="sm" disabled={busy}>
-            {busy ? 'Adding…' : 'Add'}
-          </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)} disabled={busy}>
-            Cancel
-          </Button>
-        </div>
-      </form>
-    </div>
-  )
-}
-
-/**
- * The way in to trends: the common panels the patient has results in, and every test, which PHR
- * keeps together across labs. A test it does not recognize is listed too, by its own name.
- */
-function LabTrends({ patientId, onDrill, version }: { patientId: number, onDrill: NonNullable<PhrListPageProps['onDrill']>, version: number }) {
-  const [data, setData] = useState<PhrLabTests | null>(null)
-
-  useEffect(() => {
-    let active = true
-    // Without it the page is still whole, so a failure only leaves this out.
-    fetchWrapper.get(`/api/phr/patients/${patientId}/lab-trends`).then(
-      (raw: unknown) => { if (active) setData(PhrLabTestsResponseSchema.parse(raw)) },
-    ).catch(() => { if (active) setData(null) })
-    return () => { active = false }
-  }, [patientId, version])
-
-  if (!data || data.tests.length + data.unmatched.length === 0) return null
-
-  const label = (name: string, unit: string | null, count: number, latest: PhrLabTests['tests'][number]['latest']): string =>
-    `${name}: ${[trendValue(latest), latest.value === null ? '' : trendUnit(unit)].filter(Boolean).join(' ')} (${count})`
-
-  return (
-    <section aria-label="Lab trends" className="mb-6 flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card p-3">
-      <h2 className="mr-1 text-sm font-semibold text-foreground">Over time</h2>
-      {data.panels.map((panel) => (
-        <Button key={panel.key} type="button" size="sm" variant="outline" title={panel.title} onClick={() => onDrill({ id: 'lab-panel-history', instance: panel.key })}>{panel.name}</Button>
-      ))}
-      <select
-        aria-label="See one test over time"
-        className="h-8 min-w-0 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
-        value=""
-        onChange={(event) => { if (event.target.value) onDrill({ id: 'lab-trend', instance: event.target.value }) }}
-      >
-        <option value="">One test…</option>
-        {data.tests.length > 0 && (
-          <optgroup label="Same test from every lab">
-            {data.tests.map((test) => <option key={test.key} value={test.key}>{label(test.name, test.unit, test.count, test.latest)}</option>)}
-          </optgroup>
-        )}
-        {data.unmatched.length > 0 && (
-          <optgroup label="Not recognized, by exact name">
-            {data.unmatched.map((test) => <option key={test.latest.result_id} value={String(test.latest.result_id)}>{label(test.name, test.unit, test.count, test.latest)}</option>)}
-          </optgroup>
-        )}
-      </select>
-    </section>
-  )
+function matches(query: string, ...names: (string | null | undefined)[]): boolean {
+  const wanted = query.trim().toLowerCase()
+  return wanted === '' || names.some((name) => name?.toLowerCase().includes(wanted))
 }
 
 export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPageProps) {
   const [results, setResults] = useState<PhrLabResult[]>([])
+  /** Each test's latest result: null until it loads, or where it could not. */
+  const [tests, setTests] = useState<PhrLabTests | null>(null)
+  const [testsFailed, setTestsFailed] = useState(false)
   const knownCanManage = useKnownPatientCanManage(patientId)
   const [canManage, setCanManage] = useState(knownCanManage)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [chosenView, setChosenView] = useState<LabView>(initialView)
   const [search, setSearch] = useState('')
-  const [flagFilter, setFlagFilter] = useState<'all' | 'abnormal'>('all')
+  const [onlyOut, setOnlyOut] = useState(false)
   const [sortDir, setSortDir] = useState<'desc' | 'asc'>('desc')
   const [showRejected, setShowRejected] = useState(false)
   const [reviewingId, setReviewingId] = useState<number | null>(null)
-  /** Counts what may have changed the trends: a load, an added result, a review. */
-  const [loads, setLoads] = useState(0)
+  const [adding, setAdding] = useState(false)
 
-  const load = useCallback(async () => {
+  const loadTests = useCallback(async () => {
+    try {
+      setTests(PhrLabTestsResponseSchema.parse(await fetchWrapper.get(`/api/phr/patients/${patientId}/lab-trends`)))
+      setTestsFailed(false)
+    } catch {
+      // Every result is still on the page, so it is shown instead.
+      setTests(null)
+      setTestsFailed(true)
+    }
+  }, [patientId])
+
+  const loadResults = useCallback(async () => {
     setBusy(true)
     setError(null)
     try {
@@ -376,7 +138,6 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
       )
       const parsed = PhrLabResultsResponseSchema.parse(rawLabs)
       setResults(parsed.lab_results)
-      setLoads((count) => count + 1)
       setCanManage(parsed.can_manage)
     } catch (err) {
       setError(errorMessage(err))
@@ -385,10 +146,9 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
     }
   }, [patientId, showRejected])
 
-  useEffect(() => {
-    void load()
-  }, [load])
-  useRecordChanges('lab-results', patientId, 'detail', () => void load())
+  useEffect(() => { void loadResults() }, [loadResults])
+  useEffect(() => { void loadTests() }, [loadTests])
+  useRecordChanges('lab-results', patientId, 'detail', () => { void loadResults(); void loadTests() })
 
   async function reviewResult(result: PhrLabResult, decision: PhrReviewDecision): Promise<void> {
     setReviewingId(result.id)
@@ -397,7 +157,7 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
       const raw: unknown = await recordReviewDecision(`/api/phr/patients/${patientId}/lab-results/${result.id}`, decision)
       const updated = PhrLabResultResponseSchema.parse(raw).lab_result
       recordChanged({ resource: 'lab-results', patientId, recordId: result.id, origin: 'list' })
-      setLoads((count) => count + 1)
+      void loadTests()
       if (decision === 'rejected' && !showRejected) {
         setResults((prev) => prev.filter((r) => r.id !== updated.id))
       } else {
@@ -410,37 +170,42 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
     }
   }
 
-  const filtered = useMemo(() => {
-    let list = results
-    if (flagFilter === 'abnormal') {
-      list = list.filter((r) => r.abnormal_flag && r.abnormal_flag !== 'N')
-    }
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      list = list.filter(
-        (r) =>
-          r.analyte?.toLowerCase().includes(q) ||
-          r.test_name?.toLowerCase().includes(q),
-      )
-    }
-    list = [...list].sort((a, b) => {
+  function changeView(view: LabView): void {
+    setChosenView(view)
+    const url = new URL(window.location.href)
+    // Beside an open result the address is that result's, which has no view of its own.
+    if (openRecord) return
+    if (view === 'latest') url.searchParams.delete('view')
+    else url.searchParams.set('view', view)
+    replacePhrLocation(`${url.pathname}${url.search}`)
+  }
+
+  const labs = useMemo(() => (tests === null ? [] : latestLabs(tests)), [tests])
+  const outCount = useMemo(() => outOfRange(labs).length, [labs])
+  const shownLabs = useMemo(() => labs.filter((lab) => matches(search, lab.name, lab.latest.source_name, lab.latest.panel)), [labs, search])
+  const filtered = useMemo(() => results
+    .filter((result) => (!onlyOut || resultStanding(result).state === 'out') && matches(search, result.analyte, result.test_name))
+    .sort((a, b) => {
       const da = a.result_datetime ?? a.collection_datetime ?? ''
       const db = b.result_datetime ?? b.collection_datetime ?? ''
       return sortDir === 'desc' ? db.localeCompare(da) : da.localeCompare(db)
-    })
-    return list
-  }, [results, search, flagFilter, sortDir])
-
+    }), [results, search, onlyOut, sortDir])
   const groupedResults = useMemo(() => groupLabResults(filtered), [filtered])
 
-  const abnormalCount = useMemo(
-    () => results.filter((r) => r.abnormal_flag && r.abnormal_flag !== 'N').length,
-    [results],
-  )
+  const view: LabView = testsFailed && chosenView === 'latest' ? 'every' : chosenView
+  const loading = view === 'latest' ? tests === null : busy && results.length === 0
+  const nothing = view === 'latest' ? shownLabs.length === 0 : filtered.length === 0
+  const table = {
+    onDrill,
+    openRowId: openRecordId(openRecord, 'lab-panel-detail'),
+    canManage,
+    reviewingId,
+    onReview: (result: PhrLabResult, decision: PhrReviewDecision) => void reviewResult(result, decision),
+  }
 
   return (
     <div>
-      <div className="mb-6 flex items-center justify-between gap-4">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="flex items-center gap-2 text-2xl font-semibold text-foreground">
             <FlaskConical className="size-6 text-primary" />
@@ -449,33 +214,33 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
           {results.length > 0 && (
             <p className="mt-1 text-sm text-muted-foreground">
               {results.length} result{results.length === 1 ? '' : 's'}
-              {abnormalCount > 0 && (
-                <span className="ml-2 text-orange-600 dark:text-orange-400">
-                  · {abnormalCount} abnormal
-                </span>
-              )}
+              {labs.length > 0 && ` · ${labs.length} test${labs.length === 1 ? '' : 's'}, ${outCount === 0 ? 'none' : outCount} out of range at the latest result`}
             </p>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
+          <SegmentedControl label="Show" options={VIEWS} value={view} onChange={changeView} />
+          {canManage && (
+            <Button size="sm" variant="outline" className="max-sm:h-11 max-sm:w-full" onClick={() => setAdding(true)}>
+              <Plus className="size-4" />
+              Add lab result
+            </Button>
           )}
         </div>
       </div>
 
       <EhiPendingBanner patientId={patientId} mapping="lab_result" className="mb-4" />
 
-      {onDrill && loads > 0 && <LabTrends patientId={patientId} onDrill={onDrill} version={loads} />}
-
       {error && (
-        <div className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <div role="alert" className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">
           {error}
         </div>
       )}
-
-      {canManage && (
-        <div className="mb-6">
-          <AddLabForm patientId={patientId} onAdded={(r) => { setResults((prev) => [r, ...prev]); setLoads((count) => count + 1) }} />
-        </div>
+      {testsFailed && chosenView === 'latest' && results.length > 0 && (
+        <p role="status" className="mb-4 text-sm text-muted-foreground">The latest result of each test could not be loaded, so every result is shown.</p>
       )}
 
-      <div className="mb-4 flex flex-wrap gap-3">
+      <div className="mb-4 flex flex-wrap items-center gap-3">
         <Input
           placeholder="Search analyte or panel…"
           aria-label="Search analyte or panel"
@@ -484,56 +249,46 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
           onChange={(e) => setSearch(e.target.value)}
           className="max-w-xs"
         />
-        <div className="flex items-center gap-2">
-          <Button
-            variant={flagFilter === 'all' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setFlagFilter('all')}
-          >
-            All
+        {view !== 'latest' && (
+          <>
+            <Button variant={onlyOut ? 'default' : 'outline'} size="sm" className="max-sm:h-11" aria-pressed={onlyOut} onClick={() => setOnlyOut((current) => !current)}>
+              Out of range only
+            </Button>
+            <ShowRejectedToggle showRejected={showRejected} onChange={setShowRejected} disabled={busy} />
+          </>
+        )}
+        {view === 'every' && (
+          <Button variant="ghost" size="sm" className="max-sm:h-11" onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}>
+            Date {sortDir === 'desc' ? '↓' : '↑'}
           </Button>
-          <Button
-            variant={flagFilter === 'abnormal' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setFlagFilter('abnormal')}
-          >
-            Abnormal only
-          </Button>
-          <ShowRejectedToggle showRejected={showRejected} onChange={setShowRejected} disabled={busy} />
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))}
-        >
-          Date {sortDir === 'desc' ? '↓' : '↑'}
-        </Button>
+        )}
+        {view === 'latest' && onDrill && tests !== null && tests.panels.length > 0 && (
+          <section aria-label="Lab trends" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            Panels over time
+            {tests.panels.map((panel) => (
+              <Button key={panel.key} type="button" size="sm" variant="outline" className="max-sm:h-11" title={panel.title} onClick={() => onDrill({ id: 'lab-panel-history', instance: panel.key })}>{panel.name}</Button>
+            ))}
+          </section>
+        )}
       </div>
 
-      {busy && results.length === 0 && (
+      {loading && view === 'latest' && <LatestLabsTable label="Lab results" loading labs={[]} onDrill={onDrill} />}
+      {loading && view !== 'latest' && (
         <section aria-label="Lab results" className="overflow-hidden rounded-lg border border-border bg-card">
           <div className="border-b border-border bg-muted/30 px-3 py-2"><SkeletonBlock className="w-48 text-sm" /></div>
-          <LabResultsTable
-            label="Lab results"
-            loading
-            results={[]}
-            showPanelColumn
-            onDrill={onDrill}
-            openRowId={null}
-            canManage={canManage}
-            reviewingId={null}
-            onReview={() => undefined}
-          />
+          <LabResultsTable {...table} label="Lab results" loading results={[]} showPanelColumn openRowId={null} reviewingId={null} />
         </section>
       )}
 
-      {!busy && filtered.length === 0 && (
+      {!loading && nothing && !error && (
         <div className="rounded-lg border border-dashed border-border py-12 text-center text-sm text-muted-foreground">
-          {results.length === 0 ? 'No lab results recorded.' : 'No results match the current filter.'}
+          {(view === 'latest' ? labs.length : results.length) === 0 && !showRejected ? 'No lab results recorded.' : 'No results match the current filter.'}
         </div>
       )}
 
-      {filtered.length > 0 && (
+      {!loading && !nothing && view === 'latest' && <LatestLabs patientId={patientId} labs={shownLabs} onDrill={onDrill} />}
+      {!loading && !nothing && view === 'reports' && <LabReports results={filtered} {...table} />}
+      {!loading && !nothing && view === 'every' && (
         <div className="space-y-4">
           {groupedResults.map((group) => (
             <section
@@ -547,19 +302,18 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
                   {group.results.length} result{group.results.length === 1 ? '' : 's'}
                 </span>
               </div>
-              <LabResultsTable
-                label={group.title}
-                results={group.results}
-                showPanelColumn={group.showPanelColumn}
-                onDrill={onDrill}
-                openRowId={openRecordId(openRecord, 'lab-panel-detail')}
-                canManage={canManage}
-                reviewingId={reviewingId}
-                onReview={(result, decision) => void reviewResult(result, decision)}
-              />
+              <LabResultsTable {...table} label={group.title} results={group.results} showPanelColumn={group.showPanelColumn} />
             </section>
           ))}
         </div>
+      )}
+
+      {adding && (
+        <AddLabDialog
+          patientId={patientId}
+          onAdded={(result) => { setResults((prev) => [result, ...prev]); void loadTests() }}
+          onClose={() => setAdding(false)}
+        />
       )}
     </div>
   )
