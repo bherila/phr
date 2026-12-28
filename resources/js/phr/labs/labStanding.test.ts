@@ -31,6 +31,17 @@ describe('labStanding', () => {
     ['less than a value inside the range', { comparator: '<', value: 80 }, 'unknown: '],
     ['less than an upper limit alone', { comparator: '<', value: 5, min: null, max: 10 }, 'in: In range'],
     ['more than an upper limit', { comparator: '>', value: 1000 }, 'out: Above 99'],
+    // "≤70" may be 70, which is in a range that starts there.
+    ['at most the lower bound', { comparator: '<=', value: 70 }, 'unknown: '],
+    ['at most the lower bound, itself out', { comparator: '<=', value: 70, minInclusive: false }, 'out: Below 70'],
+    ['at most a value under the lower bound', { comparator: '≤', value: 69 }, 'out: Below 70'],
+    ['at least the upper bound', { comparator: '>=', value: 99 }, 'unknown: '],
+    ['at least the upper bound, itself out', { comparator: '>=', value: 99, maxInclusive: false }, 'out: Above 99'],
+    ['at most an upper limit alone', { comparator: '<=', value: 10, min: null, max: 10 }, 'in: In range'],
+    ['at most an upper limit that is itself out', { comparator: '<=', value: 10, min: null, max: 10, maxInclusive: false }, 'unknown: '],
+    ['less than an upper limit that is itself out', { comparator: '<', value: 10, min: null, max: 10, maxInclusive: false }, 'in: In range'],
+    ['at least a lower limit that is itself out', { comparator: '>=', value: 60, min: 60, max: null, minInclusive: false }, 'unknown: '],
+    ['at least a lower limit alone', { comparator: '>=', value: 60, min: 60, max: null }, 'in: In range'],
   ])('reads %s', (_, facts, expected) => {
     expect(read(facts)).toBe(expected)
   })

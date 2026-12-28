@@ -40,7 +40,10 @@ interface LabReportCardProps {
 function Previous({ lab }: { lab: LabFacts }): ReactElement | null {
   const previous = lab.previous
   if (!previous) return null
-  return <span>{changeFrom(previous.current, previous.value)}{previous.at && <span className="whitespace-nowrap"> on {formatDate(previous.at)}</span>}</span>
+  // Compared in the test's own unit, which is named where the result beside it is in another one.
+  const unit = trendUnit(previous.unit)
+  const converted = unit.toLowerCase() !== trendUnit(lab.unit).toLowerCase()
+  return <span>{changeFrom(previous.current, previous.value)}{converted && unit && ` ${unit}`}{previous.at && <span className="whitespace-nowrap"> on {formatDate(previous.at)}</span>}</span>
 }
 
 function columns(failures: Readonly<Record<string, string>>): RecordColumn<LabRow>[] {

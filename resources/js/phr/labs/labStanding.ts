@@ -35,13 +35,24 @@ function flagSide(flag: string): Side {
   return null
 }
 
+/** "<" or "≤": the value is an upper limit of what was measured. */
+function isUpperLimit(comparator: string): boolean {
+  return /^[<≤]/.test(comparator)
+}
+
+function includesItsBound(comparator: string): boolean {
+  return /[=≤≥]/.test(comparator)
+}
+
 /** Which side of the stated range the value is on, or null when inside it or when that is not known. */
 function rangeSide({ value, comparator, min, max, minInclusive, maxInclusive }: LabStandingFacts): Side {
   if (value === null) return null
-  // "<5" is below a range that starts at 5; it says nothing about one that starts at 2.
+  // "<5" is below a range that starts at 5; "≤5" is not, for it may be 5 itself, unless the
+  // source said that 5 is out. Neither says anything about a range that starts at 2.
   if (comparator) {
-    if (comparator.startsWith('<')) return min !== null && value <= min ? 'below' : null
-    return max !== null && value >= max ? 'above' : null
+    const mayEqual = includesItsBound(comparator)
+    if (isUpperLimit(comparator)) return min !== null && (value < min || (value === min && (!mayEqual || minInclusive === false))) ? 'below' : null
+    return max !== null && (value > max || (value === max && (!mayEqual || maxInclusive === false))) ? 'above' : null
   }
   // A value on the bound is out only where the source said that the bound itself is.
   if (max !== null && (value > max || (value === max && maxInclusive === false))) return 'above'
@@ -49,12 +60,16 @@ function rangeSide({ value, comparator, min, max, minInclusive, maxInclusive }: 
   return null
 }
 
-/** Whether the value is known to be inside the stated range, as "<5" is of "<10". */
+/** Whether every value the result can stand for is inside the stated range, as "<5" is of "<10". */
 function insideRange(facts: LabStandingFacts): boolean {
-  const { value, comparator, min, max } = facts
+  const { value, comparator, min, max, minInclusive, maxInclusive } = facts
   if (value === null || rangeSide(facts) !== null) return false
   if (!comparator) return min !== null || max !== null
-  return comparator.startsWith('<') ? min === null && max !== null && value <= max : max === null && min !== null && value >= min
+  // "≤10" may be 10 itself, which a range of "<10" leaves out.
+  const mayEqual = includesItsBound(comparator)
+  return isUpperLimit(comparator)
+    ? min === null && max !== null && (value < max || (value === max && !(mayEqual && maxInclusive === false)))
+    : max === null && min !== null && (value > min || (value === min && !(mayEqual && minInclusive === false)))
 }
 
 /**

@@ -516,6 +516,14 @@ describe('ReviewPage claims to match', () => {
       expect(await screen.findByRole('alertdialog', { name: 'Approve 3 items?' })).toBeInTheDocument()
     })
 
+    it('names the unit of the result before it where that is not the unit of this one', async () => {
+      const glucose = lab(25, 'Glucose', '5.5', { range_min: '3.9', range_max: '5.4', previous: { at: '2025-03-01 08:00:00', value: 90, current: 99.1, unit: 'mg/dL' } })
+      mockGet.mockResolvedValue(queue([group('records:fhir:', 'records', 'FHIR import', [glucose])]))
+      render(<ReviewPage patientId={PATIENT} />)
+      await screen.findByRole('article', { name: 'Lab report, 2026-03-01' })
+      expect(within(report()).getAllByRole('row')[1]).toHaveTextContent('Up from 90 mg/dL on 2025-03-01')
+    })
+
     it('leaves out a result a person unchecked, and says so while it is folded away', async () => {
       mockGet.mockResolvedValue(queue([group('records:fhir:', 'records', 'FHIR import', labs)]))
       render(<ReviewPage patientId={PATIENT} />)
