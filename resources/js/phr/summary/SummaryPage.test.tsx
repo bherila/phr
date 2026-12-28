@@ -118,6 +118,7 @@ describe('SummaryPage overview', () => {
       loinc_code: null, source_name: name, source_value: String(value), source_unit: '%', source_range: '<5.6', panel: null, abnormal_flag: null, resulting_lab: 'Lab A', review_status: 'confirmed', matched_by: 'loinc',
     },
     recent: [{ result_id: 1, at: '2025-05-01 08:00:00', value: 6.4 }, { result_id: 2, at: '2026-05-01 08:00:00', value }],
+    previous: { at: '2025-05-01 08:00:00', value: 6.4 },
     ...extra,
   })
 

@@ -122,21 +122,31 @@ export interface StoredLabResult {
 
 function decimal(value: string | null | undefined): number | null {
   const text = value?.trim() ?? ''
-  if (text === '') return null
-  const number = Number(text)
+  const number = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text) : NaN
   return Number.isFinite(number) ? number : null
 }
 
-const WRITTEN_BOUND = /^\s*(<=|>=|≤|≥|<|>)\s*(.*)$/
+const WRITTEN_BOUND = /^\s*([<>≤≥])\s*(=|or\s*=|or\s+equal\s+to)?\s*(?=[+-]?[\d.])(.*)$/
+/** Commas that group thousands: "1,234". One anywhere else may be a decimal comma. */
+const GROUPED = /^[+-]?[1-9]\d{0,2}(?:,\d{2,3})*,\d{3}(?:\.\d*)?$/
 
-/** The number of a stored result, with the inequality it was written with, if any. */
+/**
+ * The number of a stored result, with the inequality it was written with, if any: as the server
+ * reads it for the trends (LabReading::number), so that both say the same of one result. "5,4"
+ * stored as 54 was misread by an earlier import, and is no number here either.
+ */
 function storedNumber(result: StoredLabResult): { value: number | null, comparator: string | null } {
   const text = valueWithoutUnit(result.value, result.unit) ?? ''
-  const written = WRITTEN_BOUND.exec(text)
-  return {
-    value: decimal(result.value_numeric) ?? decimal(written ? written[2] : text),
-    comparator: result.value_comparator || (written?.[1] ?? null)?.replace('≤', '<=').replace('≥', '>=') || null,
-  }
+  const bound = WRITTEN_BOUND.exec(text)
+  const written = (bound ? bound[3] ?? '' : text).trim()
+  const digits = written.replaceAll(',', '')
+  const read = decimal(GROUPED.test(written) ? digits : written)
+  const stored = decimal(result.value_numeric)
+  const misread = read === null && stored !== null && written.includes(',') && decimal(digits) === stored
+  const value = misread ? null : stored ?? read
+  if (value === null) return { value, comparator: null }
+  const symbol = bound?.[1]?.replace('≤', '<=').replace('≥', '>=') ?? null
+  return { value, comparator: result.value_comparator || (symbol?.length === 1 && bound?.[2] ? `${symbol}=` : symbol) }
 }
 
 export function resultStanding(result: StoredLabResult): LabStanding {

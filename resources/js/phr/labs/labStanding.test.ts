@@ -59,3 +59,14 @@ it('reads a stored result, whose numbers are text', () => {
 it('says how a measurement moved', () => {
   expect([changeFrom(6, 6.4), changeFrom(6.4, 6), changeFrom(6, 6), changeFrom(1, 0.1 + 0.2)]).toEqual(['Down from 6.4', 'Up from 6', 'Same as 6', 'Up from 0.3'])
 })
+
+it.each<[string, Partial<StoredLabResult>, string]>([
+  ['an inequality in words, as the server does', { value: '< or = 70', value_numeric: '70' }, 'unknown: '],
+  ['an inequality in more words', { value: '> or equal to 100', value_numeric: null }, 'out: Above 99'],
+  ['thousands', { value: '1,234', value_numeric: null }, 'out: Above 99'],
+  ['a decimal comma an import dropped', { value: '5,4', value_numeric: '54' }, 'unknown: '],
+  ['a decimal comma on its own', { value: '5,4', value_numeric: null }, 'unknown: '],
+])('reads %s', (_, stored, expected) => {
+  const { state, label } = resultStanding({ value: null, value_numeric: null, unit: 'mg/dL', range_min: '70', range_max: '99', range_unit: 'mg/dL', abnormal_flag: null, ...stored })
+  expect(`${state}: ${label}`).toBe(expected)
+})

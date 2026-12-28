@@ -1,5 +1,5 @@
 import { FlaskConical, Plus } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { SkeletonBlock } from '@/components/record-list/Skeleton'
 import { SegmentedControl } from '@/components/SegmentedControl'
@@ -116,11 +116,17 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
   const [reviewingId, setReviewingId] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
 
+  const latestLoad = useRef(0)
   const loadTests = useCallback(async () => {
+    // Only the last request asked for counts: one from before a change may answer after it.
+    const load = ++latestLoad.current
     try {
-      setTests(PhrLabTestsResponseSchema.parse(await fetchWrapper.get(`/api/phr/patients/${patientId}/lab-trends`)))
+      const loaded = PhrLabTestsResponseSchema.parse(await fetchWrapper.get(`/api/phr/patients/${patientId}/lab-trends`))
+      if (load !== latestLoad.current) return
+      setTests(loaded)
       setTestsFailed(false)
     } catch {
+      if (load !== latestLoad.current) return
       // Every result is still on the page, so it is shown instead.
       setTests(null)
       setTestsFailed(true)
@@ -170,15 +176,16 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
     }
   }
 
-  function changeView(view: LabView): void {
-    setChosenView(view)
+  // The address says which view is shown, so a reload or a shared link keeps it. Beside an open
+  // result it is that result's, which has no view of its own; closing it puts the view back.
+  const hasOpenRecord = openRecord !== undefined
+  useEffect(() => {
+    if (hasOpenRecord) return
     const url = new URL(window.location.href)
-    // Beside an open result the address is that result's, which has no view of its own.
-    if (openRecord) return
-    if (view === 'latest') url.searchParams.delete('view')
-    else url.searchParams.set('view', view)
+    if (chosenView === 'latest') url.searchParams.delete('view')
+    else url.searchParams.set('view', chosenView)
     replacePhrLocation(`${url.pathname}${url.search}`)
-  }
+  }, [chosenView, hasOpenRecord])
 
   const labs = useMemo(() => (tests === null ? [] : latestLabs(tests)), [tests])
   const outCount = useMemo(() => outOfRange(labs).length, [labs])
@@ -219,7 +226,7 @@ export default function LabsPage({ patientId, onDrill, openRecord }: PhrListPage
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 max-sm:w-full">
-          <SegmentedControl label="Show" options={VIEWS} value={view} onChange={changeView} />
+          <SegmentedControl label="Show" options={VIEWS} value={view} onChange={setChosenView} />
           {canManage && (
             <Button size="sm" variant="outline" className="max-sm:h-11 max-sm:w-full" onClick={() => setAdding(true)}>
               <Plus className="size-4" />

@@ -1,3 +1,4 @@
+import { displayUnits } from '@/lib/measureUnits'
 import { byNewest, type LatestLab, outOfRange } from '@/phr/labs/labTests'
 import { patientPageUrl } from '@/phr/shell/phrRoutes'
 import type { PhrAllergy, PhrCondition, PhrDicomStudy, PhrOfficeVisit, PhrVital } from '@/phr/types'
@@ -27,6 +28,7 @@ export function headlineLabs(labs: LatestLab[], limit: number): LatestLab[] {
 
 export interface VitalSeries {
   title: string
+  /** As written, with its units only where its two numbers are in different ones. */
   value: string
   unit: string | null
   at: string | null
@@ -41,19 +43,24 @@ function vitalAt(vital: PhrVital): string | null {
   return vital.observed_at ?? vital.vital_date
 }
 
+/** A blood pressure whose two numbers a source gave in different units, as FHIR allows. */
+function hasTwoUnits(vital: PhrVital): boolean {
+  return new Set(metricCandidates(vital).map((metric) => (metric.unit ?? '').trim().toLowerCase())).size > 1
+}
+
 function series(title: string, vitals: PhrVital[], isOne: (vital: PhrVital) => boolean, write: (vital: PhrVital) => string): VitalSeries | null {
   const [latest, ...older] = vitals
     .filter((vital) => vital.review_status !== 'rejected' && vitalAt(vital) !== null && metricCandidates(vital).length > 0 && isOne(vital))
     .sort((a, b) => byNewest(vitalAt(a), vitalAt(b)))
   if (!latest) return null
-  const unit = (vital: PhrVital): string => (metricCandidates(vital)[0]?.unit ?? '').trim().toLowerCase()
+  const unit = (vital: PhrVital): string => metricCandidates(vital).map((metric) => (metric.unit ?? '').trim().toLowerCase()).join('/')
   // A reading in another unit has no place on the same line.
   const same = [latest, ...older.filter((vital) => unit(vital) === unit(latest))]
   const before = same[1]
   return {
     title,
     value: write(latest),
-    unit: metricCandidates(latest)[0]?.unit ?? null,
+    unit: hasTwoUnits(latest) ? null : metricCandidates(latest)[0]?.unit ?? null,
     at: vitalAt(latest),
     latest,
     current: metricCandidates(latest)[0]?.value ?? null,
@@ -69,7 +76,9 @@ export function headlineVitals(vitals: PhrVital[]): VitalSeries[] {
       'Blood pressure',
       vitals,
       (vital) => metricCandidates(vital).map((metric) => metric.key).join() === 'systolic_bp,diastolic_bp',
-      (vital) => metricCandidates(vital).map((metric) => metric.value).join('/'),
+      (vital) => (hasTwoUnits(vital)
+        ? metricCandidates(vital).map((metric) => [metric.value, displayUnits(metric.unit)].filter(Boolean).join(' ')).join(' / ')
+        : metricCandidates(vital).map((metric) => metric.value).join('/')),
     ),
     series(
       'Weight',

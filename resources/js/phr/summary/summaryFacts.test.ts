@@ -37,6 +37,16 @@ it('reads blood pressure as one number and never compares two units', () => {
   expect(headlineVitals([])).toEqual([])
 })
 
+it('names both units of a blood pressure given in two', () => {
+  const mixed = { unit: 'mmHg', secondary_unit: 'kPa' }
+  const [pressure] = headlineVitals([
+    vital(1, 'Blood Pressure', '118', '2026-01-01', { ...mixed, value_numeric_secondary: '10.4' }),
+    vital(2, 'Blood Pressure', '125', '2026-01-15', { unit: 'mmHg', value_numeric_secondary: '80' }),
+    vital(3, 'Blood Pressure', '120', '2026-02-01', { ...mixed, value_numeric_secondary: '10.7' }),
+  ])
+  expect([pressure?.value, pressure?.unit, pressure?.previous?.value]).toEqual(['120 mmHg / 10.7 kPa', null, '118 mmHg / 10.4 kPa'])
+})
+
 it('lists what happened, not what is still to come or was cancelled', () => {
   const visit = (id: number, date: string, state: string | null = null): PhrOfficeVisit => ({ id, visit_date: date, visit_started_at: null, visit_type: `Visit ${id}`, provider_name: 'Dr. Synthetic', facility_name: null, encounter_state: state }) as PhrOfficeVisit
   const items = recentItems({

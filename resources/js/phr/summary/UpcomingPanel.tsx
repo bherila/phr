@@ -102,6 +102,8 @@ export function UpcomingPanel({ patientId, pendingReview = null }: UpcomingPanel
   const asOf = data?.as_of ?? ''
   const reminders = data?.reminders ?? []
   const review = pendingReview ?? 0
+  // Until the review count is known, all that can be said is that no refill is.
+  const nothing = pendingReview === null ? 'No refills coming up.' : 'Nothing coming up.'
 
   return (
     <section aria-labelledby="phr-upcoming-heading" aria-busy={data === null && error === null} className="rounded-lg border border-border bg-card">
@@ -124,7 +126,7 @@ export function UpcomingPanel({ patientId, pendingReview = null }: UpcomingPanel
       )}
       {data !== null && review === 0 && reminders.length === 0 && (
         <p className="px-4 py-3 text-sm text-muted-foreground">
-          Nothing coming up. A refill shows here {data.refill_lead_days} days before a fill&apos;s supply runs out.
+          {nothing} A refill shows here {data.refill_lead_days} days before a fill&apos;s supply runs out.
         </p>
       )}
       {(review > 0 || reminders.length > 0) && (

@@ -508,7 +508,7 @@ describe('ReviewPage claims to match', () => {
       expect(rows[0]).toHaveTextContent('Up from 141 on 2025-03-01')
       // A result nothing can be judged by is not counted as in range.
       expect(card.getByRole('button', { name: '1 in range' })).toHaveAttribute('aria-expanded', 'false')
-      expect(card.getByRole('button', { name: '1 with no range given' })).toBeInTheDocument()
+      expect(card.getByRole('button', { name: '1 not compared with a range' })).toBeInTheDocument()
       // The report is all there is, so the source has no second pair of buttons.
       expect(screen.queryByRole('button', { name: /selected$/ })).toBeNull()
 

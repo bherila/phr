@@ -1,7 +1,8 @@
 import '@testing-library/jest-dom'
 
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
+import { recordChanged } from '@/phr/clinical/recordChanges'
 import LabsPage from '@/phr/labs/LabsPage'
 
 const mockGet = jest.fn()
@@ -196,8 +197,8 @@ describe('LabsPage', () => {
     ]
     const tests = {
       tests: [
-        { key: 'glucose', name: 'Glucose', unit: 'mg/dL', panels: ['bmp'], count: 2, latest: point(1, '2026-05-19 08:00:00', 90), recent: [{ result_id: 3, at: '2025-04-01 08:00:00', value: 130 }, { result_id: 1, at: '2026-05-19 08:00:00', value: 90 }] },
-        { key: 'sodium', name: 'Sodium', unit: 'mmol/L', panels: ['bmp'], count: 1, latest: point(2, '2026-05-19 11:30:00', 150, { source_name: 'Sodium', source_unit: 'mmol/L', range_min: 135, range_max: 145, abnormal_flag: 'H', review_status: 'pending_review' }), recent: [{ result_id: 2, at: '2026-05-19 11:30:00', value: 150 }] },
+        { key: 'glucose', name: 'Glucose', unit: 'mg/dL', panels: ['bmp'], count: 2, latest: point(1, '2026-05-19 08:00:00', 90), recent: [{ result_id: 3, at: '2025-04-01 08:00:00', value: 130 }, { result_id: 1, at: '2026-05-19 08:00:00', value: 90 }], previous: { at: '2025-04-01 08:00:00', value: 130 } },
+        { key: 'sodium', name: 'Sodium', unit: 'mmol/L', panels: ['bmp'], count: 1, latest: point(2, '2026-05-19 11:30:00', 150, { source_name: 'Sodium', source_unit: 'mmol/L', range_min: 135, range_max: 145, abnormal_flag: 'H', review_status: 'pending_review' }), recent: [{ result_id: 2, at: '2026-05-19 11:30:00', value: 150 }], previous: null },
       ],
       unmatched: [],
       panels: [],
@@ -248,6 +249,34 @@ describe('LabsPage', () => {
       expect(screen.getAllByRole('table').flatMap((table) => within(table).getAllByRole('row').slice(1))).toHaveLength(2)
       fireEvent.click(screen.getByRole('radio', { name: 'Latest' }))
       expect(window.location.search).toBe('')
+    })
+
+    it('puts the view back in the address when a result beside the list closes', async () => {
+      serve()
+      window.history.replaceState(null, '', '/phr/patient/42/labs?view=every')
+      const { rerender } = render(<LabsPage patientId={42} />)
+      await screen.findByRole('radio', { name: 'Every result' })
+      window.history.replaceState(null, '', '/phr/patient/42/labs/lab-panel-detail/1')
+      rerender(<LabsPage patientId={42} openRecord={{ module: 'lab-panel-detail', id: '1' }} />)
+      expect(window.location.search).toBe('')
+
+      window.history.replaceState(null, '', '/phr/patient/42/labs')
+      rerender(<LabsPage patientId={42} />)
+      expect(screen.getByRole('radio', { name: 'Every result' })).toBeChecked()
+      expect(window.location.search).toBe('?view=every')
+    })
+
+    it('keeps the newest answer when an older request answers after it', async () => {
+      const answers: ((value: unknown) => void)[] = []
+      serve(() => new Promise((resolve) => { answers.push(resolve) }))
+      render(<LabsPage patientId={42} />)
+      await waitFor(() => expect(answers).toHaveLength(1))
+      act(() => recordChanged({ resource: 'lab-results', patientId: 42, recordId: 1, origin: 'detail' }))
+      await waitFor(() => expect(answers).toHaveLength(2))
+
+      await act(async () => { answers[1]!(tests) })
+      await act(async () => { answers[0]!({ ...tests, tests: tests.tests.slice(0, 1) }) })
+      expect(screen.getByText('3 results · 2 tests, 1 out of range at the latest result')).toBeInTheDocument()
     })
 
     it('shows every result, and says why, when the latest ones cannot be loaded', async () => {

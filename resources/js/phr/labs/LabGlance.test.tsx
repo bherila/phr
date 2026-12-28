@@ -22,3 +22,9 @@ it('draws only what can be drawn', () => {
   expect(container.querySelector('polyline')?.getAttribute('points')).not.toMatch(/NaN|Infinity/)
   expect(container.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
 })
+
+it('places a date without a time in the same clock as one with a time', () => {
+  const { container } = render(<Sparkline points={[{ at: '2026-01-01 22:00:00', value: 1 }, { at: '2026-01-01 23:00:00', value: 2 }, { at: '2026-01-02', value: 3 }]} />)
+  const across = container.querySelector('polyline')!.getAttribute('points')!.split(' ').map((point) => Number(point.split(',')[0]))
+  expect(across).toEqual([5, 80, 155])
+})

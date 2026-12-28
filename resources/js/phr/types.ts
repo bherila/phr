@@ -292,6 +292,8 @@ const PhrLabTestCountSchema = z.object({
   latest: PhrLabTrendPointSchema,
   /** The newest measurements, oldest first. */
   recent: z.array(z.object({ result_id: z.number(), at: nullableString, value: z.number().nullable() })).optional(),
+  /** The measurement the latest one moved from: null after a bound, or when the latest is no measurement. */
+  previous: z.object({ at: nullableString, value: z.number() }).nullable().optional(),
 })
 
 export const PhrLabTestsResponseSchema = z.object({

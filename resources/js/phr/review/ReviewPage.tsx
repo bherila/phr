@@ -675,7 +675,7 @@ export default function ReviewPage({ patientId }: PhrListPageProps): ReactElemen
             </AlertDialogTitle>
             <AlertDialogDescription>
               {confirming?.decision === 'approve'
-                ? 'They become part of this patient’s record as shown. Anything that changed since this page loaded is left for you to look at again.'
+                ? 'They become part of this patient’s record as shown. Any of them that changed since this page loaded is left for you to look at again.'
                 : 'Rejected records stay out of the record. A rejected medication or fill is listed at the end of this page; any other is on its section’s page.'}
             </AlertDialogDescription>
           </AlertDialogHeader>

@@ -35,7 +35,7 @@ final class PhrLabTrends
     /**
      * Every test the patient has a result for: the catalog's tests with their latest reading,
      * in catalog order, then the names it does not know. With `$recent`, each also has its newest
-     * measurements (never a bound or a word), oldest first.
+     * measurements (never a bound or a word), oldest first, and the one to set beside the latest.
      *
      * @return array{tests: list<array<string, mixed>>, unmatched: list<array<string, mixed>>, panels: list<array<string, mixed>>}
      */
@@ -357,7 +357,7 @@ final class PhrLabTrends
     /**
      * @param  non-empty-list<LabReading>  $readings  oldest first
      * @param  int  $recent  how many of the newest measurements to add, for a small trend
-     * @return array{count: int, latest: array<string, mixed>, recent?: list<array{result_id: int, at: string|null, value: float|null}>}
+     * @return array{count: int, latest: array<string, mixed>, recent?: list<array{result_id: int, at: string|null, value: float|null}>, previous?: array{at: string|null, value: float|null}|null}
      */
     private function counted(array $readings, int $recent): array
     {
@@ -373,10 +373,37 @@ final class PhrLabTrends
             static fn (LabReading $reading): bool => $reading->at !== null && $reading->isMeasured(),
         ));
 
-        return [...$counted, 'recent' => array_map(
-            static fn (LabReading $reading): array => ['result_id' => $reading->result->id, 'at' => $reading->at?->toDateTimeString(), 'value' => $reading->value],
-            array_slice($measured, -$recent),
-        )];
+        $before = self::before($latest, $readings);
+
+        return [
+            ...$counted,
+            'recent' => array_map(
+                static fn (LabReading $reading): array => ['result_id' => $reading->result->id, 'at' => $reading->at?->toDateTimeString(), 'value' => $reading->value],
+                array_slice($measured, -$recent),
+            ),
+            'previous' => $before === null ? null : ['at' => $before->at?->toDateTimeString(), 'value' => $before->value],
+        ];
+    }
+
+    /**
+     * The measurement a test's latest one moved from, by the rule of withPrevious(): the last
+     * reading of an earlier moment, and none where that is a bound. The small trend cannot say
+     * it: it leaves bounds out, and holds every value of one moment.
+     *
+     * @param  non-empty-list<LabReading>  $readings  oldest first
+     */
+    private static function before(LabReading $latest, array $readings): ?LabReading
+    {
+        if ($latest->at === null || ! $latest->isMeasured()) {
+            return null;
+        }
+        foreach (array_reverse($readings) as $reading) {
+            if ($reading->at !== null && $reading->at->lessThan($latest->at) && ($reading->value !== null || $reading->comparator !== null)) {
+                return $reading->isMeasured() ? $reading : null;
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -184,7 +184,7 @@ export function LabReportCard({ report, failures, disabled, isChecked, onToggle,
       {out.length > 0 && <div className="border-t border-border">{table('out of range', out)}</div>}
       {looked.length > 0 && <div className="border-t border-border">{table('to look at', looked)}</div>}
       {folded('in', 'in range', rest.filter((item) => item.standing.state === 'in'))}
-      {folded('unknown', 'with no range given', rest.filter((item) => item.standing.state === 'unknown'))}
+      {folded('unknown', 'not compared with a range', rest.filter((item) => item.standing.state === 'unknown'))}
     </article>
   )
 }

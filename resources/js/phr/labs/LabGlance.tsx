@@ -50,6 +50,12 @@ export function RangeBar({ value, min, max, out, className }: { value: number | 
   )
 }
 
+/** When a point was measured, as local time. A date alone is the start of its day here too, not of the day in UTC. */
+function localTime(at: string | null): number {
+  const text = (at ?? '').replace(' ', 'T')
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(text) ? `${text}T00:00:00` : text).getTime()
+}
+
 const WIDTH = 160
 const HEIGHT = 40
 const INSET = 5
@@ -57,7 +63,7 @@ const INSET = 5
 /** The last few measurements as a line. It links to nothing itself: what it sits in opens the full chart. */
 export function Sparkline({ points, min = null, max = null, className }: { points: { at: string | null, value: number | null }[], min?: number | null, max?: number | null, className?: string }): ReactElement | null {
   const drawn = points
-    .map((point) => ({ time: new Date((point.at ?? '').replace(' ', 'T')).getTime(), value: point.value }))
+    .map((point) => ({ time: localTime(point.at), value: point.value }))
     .filter((point): point is { time: number, value: number } => Number.isFinite(point.time) && point.value !== null)
   if (drawn.length < 2) return null
   const values = drawn.map((point) => point.value)

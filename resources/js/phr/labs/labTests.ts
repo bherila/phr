@@ -3,7 +3,8 @@ import { trendUnit, trendValue } from '@/phr/labs/labTrendFormat'
 import { phrViewUrl } from '@/phr/shell/phrRoutes'
 import type { PhrLabTests, PhrLabTrendPoint } from '@/phr/types'
 
-type RecentPoint = NonNullable<PhrLabTests['tests'][number]['recent']>[number]
+type LabTest = PhrLabTests['tests'][number] | PhrLabTests['unmatched'][number]
+type RecentPoint = NonNullable<LabTest['recent']>[number]
 
 /** One test, whichever labs ran it, by its latest result. */
 export interface LatestLab {
@@ -21,9 +22,7 @@ export interface LatestLab {
   previous: { value: number, at: string | null } | null
 }
 
-function latestLab(trend: string, name: string, unit: string | null, count: number, latest: PhrLabTrendPoint, recent: RecentPoint[]): LatestLab {
-  const last = recent.at(-1)
-  const before = last?.result_id === latest.result_id ? recent.at(-2) : undefined
+function latestLab(trend: string, { name, unit, count, latest, recent = [], previous = null }: LabTest): LatestLab {
   return {
     trend,
     name,
@@ -33,15 +32,15 @@ function latestLab(trend: string, name: string, unit: string | null, count: numb
     count,
     standing: pointStanding(latest),
     recent,
-    previous: before?.value == null ? null : { value: before.value, at: before.at },
+    previous,
   }
 }
 
 /** Every test by its latest result: the tests PHR recognizes, in panel order, then the others. */
 export function latestLabs(data: PhrLabTests): LatestLab[] {
   return [
-    ...data.tests.map((test) => latestLab(test.key, test.name, test.unit, test.count, test.latest, test.recent ?? [])),
-    ...data.unmatched.map((test) => latestLab(String(test.latest.result_id), test.name, test.unit, test.count, test.latest, test.recent ?? [])),
+    ...data.tests.map((test) => latestLab(test.key, test)),
+    ...data.unmatched.map((test) => latestLab(String(test.latest.result_id), test)),
   ]
 }
 
