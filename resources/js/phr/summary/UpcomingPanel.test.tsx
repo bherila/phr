@@ -18,7 +18,9 @@ jest.mock('@/fetchWrapper', () => ({
   },
 }))
 
-function reminder(overrides: Partial<Reminder> = {}): Reminder {
+type Refill = Extract<Reminder, { kind: 'refill' }>
+
+function reminder(overrides: Partial<Refill> = {}): Reminder {
   return {
     key: 'refill-41',
     kind: 'refill',
@@ -67,9 +69,28 @@ describe('UpcomingPanel', () => {
     serve([])
     const { rerender } = render(<UpcomingPanel patientId={7} pendingReview={null} />)
     // What waits for review is not known yet, so it is not said to be nothing.
-    expect(await screen.findByText(/No refills coming up\. A refill shows here 7 days before/)).toBeInTheDocument()
+    expect(await screen.findByText(/No refills or rechecks coming up\. A refill shows here 7 days before/)).toBeInTheDocument()
     rerender(<UpcomingPanel patientId={7} pendingReview={0} />)
     expect(screen.getByText(/Nothing coming up\. A refill shows here 7 days before/)).toBeInTheDocument()
+  })
+
+  it('lists a goal to measure again, linked to the goal, without calling a late one a warning', async () => {
+    const { medication: _medication, fill: _fill, ...shared } = reminder() as Refill
+    serve([{
+      ...shared,
+      key: 'recheck-3-20261127-44',
+      kind: 'recheck',
+      title: 'Recheck LDL cholesterol',
+      due_on: '2026-11-27',
+      due_in_days: -3,
+      status: 'overdue',
+      goal: { id: 3, name: 'LDL cholesterol', measure: 'lab', unit: 'mg/dL', direction: 'under', target_low: null, target_high: 100, target_secondary: null },
+    }])
+    render(<UpcomingPanel patientId={7} />)
+
+    expect(await screen.findByRole('link', { name: 'Recheck LDL cholesterol' })).toHaveAttribute('href', '/phr/patient/7/goals/3')
+    expect(screen.getByText('By 2026-11-27 (3 days ago)')).toHaveAttribute('data-tone', 'neutral')
+    expect(screen.getByText('For your goal, under 100 mg/dL')).toBeInTheDocument()
   })
 
   it('dismisses an item and reloads the list', async () => {

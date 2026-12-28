@@ -109,7 +109,37 @@ final class PhrLabTrends
             throw (new ModelNotFoundException)->setModel(PhrLabResult::class, [$test]);
         }
 
-        $readings = array_values(array_filter($readings, static fn (LabReading $reading): bool => $reading->series === $series));
+        return $this->trendOf($series, array_values(array_filter($readings, static fn (LabReading $reading): bool => $reading->series === $series)), $limit);
+    }
+
+    /**
+     * Several catalog tests' trends, as trend(), from one read of the patient's results.
+     *
+     * @param  list<string>  $tests
+     * @return array<string, array<string, mixed>>
+     */
+    public function trends(PhrPatient $patient, array $tests): array
+    {
+        $series = array_fill_keys($tests, []);
+        foreach ($this->readings($patient) as $reading) {
+            if (isset($series[$reading->series])) {
+                $series[$reading->series][] = $reading;
+            }
+        }
+        $trends = [];
+        foreach ($series as $test => $readings) {
+            $trends[$test] = $this->trendOf((string) $test, $readings, null);
+        }
+
+        return $trends;
+    }
+
+    /**
+     * @param  list<LabReading>  $readings  one series', oldest first
+     * @return array<string, mixed>
+     */
+    private function trendOf(string $series, array $readings, ?int $limit): array
+    {
         $entry = LabAnalyteCatalog::ANALYTES[$series] ?? null;
         $latest = $readings === [] ? null : $readings[array_key_last($readings)]->result;
         $points = [];

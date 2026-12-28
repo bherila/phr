@@ -59,8 +59,8 @@ export function readCatalog(root = ROOT, supplied) {
     requireContract(SCHEMA_IDS.includes(item.schema) && typeof item.role === 'string' && ID.test(item.role)
       && typeof item.state === 'string' && ID.test(item.state) && [200, 201, 202].includes(item.status), 'catalog_invalid')
   }
-  requireContract(Array.isArray(catalog.inventory_keys) && catalog.inventory_keys.length === 24
-    && new Set(catalog.inventory_keys).size === 24 && catalog.inventory_keys.every(key => typeof key === 'string' && /^[a-z_]+$/.test(key)), 'catalog_invalid')
+  requireContract(Array.isArray(catalog.inventory_keys) && catalog.inventory_keys.length === 25
+    && new Set(catalog.inventory_keys).size === 25 && catalog.inventory_keys.every(key => typeof key === 'string' && /^[a-z_]+$/.test(key)), 'catalog_invalid')
   requireContract(Array.isArray(catalog.checks) && catalog.checks.length > 0 && new Set(catalog.checks).size === catalog.checks.length
     && catalog.checks.every(check => typeof check === 'string' && ID.test(check)), 'catalog_invalid')
   requireContract(Array.isArray(catalog.http_assertions) && catalog.http_assertions.length > 0 && catalog.http_assertions.length <= 200, 'assertions_empty')

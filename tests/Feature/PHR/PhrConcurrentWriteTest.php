@@ -4,6 +4,7 @@ namespace Tests\Feature\PHR;
 
 use App\Models\PhrAllergy;
 use App\Models\PhrDocument;
+use App\Models\PhrGoal;
 use App\Models\PhrHealthLog;
 use App\Models\PhrHealthLogEntry;
 use App\Models\PhrLabResult;
@@ -355,6 +356,69 @@ final class PhrConcurrentWriteTest extends TestCase
 
         $this->patchJson("{$url}/lab-results/loinc-code", ['loinc_code' => '2951-2', 'series' => $seen, 'result_ids' => [$first->id, $second->id]])->assertConflict();
         $this->assertSame([null, null], [$first->refresh()->loinc_code, $second->refresh()->loinc_code]);
+    }
+
+    public function test_a_second_goal_for_a_measurement_is_refused_once_another_request_set_one(): void
+    {
+        // Set by another request after this one read the patient and before it holds the patient.
+        $this->afterFirstRead(PhrPatient::class, $this->patient->id, fn () => $this->weightGoal());
+
+        $this->actingAs($this->owner)->postJson("/api/phr/patients/{$this->patient->id}/goals", [
+            'measure' => 'weight', 'unit' => 'lb', 'direction' => 'under', 'target_high' => 150, 'set_on' => now()->toDateString(),
+        ])->assertUnprocessable()->assertJsonValidationErrorFor('measure');
+
+        $this->assertSame(['160.000000'], PhrGoal::query()->pluck('target_high')->all());
+    }
+
+    public function test_a_goal_edit_applies_to_the_goal_as_it_now_stands_and_not_to_a_deleted_one(): void
+    {
+        $goal = $this->weightGoal();
+        $this->afterFirstRead(PhrGoal::class, $goal->id, static function () use ($goal): void {
+            PhrGoal::query()->whereKey($goal->id)->update(['set_on' => now()->toDateString()]);
+        });
+        // Before the day the goal was read with, but not before the day it has now.
+        $this->actingAs($this->owner)->patchJson($this->goalUrl($goal), ['status' => 'finished', 'finished_on' => now()->subDays(5)->toDateString()])
+            ->assertUnprocessable()->assertJsonValidationErrorFor('finished_on');
+        $this->assertSame(PhrGoal::ACTIVE, $goal->refresh()->status);
+
+        $deleted = $this->weightGoal();
+        $this->afterFirstRead(PhrGoal::class, $deleted->id, static fn () => PhrGoal::query()->whereKey($deleted->id)->delete());
+        $this->actingAs($this->owner)->patchJson($this->goalUrl($deleted), ['plan' => [['text' => 'Synthetic walk']]])->assertNotFound();
+        $this->assertSame(0, DB::table('phr_goal_plan_items')->count());
+    }
+
+    public function test_a_goal_plan_does_not_name_a_medication_deleted_since_it_was_read(): void
+    {
+        $goal = $this->weightGoal();
+        $medication = PhrMedication::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'name' => 'Synthetic Statin', 'status' => 'active']);
+        $this->afterFirstRead(PhrMedication::class, $medication->id, static fn () => PhrMedication::query()->whereKey($medication->id)->update(['deleted_at' => now()]));
+
+        $this->actingAs($this->owner)->patchJson($this->goalUrl($goal), ['plan' => [['medication_id' => $medication->id]]])->assertNotFound();
+        $this->assertSame(0, DB::table('phr_goal_plan_items')->count());
+    }
+
+    public function test_a_goal_plan_does_not_name_a_medication_rejected_since_it_was_read_and_keeps_the_plan_it_had(): void
+    {
+        $goal = $this->weightGoal();
+        $this->actingAs($this->owner)->patchJson($this->goalUrl($goal), ['plan' => [['text' => 'Synthetic walk']]])->assertOk();
+        $medication = PhrMedication::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'name' => 'Synthetic Statin', 'status' => 'active']);
+        $this->afterFirstRead(PhrMedication::class, $medication->id, static fn () => PhrMedication::query()->whereKey($medication->id)->update(['review_status' => PhrReviewStatus::REJECTED]));
+
+        $this->actingAs($this->owner)->patchJson($this->goalUrl($goal), ['plan' => [['medication_id' => $medication->id]]])->assertUnprocessable()->assertJsonValidationErrors('plan');
+        $this->assertSame(['Synthetic walk'], DB::table('phr_goal_plan_items')->pluck('body')->all());
+    }
+
+    private function weightGoal(): PhrGoal
+    {
+        return PhrGoal::query()->create([
+            'patient_id' => $this->patient->id, 'created_by_user_id' => $this->owner->id, 'measure' => PhrGoal::WEIGHT, 'name' => 'Weight', 'unit' => 'lb',
+            'direction' => PhrGoal::UNDER, 'target_high' => 160, 'set_on' => now()->subDays(10)->toDateString(), 'status' => PhrGoal::ACTIVE,
+        ]);
+    }
+
+    private function goalUrl(PhrGoal $goal): string
+    {
+        return "/api/phr/patients/{$this->patient->id}/goals/{$goal->id}";
     }
 
     /**

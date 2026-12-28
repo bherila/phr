@@ -812,6 +812,28 @@ final class PhrDeletedRecordPurgeTest extends TestCase
         $this->assertSame(['statement'], DB::table('phr_medication_fill_evidence')->where('fill_id', $fill)->pluck('source_kind')->all());
     }
 
+    /** A plan's line that was the purged medication goes with it: a backup from before does not bring back an empty one. */
+    public function test_a_goal_plan_line_of_a_purged_medication_is_not_restored(): void
+    {
+        $medication = $this->record('medications', now()->subDays(31));
+        $goal = (int) DB::table('phr_goals')->insertGetId([
+            'patient_id' => $this->patient->id, 'measure' => 'weight', 'name' => 'Weight', 'unit' => 'lb', 'direction' => 'under', 'target_high' => 160,
+            'set_on' => '2026-01-05', 'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        foreach ([['medication_id' => $medication, 'body' => null], ['medication_id' => null, 'body' => 'Synthetic walk']] as $position => $item) {
+            DB::table('phr_goal_plan_items')->insert([...$item, 'patient_id' => $this->patient->id, 'goal_id' => $goal, 'position' => $position, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        $archive = $this->archiveCopy();
+        $this->travel(1)->hours();
+        $this->artisan('phr:deleted-records:purge')->assertSuccessful();
+
+        $attempt = $this->restoreArchive($archive);
+
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_goals']);
+        $this->assertSame(['create' => 0, 'skip' => 1, 'block' => 0], $attempt->plan_counts_json['tables']['phr_goal_plan_items']);
+        $this->assertSame(['Synthetic walk'], DB::table('phr_goal_plan_items')->pluck('body')->all());
+    }
+
     /**
      * A backup taken between two purges that both moved a fill holds the fill as the first
      * purge left it: the restore matches it one step back through the purge's moves, not

@@ -100,7 +100,7 @@ final class PhrDeletedRecordPurger
         'phr_lab_results' => [['phr_office_visit_lab_results', 'lab_result_id'], ['phr_ehi_record_links', 'lab_result_id']],
         'phr_patient_vitals' => [['phr_office_visit_vitals', 'vital_id']],
         'phr_procedures' => [['phr_office_visit_procedures', 'procedure_id'], ['phr_procedure_eobs', 'procedure_id']],
-        'phr_medications' => [['phr_office_visit_medications', 'medication_id']],
+        'phr_medications' => [['phr_office_visit_medications', 'medication_id'], ['phr_goal_plan_items', 'medication_id']],
         'phr_immunizations' => [['phr_ehi_record_links', 'immunization_id']],
     ];
 
@@ -119,12 +119,13 @@ final class PhrDeletedRecordPurger
     /**
      * Rows deleteDependents() removes through an optional relationship, beyond DEPENDENTS: a
      * fill's evidence that it was read from the purged document (and no claim line), or from
-     * a line of the purged claim. A native restore leaves such a row out once it is gone.
+     * a line of the purged claim; a goal plan's line that is the purged medication. A native restore leaves such a row out once it is gone.
      *
      * @var array<string, list<string>>
      */
     public const array REMOVED_WITH = [
         'phr_medication_fill_evidence' => ['document_id', 'eob_line_id'],
+        'phr_goal_plan_items' => ['medication_id'],
     ];
 
     /**

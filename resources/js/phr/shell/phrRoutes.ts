@@ -24,6 +24,7 @@ export type PhrSection = 'patients' | 'data-hub' | 'imports' | 'config'
 export type PhrPageId =
   | 'review'
   | 'summary'
+  | 'goals'
   | 'health-log'
   | 'labs'
   | 'vitals'
@@ -40,6 +41,7 @@ export type PhrPageId =
   | 'history'
 
 export type PhrDetailId =
+  | 'goal-detail'
   | 'lab-panel-detail'
   | 'lab-trend'
   | 'lab-panel-history'
@@ -82,6 +84,7 @@ export interface PhrNavTarget {
 export const PHR_PAGE_IDS: readonly PhrPageId[] = [
   'review',
   'summary',
+  'goals',
   'health-log',
   'labs',
   'vitals',
@@ -125,6 +128,7 @@ interface DetailRoute {
 }
 
 export const PHR_DETAIL_ROUTES: Record<PhrDetailId, DetailRoute> = {
+  'goal-detail': { home: 'goals', presentation: 'page' },
   'lab-panel-detail': { home: 'labs', presentation: 'panel' },
   'lab-trend': { home: 'labs', presentation: 'page' },
   'lab-panel-history': { home: 'labs', presentation: 'page' },

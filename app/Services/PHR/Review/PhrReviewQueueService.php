@@ -16,6 +16,7 @@ use App\Models\PhrEhiSource;
 use App\Models\PhrEhiUpload;
 use App\Models\PhrEob;
 use App\Models\PhrEpisode;
+use App\Models\PhrGoal;
 use App\Models\PhrHealthLog;
 use App\Models\PhrImmunization;
 use App\Models\PhrLabResult;
@@ -127,6 +128,11 @@ final readonly class PhrReviewQueueService
         $total = $aiResults + $claimsToMatch;
         foreach ($sections as $counts) {
             $total += $counts['pending'];
+        }
+        // Not records and never reviewed: the sidebar shows how many are in progress.
+        $goals = PhrGoal::query()->where('patient_id', $patient->id)->where('status', '!=', PhrGoal::FINISHED)->count();
+        if ($goals > 0) {
+            $sections['goals'] = ['pending' => 0, 'records' => $goals];
         }
 
         return ['total' => $total, 'sections' => $sections, 'ai_results' => $aiResults, 'claims_to_match' => $claimsToMatch];

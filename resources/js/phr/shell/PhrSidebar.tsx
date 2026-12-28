@@ -111,7 +111,7 @@ function SidebarItem({ patientId, page, current, rail, summary }: { patientId: n
   const { count, pending } = sidebarAmounts(page, summary)
   const described = page === 'review'
     ? (count !== null ? `${count} waiting for review` : '')
-    : [count !== null ? `${count} ${count === 1 ? 'record' : 'records'}` : null, pending > 0 ? `${pending} waiting for review` : null].filter(Boolean).join(', ')
+    : [count !== null ? `${count} ${page === 'goals' ? 'in progress' : count === 1 ? 'record' : 'records'}` : null, pending > 0 ? `${pending} waiting for review` : null].filter(Boolean).join(', ')
   const label = meta.navLabel ?? meta.label
   const name = described === '' ? label : `${label}, ${described}`
   const link = (

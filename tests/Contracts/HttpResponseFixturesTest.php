@@ -41,7 +41,7 @@ final class HttpResponseFixturesTest extends TestCase
         $actualKeys = array_keys($counts);
         sort($expectedKeys);
         sort($actualKeys);
-        HttpContractFixtures::require($actualKeys === $expectedKeys && count($counts) === 24
+        HttpContractFixtures::require($actualKeys === $expectedKeys && count($counts) === 25
             && array_filter($counts, static fn ($count): bool => $count !== 0) === [], 'inventory-owned-empty', 'category_keys');
 
         $owner = $this->createUser();

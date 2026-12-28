@@ -48,9 +48,11 @@ final class PhrPreloadTest extends TestCase
         $lists = ["{$p}/office-visits", "{$p}/procedures", "{$p}/immunizations", "{$p}/ehi/pending"];
         $summary = "{$p}/review/summary";
         $expected = [
-            '' => $overview = [$p, "{$p}/allergies", "{$p}/conditions", "{$p}/lab-trends", "{$p}/vitals", "{$p}/medications", "{$p}/office-visits", "{$p}/dicom/studies", "{$p}/reminders"],
+            '' => $overview = [$p, "{$p}/allergies", "{$p}/conditions", "{$p}/lab-trends", "{$p}/vitals", "{$p}/medications", "{$p}/office-visits", "{$p}/dicom/studies", "{$p}/reminders", "{$p}/goals"],
             '/summary' => $overview,
             '/review' => ["{$p}/review"],
+            '/goals' => ["{$p}/goals"],
+            "/goals/{$this->ids['goal']}" => ["{$p}/goals/{$this->ids['goal']}"],
             // The first log's entries follow from the preloaded list, so they come last.
             '/health-log' => ["{$p}/health-logs", $summary, "{$p}/health-logs/{$this->ids['log']}/entries"],
             '/labs' => ["{$p}/lab-results", "{$p}/lab-trends", "{$p}/ehi/pending"],
@@ -120,7 +122,7 @@ final class PhrPreloadTest extends TestCase
 
         foreach ([$manager, $viewer] as $actor) {
             $summary = $this->preload($this->actingAs($actor)->get("/phr/patient/{$this->patient->id}")->assertOk());
-            $this->assertSame([$p, "{$p}/allergies", "{$p}/conditions", "{$p}/lab-trends", "{$p}/vitals", "{$p}/medications", "{$p}/office-visits", "{$p}/dicom/studies", "{$p}/reminders", "{$p}/review/summary"], array_keys($summary));
+            $this->assertSame([$p, "{$p}/allergies", "{$p}/conditions", "{$p}/lab-trends", "{$p}/vitals", "{$p}/medications", "{$p}/office-visits", "{$p}/dicom/studies", "{$p}/reminders", "{$p}/goals", "{$p}/review/summary"], array_keys($summary));
             $this->assertPreloadIsTheApiResponse($actor, $summary);
             $this->assertSame($actor === $manager, $summary[$p]->patient->can_manage);
             $this->assertSame($actor === $manager, $summary["{$p}/review/summary"]->can_manage);
@@ -270,6 +272,9 @@ final class PhrPreloadTest extends TestCase
         $this->ids['allergy'] = (int) $this->postJson("{$p}/allergies", ['substance' => 'Synthetic allergen'])->assertCreated()->json('allergy.id');
         $this->ids['log'] = (int) $this->postJson("{$p}/health-logs", ['name' => 'Synthetic journal', 'kind' => 'symptom'])->assertCreated()->json('health_log.id');
         $this->postJson("{$p}/health-logs/{$this->ids['log']}/entries", ['occurred_at' => '2026-07-13 08:30:00', 'title' => 'Synthetic entry'])->assertCreated();
+
+        $this->ids['goal'] = (int) $this->postJson("{$p}/goals", ['measure' => 'weight', 'unit' => 'lb', 'direction' => 'under', 'target_high' => 160, 'set_on' => '2026-01-05'])
+            ->assertCreated()->json('goal.id');
 
         $bytes = 'Synthetic document body';
         Storage::disk(PhrDocument::STORAGE_DISK)->put('synthetic/note.txt', $bytes);

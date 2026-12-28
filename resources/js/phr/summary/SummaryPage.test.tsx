@@ -2,6 +2,7 @@ import '@testing-library/jest-dom'
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
+import { goal } from '@/phr/goals/testGoals'
 import { PhrPatientsProvider } from '@/phr/patients/usePhrPatients'
 import type { PhrPatient } from '@/phr/types'
 
@@ -40,6 +41,7 @@ const EMPTY: Record<string, unknown> = {
   '/medications': { medications: [], can_manage: true },
   '/office-visits': { office_visits: [], can_manage: true },
   '/dicom/studies': { studies: [], can_manage: true },
+  '/goals': { goals: [], can_manage: true },
   '/reminders': { reminders: [], hidden_count: 0, as_of: '2026-11-30', refill_lead_days: 7, can_manage: true },
 }
 
@@ -175,6 +177,21 @@ describe('SummaryPage overview', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Generate' }))
     expect(await dialog.findByRole('link', { name: 'Download' })).toHaveAttribute('href', '/download/5')
     expect(mockPost).toHaveBeenCalledWith('/api/phr/patients/7/exports', { formats: ['fhir', 'pdf'] })
+  })
+
+  it('shows goals in progress, and nothing where there are none', async () => {
+    serve(patient(), { '/goals': { goals: [goal(), goal({ id: 9, name: 'Synthetic finished', status: 'finished', finished_on: '2026-07-18', progress: { state: 'finished' } })], can_manage: true } })
+    const { unmount } = render(<SummaryPage patientId={7} />)
+    expect(await screen.findByText('8 to go')).toBeInTheDocument()
+    expect(region('Goals').getByRole('link', { name: /Weight/ })).toHaveAttribute('href', '/phr/patient/7/goals/5')
+    expect(region('Goals').getByRole('link', { name: 'All goals' })).toHaveAttribute('href', '/phr/patient/7/goals')
+    expect(region('Goals').getAllByRole('listitem')).toHaveLength(1)
+    unmount()
+
+    serve(patient())
+    render(<SummaryPage patientId={7} />)
+    await screen.findByText(/coming up/)
+    expect(screen.queryByRole('region', { name: 'Goals' })).toBeNull()
   })
 
   it('makes only the requests the server preloads', async () => {

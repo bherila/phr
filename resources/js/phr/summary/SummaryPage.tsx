@@ -8,6 +8,8 @@ import { formatDate } from '@/lib/dateFormat'
 import { displayUnits } from '@/lib/measureUnits'
 import { ReviewDot } from '@/phr/clinical/ReviewDot'
 import { labelize } from '@/phr/clinical/ui'
+import { GoalsResponseSchema } from '@/phr/goals/goals'
+import { GoalsSection } from '@/phr/goals/GoalsSection'
 import { Sparkline } from '@/phr/labs/LabGlance'
 import { latestLabs, outOfRange } from '@/phr/labs/labTests'
 import { LabCard, NumberCard } from '@/phr/labs/NumberCard'
@@ -134,6 +136,7 @@ export default function SummaryPage({ patientId }: { patientId: number }) {
   const medications = useSection(`${api}/medications`, PhrMedicationsResponseSchema)
   const visits = useSection(`${api}/office-visits`, PhrOfficeVisitsResponseSchema)
   const studies = useSection(`${api}/dicom/studies`, PhrDicomStudiesResponseSchema)
+  const goals = useSection(`${api}/goals`, GoalsResponseSchema)
   const [saved, setSaved] = useState<PhrPatient | null>(null)
   const [profileOpen, setProfileOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -235,6 +238,8 @@ export default function SummaryPage({ patientId }: { patientId: number }) {
         </div>
 
         <UpcomingPanel patientId={patientId} pendingReview={review?.total ?? null} />
+
+        <GoalsSection patientId={patientId} goals={goals} />
 
         <section aria-labelledby="summary-numbers">
           <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">

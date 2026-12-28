@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\UserAiExecutionModeController;
 use App\Http\Controllers\PHR\AllergyController;
 use App\Http\Controllers\PHR\ConditionController;
 use App\Http\Controllers\PHR\DICOM\DicomStudyController;
+use App\Http\Controllers\PHR\GoalController;
 use App\Http\Controllers\PHR\HealthLogController;
 use App\Http\Controllers\PHR\HealthLogEntryController;
 use App\Http\Controllers\PHR\ImmunizationController;
@@ -99,6 +100,8 @@ final class PhrPreloadBuilder
         ImmunizationController::class.'@show',
         AllergyController::class.'@index',
         AllergyController::class.'@show',
+        GoalController::class.'@index',
+        GoalController::class.'@show',
         HealthLogController::class.'@index',
         HealthLogEntryController::class.'@index',
         PhrDocumentController::class.'@index',

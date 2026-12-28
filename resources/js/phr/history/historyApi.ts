@@ -164,6 +164,7 @@ const TYPE_LABELS: Record<string, [string, string]> = {
   documents: ['Document', 'Documents'],
   eobs: ['EOB', 'EOBs'],
   episodes: ['Episode', 'Episodes'],
+  goals: ['Goal', 'Goals'],
   'health-log-entries': ['Health log entry', 'Health log entries'],
   'health-logs': ['Health log', 'Health logs'],
   immunizations: ['Immunization', 'Immunizations'],
@@ -214,6 +215,7 @@ export function recordUrl(patientId: number, type: string, recordId: number | nu
   if (recordId === null) return null
   switch (type) {
     case 'allergies': return patientPageUrl(patientId, 'allergies', recordId)
+    case 'goals': return patientPageUrl(patientId, 'goals', recordId)
     case 'conditions': return patientPageUrl(patientId, 'conditions', recordId)
     case 'immunizations': return patientPageUrl(patientId, 'immunizations', recordId)
     case 'procedures': return patientPageUrl(patientId, 'procedures', recordId)

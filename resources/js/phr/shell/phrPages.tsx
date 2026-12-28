@@ -13,6 +13,7 @@ import {
   Scissors,
   Shield,
   Syringe,
+  Target,
   TextAlignStart,
   TriangleAlert,
 } from 'lucide-react'
@@ -82,6 +83,7 @@ export interface PhrDetailMeta {
 export const PHR_PAGES: Record<PhrPageId, PhrPageMeta> = {
   review: { label: 'Review', icon: ClipboardCheck, keywords: ['review', 'pending', 'approve', 'proposed', 'waiting'], component: lazy(() => import('@/phr/review/ReviewPage')) },
   summary: { label: 'Summary', icon: TextAlignStart, keywords: ['summary', 'overview', 'health'], component: lazy(() => import('@/phr/summary/SummaryPage')) },
+  goals: { label: 'Goals', icon: Target, keywords: ['goals', 'targets', 'weight loss', 'track', 'progress'], component: lazy(() => import('@/phr/goals/GoalsPage')) },
   'health-log': { label: 'Health Log', icon: Activity, keywords: ['health log', 'journal', 'meal', 'snack', 'symptom', 'congestion'], component: lazy(() => import('@/phr/health-log/HealthLogPage')) },
   labs: { label: 'Labs', icon: FlaskConical, keywords: ['labs', 'laboratory', 'results', 'bloodwork'], component: lazy(() => import('@/phr/labs/LabsPage')) },
   vitals: { label: 'Vitals', icon: HeartPulse, keywords: ['vitals', 'blood pressure', 'weight', 'height'], component: lazy(() => import('@/phr/vitals/VitalsPage')) },
@@ -99,6 +101,7 @@ export const PHR_PAGES: Record<PhrPageId, PhrPageMeta> = {
 }
 
 export const PHR_DETAILS: Record<PhrDetailId, PhrDetailMeta> = {
+  'goal-detail': { label: 'Goal', component: lazy(() => import('@/phr/goals/GoalDetail')) },
   'lab-panel-detail': { label: 'Lab Panel', component: lazy(() => import('@/phr/labs/LabPanelDetail')) },
   'lab-trend': { label: 'Trend', component: lazy(() => import('@/phr/labs/LabTrend')) },
   'lab-panel-history': { label: 'Panel', component: lazy(() => import('@/phr/labs/LabPanelHistory')) },
@@ -123,7 +126,7 @@ export const PHR_DETAILS: Record<PhrDetailId, PhrDetailMeta> = {
  * under its `sectionPage`.
  */
 export const PHR_NAV_GROUPS: PhrPageId[][] = [
-  ['review', 'summary', 'health-log'],
+  ['review', 'summary', 'goals', 'health-log'],
   ['labs', 'vitals', 'office-visits', 'medication-fills', 'conditions', 'procedures', 'immunizations', 'allergies'],
   ['documents', 'imaging'],
   ['access', 'history'],

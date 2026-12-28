@@ -1,16 +1,16 @@
 import { z } from 'zod'
 
 import { fetchWrapper } from '@/fetchWrapper'
+import { GoalSchema } from '@/phr/goals/goals'
 
 /**
  * The Upcoming items of a patient (#491), computed by the server from the record on every read:
- * today a refill, when an active medication's most recent fill states a days' supply. A person
- * who can edit the patient snoozes an item until a date or dismisses it; that is kept per
+ * a refill, when an active medication's most recent fill states a days' supply, and a recheck,
+ * when a goal in progress asked to be measured again. A person who can edit the patient snoozes an item until a date or dismisses it; that is kept per
  * patient and never changes the record.
  */
-export const ReminderSchema = z.object({
+const sharedFields = {
   key: z.string(),
-  kind: z.literal('refill'),
   title: z.string(),
   due_on: z.string(),
   remind_on: z.string(),
@@ -18,9 +18,22 @@ export const ReminderSchema = z.object({
   status: z.enum(['upcoming', 'due', 'overdue']),
   state: z.enum(['open', 'snoozed', 'dismissed']),
   snoozed_until: z.string().nullable(),
+}
+
+const RefillSchema = z.object({
+  ...sharedFields,
+  kind: z.literal('refill'),
   medication: z.object({ id: z.number(), name: z.string() }),
   fill: z.object({ id: z.number(), filled_on: z.string(), days_supply: z.number(), pharmacy_name: z.string().nullable() }),
 })
+
+const RecheckSchema = z.object({
+  ...sharedFields,
+  kind: z.literal('recheck'),
+  goal: GoalSchema.pick({ id: true, name: true, measure: true, unit: true, direction: true, target_low: true, target_high: true, target_secondary: true }),
+})
+
+export const ReminderSchema = z.discriminatedUnion('kind', [RefillSchema, RecheckSchema])
 export type Reminder = z.infer<typeof ReminderSchema>
 
 const RemindersResponseSchema = z.object({

@@ -240,8 +240,9 @@ class PhrReviewQueueTest extends TestCase
         // fixed read, and medication transitions (#414) one more clinical section. The access
         // history (#492) reads once whether anyone else can open the patient. Pending lab results
         // add one read of the patient's results, for the measurement before each.
-        self::assertLessThanOrEqual(32, $many);
-        self::assertLessThanOrEqual(9, $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient).'/summary')->assertOk()));
+        // The goals in progress, for the sidebar, are one count.
+        self::assertLessThanOrEqual(33, $many);
+        self::assertLessThanOrEqual(10, $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient).'/summary')->assertOk()));
     }
 
     public function test_the_patient_overview_counts_every_readable_patient_and_lists_what_needs_attention(): void
