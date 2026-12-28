@@ -19,7 +19,6 @@ use App\Http\Controllers\PHR\PatientController;
 use App\Http\Controllers\PHR\PhrDataHubController;
 use App\Http\Controllers\PHR\PhrDocumentController;
 use App\Http\Controllers\PHR\PhrEhiImportController;
-use App\Http\Controllers\PHR\PhrExportController;
 use App\Http\Controllers\PHR\PhrNativeRestoreController;
 use App\Http\Controllers\PHR\PhrPatientDeletionController;
 use App\Http\Controllers\PHR\PhrReviewController;
@@ -107,7 +106,6 @@ final class PhrPreloadBuilder
         DicomStudyController::class.'@index',
         DicomStudyController::class.'@show',
         DicomStudyController::class.'@viewerJson',
-        PhrExportController::class.'@index',
         ReminderController::class.'@index',
         PhrDataHubController::class.'@index',
         PhrPatientDeletionController::class.'@index',

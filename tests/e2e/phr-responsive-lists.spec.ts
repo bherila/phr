@@ -25,7 +25,7 @@ const scenarios = [
     data: { substance: longName, clinical_status: 'active', criticality: 'high', severity: 'severe', reaction: `Synthetic ${'LongReaction'.repeat(12)}` } },
   { section: 'immunizations', table: 'Immunizations', name: longName, wideOnly: 'Facility', edit: true,
     data: { vaccine_name: longName, administered_on: '2026-03-14', dose_number: 1, facility_name: `Synthetic ${'LongFacility'.repeat(12)}` } },
-  { section: 'labs', endpoint: 'lab-results', table: 'Other', name: longLabName, wideOnly: 'Range', edit: false,
+  { section: 'labs', query: '?view=every', endpoint: 'lab-results', table: 'Other', name: longLabName, wideOnly: 'Range', edit: false,
     data: { test_name: 'Synthetic layout panel', analyte: longLabName, value: 'NotDetected'.repeat(18), reference_range_text: 'Synthetic range', result_datetime: '2026-03-14 08:00:00' } },
   { section: 'vitals', table: 'Vitals', name: 'Blood Pressure', wideOnly: 'Body Site', edit: false,
     data: { vital_name: 'Blood Pressure', vital_date: '2026-03-14', vital_value: '120/80', value_numeric: 120, value_numeric_secondary: 80, unit: 'mmHg', secondary_unit: 'mmHg', body_site: `Synthetic ${'LongSite'.repeat(10)}` } },
@@ -39,7 +39,7 @@ for (const scenario of scenarios) {
     const patient = created.patient as { id: number }
     const endpoint = 'endpoint' in scenario ? scenario.endpoint : scenario.section
     await post(page, `/api/phr/patients/${patient.id}/${endpoint}`, scenario.data)
-    const url = `/phr/patient/${patient.id}/${scenario.section}`
+    const url = `/phr/patient/${patient.id}/${scenario.section}${'query' in scenario ? scenario.query : ''}`
     await page.goto(url)
 
     const table = page.getByRole('table', { name: scenario.table, exact: true })

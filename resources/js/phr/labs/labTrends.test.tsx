@@ -148,11 +148,13 @@ it('opens trends and panels from the Labs page, and one panel from two labs is o
   })
   const onDrill = jest.fn()
   render(<LabsPage patientId={42} onDrill={onDrill} />)
-  expect(await screen.findByRole('region', { name: 'Complete blood count lab results' })).toHaveTextContent('2 results')
   fireEvent.click(await screen.findByRole('button', { name: 'BMP' }))
   expect(onDrill).toHaveBeenLastCalledWith({ id: 'lab-panel-history', instance: 'bmp' })
-  const picker = screen.getByRole('combobox', { name: 'See one test over time' })
-  expect(within(picker).getAllByRole('option').map((option) => option.textContent)).toEqual(['One test…', 'Glucose: 99.09 mg/dL (2)', 'Zinc: 80 µg/dL (1)'])
-  fireEvent.change(picker, { target: { value: '7' } })
+  // Each test once, by its latest result: one out of range is a card, the other a row.
+  expect(screen.getByRole('link', { name: /^Glucose/ })).toHaveAttribute('href', '/phr/patient/42/labs/trend/glucose')
+  fireEvent.click(screen.getByText('Zinc'))
   expect(onDrill).toHaveBeenLastCalledWith({ id: 'lab-trend', instance: '7' })
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Every result' }))
+  expect(screen.getByRole('region', { name: 'Complete blood count lab results' })).toHaveTextContent('2 results')
 })

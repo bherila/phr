@@ -18,6 +18,9 @@ final class LabTrendController extends Controller
     /** Draws a panel's grid shows; the API has the rest. */
     private const int DRAWS = 50;
 
+    /** The newest measurements of each test, for the list's small trends. */
+    private const int RECENT = 8;
+
     public function __construct(
         private PhrPatientAccessService $accessService,
         private PhrLabTrends $trends,
@@ -25,7 +28,7 @@ final class LabTrendController extends Controller
 
     public function index(Request $request, int $patient): JsonResponse
     {
-        return response()->json($this->trends->summary($this->patient($request, $patient)));
+        return response()->json($this->trends->summary($this->patient($request, $patient), self::RECENT));
     }
 
     public function show(Request $request, int $patient, string $test): JsonResponse

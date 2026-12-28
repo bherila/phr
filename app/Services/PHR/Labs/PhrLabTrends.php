@@ -34,11 +34,12 @@ final class PhrLabTrends
 
     /**
      * Every test the patient has a result for: the catalog's tests with their latest reading,
-     * in catalog order, then the names it does not know.
+     * in catalog order, then the names it does not know. With `$recent`, each also has its newest
+     * measurements (never a bound or a word), oldest first, and the one to set beside the latest.
      *
      * @return array{tests: list<array<string, mixed>>, unmatched: list<array<string, mixed>>, panels: list<array<string, mixed>>}
      */
-    public function summary(PhrPatient $patient): array
+    public function summary(PhrPatient $patient, int $recent = 0): array
     {
         $series = [];
         foreach ($this->readings($patient) as $reading) {
@@ -58,7 +59,7 @@ final class PhrLabTrends
                 'name' => $entry['name'],
                 'unit' => $entry['unit'],
                 'panels' => $memberOf,
-                ...$this->counted($series[$key]),
+                ...$this->counted($series[$key], $recent),
             ];
         }
 
@@ -72,7 +73,7 @@ final class PhrLabTrends
                 'name' => $latest->analyte ?? $latest->test_name ?? 'Lab result',
                 'panel' => $latest->test_name,
                 'unit' => $latest->unit,
-                ...$this->counted($readings),
+                ...$this->counted($readings, $recent),
             ];
         }
         usort($unmatched, static fn (array $a, array $b): int => [mb_strtolower($a['name']), $a['latest']['result_id']] <=> [mb_strtolower($b['name']), $b['latest']['result_id']]);
@@ -226,16 +227,56 @@ final class PhrLabTrends
      */
     public function directions(PhrPatient $patient, array $resultIds): array
     {
-        $readings = $this->readings($patient);
+        return array_map(
+            static fn (array $pair): ?string => $pair[1] !== null && $pair[1]->isMeasured() && $pair[0]->isMeasured()
+                ? ['down', 'flat', 'up'][($pair[0]->value <=> $pair[1]->value) + 1]
+                : null,
+            $this->withPrevious($patient, $resultIds),
+        );
+    }
+
+    /**
+     * The measurement before each result, by result id, where both are measurements of one test:
+     * what to set beside a result to say it moved. Results with nothing to compare have no key.
+     *
+     * @param  list<int>  $resultIds
+     * @return array<int, array{at: string|null, value: float|null, current: float|null, unit: string|null}>
+     */
+    public function previous(PhrPatient $patient, array $resultIds): array
+    {
+        $previous = [];
+        foreach ($this->withPrevious($patient, $resultIds) as $id => [$reading, $before]) {
+            if ($before !== null && $before->isMeasured() && $reading->isMeasured()) {
+                $previous[$id] = [
+                    'at' => $before->at?->toDateTimeString(),
+                    'value' => $before->value,
+                    // The result itself in the same unit, which may not be the one its lab wrote.
+                    'current' => $reading->value,
+                    'unit' => LabAnalyteCatalog::ANALYTES[$reading->series]['unit'] ?? $reading->result->unit,
+                ];
+            }
+        }
+
+        return $previous;
+    }
+
+    /**
+     * Each asked-for result that stands, with the reading of its test at the moment before it.
+     *
+     * @param  list<int>  $resultIds
+     * @return array<int, array{0: LabReading, 1: LabReading|null}>
+     */
+    private function withPrevious(PhrPatient $patient, array $resultIds): array
+    {
         $asked = array_fill_keys($resultIds, true);
-        $directions = [];
+        $pairs = [];
         /** @var array<string, LabReading> $previous the latest reading of each series so far */
         $previous = [];
         /** @var array<string, LabReading> $current the reading at the moment being read */
         $current = [];
-        foreach ($readings as $reading) {
+        foreach ($this->readings($patient) as $reading) {
             if (isset($asked[$reading->result->id])) {
-                $directions[$reading->result->id] = null;
+                $pairs[$reading->result->id] = [$reading, null];
             }
             if ($reading->at === null || ($reading->value === null && $reading->comparator === null)) {
                 continue;
@@ -246,13 +287,12 @@ final class PhrLabTrends
                 $previous[$reading->series] = $current[$reading->series];
             }
             $current[$reading->series] = $reading;
-            $before = $previous[$reading->series] ?? null;
-            if ($before !== null && $before->isMeasured() && $reading->isMeasured() && isset($asked[$reading->result->id])) {
-                $directions[$reading->result->id] = ['down', 'flat', 'up'][($reading->value <=> $before->value) + 1];
+            if (isset($asked[$reading->result->id])) {
+                $pairs[$reading->result->id] = [$reading, $previous[$reading->series] ?? null];
             }
         }
 
-        return $directions;
+        return $pairs;
     }
 
     /** @return list<LabReading> oldest first, with undated results before all others */
@@ -316,14 +356,54 @@ final class PhrLabTrends
 
     /**
      * @param  non-empty-list<LabReading>  $readings  oldest first
-     * @return array{count: int, latest: array<string, mixed>}
+     * @param  int  $recent  how many of the newest measurements to add, for a small trend
+     * @return array{count: int, latest: array<string, mixed>, recent?: list<array{result_id: int, at: string|null, value: float|null}>, previous?: array{at: string|null, value: float|null}|null}
      */
-    private function counted(array $readings): array
+    private function counted(array $readings, int $recent): array
     {
         $merged = $this->merged($readings);
         [$latest, $ids] = $merged[array_key_last($merged)];
+        $counted = ['count' => count($merged), 'latest' => $this->point($latest, $ids)];
+        if ($recent === 0) {
+            return $counted;
+        }
 
-        return ['count' => count($merged), 'latest' => $this->point($latest, $ids)];
+        $measured = array_values(array_filter(
+            array_column($merged, 0),
+            static fn (LabReading $reading): bool => $reading->at !== null && $reading->isMeasured(),
+        ));
+
+        $before = self::before($latest, $readings);
+
+        return [
+            ...$counted,
+            'recent' => array_map(
+                static fn (LabReading $reading): array => ['result_id' => $reading->result->id, 'at' => $reading->at?->toDateTimeString(), 'value' => $reading->value],
+                array_slice($measured, -$recent),
+            ),
+            'previous' => $before === null ? null : ['at' => $before->at?->toDateTimeString(), 'value' => $before->value],
+        ];
+    }
+
+    /**
+     * The measurement a test's latest one moved from, by the rule of withPrevious(): the last
+     * reading of an earlier moment, and none where that is a bound. The small trend cannot say
+     * it: it leaves bounds out, and holds every value of one moment.
+     *
+     * @param  non-empty-list<LabReading>  $readings  oldest first
+     */
+    private static function before(LabReading $latest, array $readings): ?LabReading
+    {
+        if ($latest->at === null || ! $latest->isMeasured()) {
+            return null;
+        }
+        foreach (array_reverse($readings) as $reading) {
+            if ($reading->at !== null && $reading->at->lessThan($latest->at) && ($reading->value !== null || $reading->comparator !== null)) {
+                return $reading->isMeasured() ? $reading : null;
+            }
+        }
+
+        return null;
     }
 
     /**

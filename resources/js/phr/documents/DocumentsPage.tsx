@@ -4,30 +4,30 @@ import {
   Image as ImageIcon,
   List,
   Loader2,
+  Plus,
   RefreshCw,
   Save,
   Sparkles,
   Trash2,
-  Upload,
 } from 'lucide-react'
-import type { ChangeEvent, FormEvent, ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { RecordList } from '@/components/record-list/RecordList'
 import { LoadingMessage, SkeletonBlock } from '@/components/record-list/Skeleton'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { fetchWrapper } from '@/fetchWrapper'
 import { formatDate } from '@/lib/dateFormat'
 import { formatBytes } from '@/lib/utils'
 import { recordChanged, useRecordChanges } from '@/phr/clinical/recordChanges'
-import { type PhrReviewDecision, ReviewActions, ShowRejectedToggle } from '@/phr/clinical/review'
+import { type PhrReviewDecision, ReviewActions } from '@/phr/clinical/review'
 import { recordReviewDecision } from '@/phr/clinical/reviewDecision'
 import { reviewStatusBadge } from '@/phr/clinical/ui'
+import { AddDocumentDialog } from '@/phr/documents/AddDocumentDialog'
 import { isBrowserPreviewableImage } from '@/phr/documents/browserImagePreview'
+import { countFilters, DocumentFilterBar, type DocumentFilters, emptyFilters } from '@/phr/documents/DocumentFilterBar'
 import { DocumentMetadataFields } from '@/phr/documents/DocumentMetadataFields'
-import { DOCUMENT_SOURCE_LABELS, documentSourceLabel } from '@/phr/documents/documentSource'
-import { DOCUMENT_TYPE_LABELS, DOCUMENT_TYPE_OPTIONS, documentTypeLabel, isKnownDocumentType } from '@/phr/documents/documentType'
+import { documentSourceLabel } from '@/phr/documents/documentSource'
+import { documentTypeLabel, isKnownDocumentType } from '@/phr/documents/documentType'
 import { isTextDocument } from '@/phr/documents/textPreview'
 import { useExecutionMode } from '@/phr/imports/ai/useExecutionMode'
 import { EhiPendingBanner } from '@/phr/imports/ehi/EhiPendingBanner'
@@ -39,78 +39,24 @@ import {
   type PhrDocumentMetadataFormData,
   PhrDocumentMetadataFormSchema,
   PhrDocumentSchema,
-  type PhrDocumentSource,
-  PhrDocumentSourceSchema,
   PhrDocumentsResponseSchema,
-  type PhrDocumentType,
 } from '@/phr/types'
 
-type DocumentType = PhrDocumentType
-type DocumentSource = PhrDocumentSource
 type ViewMode = 'grid' | 'list'
 // The form keeps the stored type even when this build cannot offer it, so it
 // can be shown as the current value and left unchanged on save.
 type EditFormState = Omit<PhrDocumentMetadataFormData, 'document_type'> & { document_type: string }
 
-const DOCUMENT_TAG_SUGGESTIONS = [
-  'medical-necessity',
-  'prior-authorization',
-  'clinical-questionnaire',
-  'patient-symptom-log',
-  'care-correspondence',
-]
-
-const SOURCE_OPTIONS: DocumentSource[] = [...PhrDocumentSourceSchema.options]
-
-
-interface UploadFormState {
-  title: string
-  document_type: DocumentType
-  observed_at: string
-  summary: string
-  tags: string
-}
-
-interface FilterState {
-  type: 'all' | DocumentType
-  source: 'all' | DocumentSource
-  tag: string
-  date_from: string
-  date_to: string
-  /** A rejected document leaves the list, as a rejected record does, until asked for. */
-  show_rejected: boolean
-}
-
-const emptyUploadForm: UploadFormState = {
-  title: '',
-  document_type: 'other',
-  observed_at: '',
-  summary: '',
-  tags: '',
-}
-
-const emptyFilters: FilterState = {
-  type: 'all',
-  source: 'all',
-  tag: '',
-  date_from: '',
-  date_to: '',
-  show_rejected: false,
-}
-
 export default function DocumentsPage({ patientId, onDrill }: PhrListPageProps) {
   const executionMode = useExecutionMode()
-  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const [documents, setDocuments] = useState<PhrDocument[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [canManage, setCanManage] = useState(false)
   const [viewMode, setViewMode] = useState<ViewMode>('grid')
-  const [filters, setFilters] = useState<FilterState>(emptyFilters)
-  const [uploadForm, setUploadForm] = useState<UploadFormState>(emptyUploadForm)
-  const [uploadFile, setUploadFile] = useState<File | null>(null)
+  const [filters, setFilters] = useState<DocumentFilters>(emptyFilters)
   const [editForm, setEditForm] = useState<EditFormState | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [uploading, setUploading] = useState(false)
+  const [busy, setBusy] = useState(true)
+  const [adding, setAdding] = useState(false)
   const [saving, setSaving] = useState(false)
   const [processingId, setProcessingId] = useState<number | null>(null)
   const [deletingId, setDeletingId] = useState<number | null>(null)
@@ -166,43 +112,6 @@ export default function DocumentsPage({ patientId, onDrill }: PhrListPageProps) 
       tags: selectedDocument.tags,
     })
   }, [selectedDocument])
-
-  async function handleUpload(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
-    if (!uploadFile) {
-      setError('Choose a document file.')
-      return
-    }
-
-    setUploading(true)
-    setError(null)
-    try {
-      const formData = new FormData()
-      formData.append('file', uploadFile)
-      formData.append('document_type', uploadForm.document_type)
-      appendIfPresent(formData, 'title', uploadForm.title)
-      appendIfPresent(formData, 'observed_at', uploadForm.observed_at)
-      appendIfPresent(formData, 'summary', uploadForm.summary)
-      for (const tag of splitTags(uploadForm.tags)) {
-        formData.append('tags[]', tag)
-      }
-
-      const raw = await fetchWrapper.post(`/api/phr/patients/${patientId}/documents`, formData)
-      const response = PhrDocumentSchema.parse((raw as { document: unknown }).document)
-      setDocuments((current) => [response, ...current])
-      void reviewStateChanged(patientId)
-      setSelectedId(response.id)
-      setUploadForm(emptyUploadForm)
-      setUploadFile(null)
-      if (fileInputRef.current) {
-        fileInputRef.current.value = ''
-      }
-    } catch (caught) {
-      setError(errorMessage(caught))
-    } finally {
-      setUploading(false)
-    }
-  }
 
   async function saveMetadata(): Promise<void> {
     if (!selectedDocument || !editForm) return
@@ -285,10 +194,6 @@ export default function DocumentsPage({ patientId, onDrill }: PhrListPageProps) 
     }
   }
 
-  function updateUploadFile(event: ChangeEvent<HTMLInputElement>): void {
-    setUploadFile(event.target.files?.[0] ?? null)
-  }
-
   function selectDocument(document: PhrDocument): void {
     setSelectedId(document.id)
     onDrill?.({ id: 'document-viewer', instance: String(document.id) })
@@ -317,6 +222,12 @@ export default function DocumentsPage({ patientId, onDrill }: PhrListPageProps) 
             <RefreshCw className="size-4" />
             Refresh
           </Button>
+          {canManage && (
+            <Button type="button" size="sm" className="max-sm:h-11 max-sm:w-full" onClick={() => setAdding(true)}>
+              <Plus className="size-4" />
+              Add document
+            </Button>
+          )}
         </div>
       </div>
 
@@ -328,75 +239,12 @@ export default function DocumentsPage({ patientId, onDrill }: PhrListPageProps) 
         </div>
       )}
 
+      <DocumentFilterBar filters={filters} onChange={setFilters} />
+
       <div
-        className="grid min-w-0 gap-4 @min-[72rem]:grid-cols-[260px_minmax(0,1fr)_minmax(360px,420px)]"
+        className="grid min-w-0 gap-4 @min-[60rem]:grid-cols-[minmax(0,1fr)_minmax(360px,420px)]"
         data-testid="documents-pane-layout"
       >
-        <aside className="grid min-w-0 content-start gap-4 rounded-lg border border-border bg-card p-4">
-          <div className="grid gap-3">
-            <h2 className="text-sm font-semibold text-card-foreground">Filters</h2>
-            <LabeledSelect
-              label="Type"
-              value={filters.type}
-              onChange={(value) => setFilters((current) => ({ ...current, type: value as FilterState['type'] }))}
-            >
-              <option value="all">All Types</option>
-              {DOCUMENT_TYPE_OPTIONS.map((type) => (
-                <option key={type} value={type}>{DOCUMENT_TYPE_LABELS[type]}</option>
-              ))}
-            </LabeledSelect>
-            <LabeledSelect
-              label="Source"
-              value={filters.source}
-              onChange={(value) => setFilters((current) => ({ ...current, source: value as FilterState['source'] }))}
-            >
-              <option value="all">All Sources</option>
-              {SOURCE_OPTIONS.map((source) => (
-                <option key={source} value={source}>{DOCUMENT_SOURCE_LABELS[source]}</option>
-              ))}
-            </LabeledSelect>
-            <LabeledInput label="Tag" value={filters.tag} onChange={(value) => setFilters((current) => ({ ...current, tag: value }))} />
-            <LabeledInput label="From" type="date" value={filters.date_from} onChange={(value) => setFilters((current) => ({ ...current, date_from: value }))} />
-            <LabeledInput label="To" type="date" value={filters.date_to} onChange={(value) => setFilters((current) => ({ ...current, date_to: value }))} />
-            <ShowRejectedToggle showRejected={filters.show_rejected} onChange={(showRejected) => setFilters((current) => ({ ...current, show_rejected: showRejected }))} />
-            <Button type="button" variant="ghost" size="sm" onClick={() => setFilters(emptyFilters)}>
-              Clear
-            </Button>
-          </div>
-
-          {canManage && (
-            <form className="grid gap-3 border-t border-border pt-4" onSubmit={(event) => void handleUpload(event)}>
-              <h2 className="text-sm font-semibold text-card-foreground">Upload</h2>
-              <Input ref={fileInputRef} type="file" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.tif,.tiff,.txt,.md,.markdown,.html,.htm" onChange={updateUploadFile} />
-              <LabeledSelect
-                label="Type"
-                value={uploadForm.document_type}
-                onChange={(value) => setUploadForm((current) => ({ ...current, document_type: value as DocumentType }))}
-              >
-                {DOCUMENT_TYPE_OPTIONS.map((type) => (
-                  <option key={type} value={type}>{DOCUMENT_TYPE_LABELS[type]}</option>
-                ))}
-              </LabeledSelect>
-              <LabeledInput label="Title" value={uploadForm.title} onChange={(value) => setUploadForm((current) => ({ ...current, title: value }))} />
-              <LabeledInput label="Observed" type="datetime-local" value={uploadForm.observed_at} onChange={(value) => setUploadForm((current) => ({ ...current, observed_at: value }))} />
-              <LabeledInput label="Tags (comma-separated)" value={uploadForm.tags} onChange={(value) => setUploadForm((current) => ({ ...current, tags: value }))} />
-              <p className="text-xs text-muted-foreground">Suggested: {DOCUMENT_TAG_SUGGESTIONS.join(', ')}</p>
-              <label className="grid gap-1 text-sm font-medium text-foreground">
-                Summary
-                <textarea
-                  className="min-h-20 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
-                  value={uploadForm.summary}
-                  onChange={(event) => setUploadForm((current) => ({ ...current, summary: event.target.value }))}
-                />
-              </label>
-              <Button type="submit" disabled={uploading || !uploadFile}>
-                {uploading ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-                Upload
-              </Button>
-            </form>
-          )}
-        </aside>
-
         <main className="@container/document-records min-w-0">
           {busy && documents.length === 0 && (
             <div aria-busy="true" className="grid grid-cols-1 gap-3 @[560px]/document-records:grid-cols-2 @[960px]/document-records:grid-cols-3" data-testid="documents-skeleton">
@@ -410,9 +258,9 @@ export default function DocumentsPage({ patientId, onDrill }: PhrListPageProps) 
             </div>
           )}
 
-          {!busy && documents.length === 0 && (
+          {!busy && !error && documents.length === 0 && (
             <div className="rounded-lg border border-dashed border-border py-12 text-center text-sm text-muted-foreground">
-              No documents match the current filters.
+              {countFilters(filters) > 0 ? 'No documents match the current filters.' : 'No documents yet.'}
             </div>
           )}
 
@@ -532,45 +380,18 @@ export default function DocumentsPage({ patientId, onDrill }: PhrListPageProps) 
           )}
         </section>
       </div>
+
+      {adding && (
+        <AddDocumentDialog
+          patientId={patientId}
+          onAdded={(document) => {
+            setDocuments((current) => [document, ...current])
+            setSelectedId(document.id)
+          }}
+          onClose={() => setAdding(false)}
+        />
+      )}
     </div>
-  )
-}
-
-interface LabeledInputProps {
-  label: string
-  value: string
-  type?: string
-  onChange: (value: string) => void
-}
-
-function LabeledInput({ label, value, type = 'text', onChange }: LabeledInputProps) {
-  return (
-    <label className="grid gap-1 text-sm font-medium text-foreground">
-      {label}
-      <Input type={type} value={value} onChange={(event) => onChange(event.target.value)} />
-    </label>
-  )
-}
-
-interface LabeledSelectProps {
-  label: string
-  value: string
-  children: ReactNode
-  onChange: (value: string) => void
-}
-
-function LabeledSelect({ label, value, children, onChange }: LabeledSelectProps) {
-  return (
-    <label className="grid gap-1 text-sm font-medium text-foreground">
-      {label}
-      <select
-        className="h-10 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm text-foreground"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        {children}
-      </select>
-    </label>
   )
 }
 
@@ -689,23 +510,4 @@ function isTextLike(document: PhrDocument): boolean {
 function toInputDateTime(value: string | null): string {
   if (!value) return ''
   return value.replace(' ', 'T').slice(0, 16)
-}
-
-function splitTags(raw: string): string[] {
-  const seen = new Set<string>()
-  const tags: string[] = []
-  for (const part of raw.split(',')) {
-    const tag = part.trim()
-    const key = tag.toLowerCase()
-    if (tag === '' || seen.has(key)) continue
-    seen.add(key)
-    tags.push(tag)
-  }
-  return tags
-}
-
-function appendIfPresent(formData: FormData, key: string, value: string): void {
-  if (value.trim() !== '') {
-    formData.append(key, value)
-  }
 }

@@ -73,6 +73,9 @@ that leaves the report out.
   compared before a conversion rounds them.
 - A point says whether its range includes each bound, so "<5" and "<=5" are told apart; null means
   the source did not say.
+- The browser's list of tests carries each test's newest comparable points and its range, which
+  Labs and Summary draw. How a value stands against its range is decided by the interface shell's
+  one rule (see [Labs](ui-shell.md#labs)).
 - `limit` keeps the newest points and the newest of `not_comparable`, and a total counts each.
 - A panel (CBC, BMP, CMP, lipids) is its tests, not its order: a CMP's sodium is in the BMP grid.
   Two different values at one time show the later record and say there is another.

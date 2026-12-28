@@ -65,8 +65,11 @@ describe('UpcomingPanel', () => {
 
   it('says when nothing is coming up', async () => {
     serve([])
-    render(<UpcomingPanel patientId={7} />)
-    expect(await screen.findByText(/Nothing coming up\. A refill shows here 7 days before/)).toBeInTheDocument()
+    const { rerender } = render(<UpcomingPanel patientId={7} pendingReview={null} />)
+    // What waits for review is not known yet, so it is not said to be nothing.
+    expect(await screen.findByText(/No refills coming up\. A refill shows here 7 days before/)).toBeInTheDocument()
+    rerender(<UpcomingPanel patientId={7} pendingReview={0} />)
+    expect(screen.getByText(/Nothing coming up\. A refill shows here 7 days before/)).toBeInTheDocument()
   })
 
   it('dismisses an item and reloads the list', async () => {
