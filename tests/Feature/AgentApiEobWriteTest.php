@@ -449,6 +449,7 @@ final class AgentApiEobWriteTest extends TestCase
             'before' => $snapshot, 'after' => [...$snapshot, 'provider_name' => 'Example Provider']]];
         $eob->parsed_data = ['written_by' => 'agent_api', 'corrections' => $legacy];
         $eob->save();
+        $eob->refresh();
         $versions = app(AgentClinicalRecordVersion::class);
         $before = $versions->for($eob);
         $timestamp = $eob->updated_at;
@@ -638,6 +639,8 @@ final class AgentApiEobWriteTest extends TestCase
         }
         $eob->parsed_data = ['corrections' => $legacy];
         $eob->save();
+        // The update query can write updated_at a second later than the model saw during save.
+        $eob->refresh();
         self::assertGreaterThan(config('phr.native_restore_max_record_bytes'), strlen($eob->getRawOriginal('parsed_data')));
         $version = app(AgentClinicalRecordVersion::class)->for($eob);
         $archive = app(PhrNativeArchiveBuilder::class)->build($this->patient);
