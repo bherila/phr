@@ -42,3 +42,6 @@ Schedule::command('bherila-auth:prune-delegated-nonces')->daily()->withoutOverla
 
 // Keep rotation history through each token's expiry, even after Passport cleanup.
 Schedule::command('bherila-auth:prune-refresh-token-families')->daily()->withoutOverlapping(10);
+
+// Moves accounts here when two accounts of one person are merged at the identity provider.
+Schedule::command('bherila-auth:consume-identity-merges')->everyFiveMinutes()->withoutOverlapping(30)->runInBackground();
