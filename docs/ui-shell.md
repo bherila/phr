@@ -58,7 +58,7 @@ At most three panes. Nothing stacks beyond them. **(shipped)**
   sidebar item carries `aria-current="page"`. **(shipped)**
 - **Sidebar.** Shown only in a patient's context. It holds the patient switcher, which keeps
   the page you are on when you switch, then: **(shipped)**
-  - Review, Summary, Health Log
+  - Review, Summary, Goals, Health Log
   - Labs, Vitals, Visits, Medications, Conditions, Procedures, Immunizations, Allergies
   - Documents, Imaging
   - Access
@@ -203,6 +203,7 @@ No view needs more than nav, content and detail. **(shipped)**
   - At narrow widths the row wraps, putting the page and zoom controls under the title.
   - The preview and the side column ("Records from this document", links to the records the
     document produced) start at the same height.
+- **A goal** also opens full-width, with its own page heading.
 - **Cross-section jumps** (Conditions or Immunizations → Documents, Imaging → Imports, Allergy
   detail → Allergies, Medication → one of its fills) are ordinary navigation, each with its own
   history entry.
@@ -216,7 +217,7 @@ Every view has a real path, so browser Back and Forward, reloads and shared link
 |---|---|
 | `/phr/patients`, `/phr/imports`, `/phr/data-hub`, `/phr/config` | Top-level sections. Their query string is part of the view, e.g. `/phr/imports?patient_id={id}` preselects a patient and `/phr/data-hub?patient_id={id}` opens at that patient's card. The old `/phr/patients/manage` redirects to `/phr/patients` |
 | `/phr/patient/{patientId}` | The patient's Summary |
-| `/phr/patient/{patientId}/{section}` | A record section. The segment is the section's id: `review`, `summary`, `health-log`, `labs`, `vitals`, `office-visits` (Visits), `medications`, `medication-fills` (Fills), `conditions`, `procedures`, `immunizations`, `allergies`, `documents`, `imaging`, `access` |
+| `/phr/patient/{patientId}/{section}` | A record section. The segment is the section's id: `review`, `summary`, `goals`, `health-log`, `labs`, `vitals`, `office-visits` (Visits), `medications`, `medication-fills` (Fills), `conditions`, `procedures`, `immunizations`, `allergies`, `documents`, `imaging`, `access` |
 | `/phr/patient/{patientId}/{section}/{recordId}` | That section with one of its own records open |
 | `/phr/patient/{patientId}/{section}/{kind}/{recordId}` | A record the section shows although it is another type: `office-visits/procedure/{id}`, `office-visits/immunization/{id}`, `vitals/trend/{metric}`, `labs/trend/{test}` (a test's key, or a lab result's id), `labs/panel/{panel}` |
 | `/phr/patient/{patientId}/office-visits/{visitId}/imaging/{studyId}` | A visit's linked imaging study, in place of the visit |
@@ -247,7 +248,7 @@ waiting for its own round trips. **(shipped)**
   (with its default query), the open record's detail, and the Health Log's first log entries.
   Every patient view also gets the sidebar's review counts (`/review/summary`), and Review gets
   its queue. Summary gets the patient record and the lists its cards read (allergies, conditions,
-  lab tests, vitals, medications, visits, imaging studies and refill reminders), and Labs gets its
+  lab tests, vitals, medications, visits, imaging studies, upcoming items and goals), and Labs gets its
   results and its tests. Imaging also gets the patient record. Patients gets the
   selection cards' overview, Data Hub its inventory, deletions and restores, and Config its
   default AI Providers tab. Nothing is preloaded for
@@ -283,7 +284,9 @@ waiting for its own round trips. **(shipped)**
 
 - **Allergies and conditions**, the current ones, side by side. "None recorded" is what the record
   holds, not a finding that there are none.
-- **To do**: how many items wait for review, with the way there, then refills that are due.
+- **To do**: how many items wait for review, with the way there, then refills that are due and goals
+  to measure again.
+- **Goals** in progress, as `NumberCard`s that open each goal. With none the section is not there.
 - **Latest numbers**: up to six cards. Lab tests that are out of range come first, then those
   measured most often, then blood pressure and weight.
   Each card (`NumberCard`) has the value, its date, how it stands against its range, the change
@@ -292,6 +295,30 @@ waiting for its own round trips. **(shipped)**
 
 Each card loads and fails on its own. Export is a button that opens a dialog, since it is
 occasional.
+
+## Goals
+
+`/phr/patient/{id}/goals` lists the goals in progress as cards, then the finished ones; a goal
+opens on its own page. **(shipped)** A goal is a target for one measurement: a recognized lab
+test, weight, blood pressure, or something named by hand. The server works out how it is going
+from the record on every read (`App\Services\PHR\Goals`), and `goals/goals.ts` says it in words.
+
+- **PHR suggests no target.** The form shows today's number and the range the last report
+  printed, and leaves the target empty.
+- **A number moving away is said as plainly as one moving toward the target**, with the same
+  `primary` dot. The warning color is not used for goals, a late recheck included. Green means
+  that the newest reading meets the target.
+- **An old number is not called on target.** Past its recheck date a goal says when it was last
+  measured.
+- **Nothing is guessed.** Units are converted only for a lab test PHR knows. Otherwise the goal
+  says that the newest result cannot be compared, and why.
+- **A target counts its own number** for a weight ("160 lb or less") and a range ("between"), and
+  not for "under" or "over". A blood pressure needs both its numbers under.
+- **Readings are ordinary vitals.** Add reading (on a phone, a button fixed at the bottom and a
+  screen of its own) writes one, says what it means for the goal, and can undo it. Deleting a goal
+  leaves its readings.
+- **The chart** (`GoalChart`) draws the target as a dashed line with the side that meets it shaded.
+  Its accessible name gives the first and last reading and the target.
 
 ## Labs
 

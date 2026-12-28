@@ -100,7 +100,7 @@ final class PhrDeletedRecordPurger
         'phr_lab_results' => [['phr_office_visit_lab_results', 'lab_result_id'], ['phr_ehi_record_links', 'lab_result_id']],
         'phr_patient_vitals' => [['phr_office_visit_vitals', 'vital_id']],
         'phr_procedures' => [['phr_office_visit_procedures', 'procedure_id'], ['phr_procedure_eobs', 'procedure_id']],
-        'phr_medications' => [['phr_office_visit_medications', 'medication_id']],
+        'phr_medications' => [['phr_office_visit_medications', 'medication_id'], ['phr_goal_plan_items', 'medication_id']],
         'phr_immunizations' => [['phr_ehi_record_links', 'immunization_id']],
     ];
 

@@ -17,6 +17,7 @@ use App\Models\PhrRespiratoryEvent;
 use App\Models\PhrSinusEventFeedback;
 use App\Models\User;
 use App\Services\PHR\Documents\PhrDocumentRelations;
+use App\Services\PHR\Goals\PhrGoalService;
 use App\Services\PHR\Import\PhrImportModelUpserter;
 use App\Services\PHR\NativeBackup\NativeRestoreException;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
@@ -35,6 +36,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Symfony\Component\HttpKernel\Exception\UnprocessableEntityHttpException;
 use Tests\Support\Database\UsesSecondConnection;
@@ -337,6 +339,52 @@ final class PhrRowLockSerializationTest extends TestCase
     }
 
     /**
+     * Setting a goal holds the patient while it checks that the measurement has none, so a
+     * second goal for it set meanwhile waits, and is then refused instead of standing beside it.
+     */
+    public function test_setting_a_goal_holds_the_patient_so_a_second_one_for_the_measurement_waits(): void
+    {
+        $patient = $this->patient->id;
+        $owner = (int) $this->owner->id;
+        $set = static fn (int $target) => app(PhrGoalService::class)->create(PhrPatient::query()->findOrFail($patient), $owner, [
+            'measure' => 'weight', 'unit' => 'lb', 'direction' => 'under', 'target_high' => $target, 'set_on' => now()->toDateString(),
+        ], CarbonImmutable::today());
+
+        $waiting = null;
+        $pause = $this->pauseAfter(self::locks('phr_patients'), function () use ($set, &$waiting): void {
+            $waiting = $this->runOnSecondConnection(static fn () => $set(150));
+        });
+        $set(160);
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($waiting, 'A second goal cannot be set while the first holds the patient.');
+        $retry = $this->runOnSecondConnection(static fn () => $set(150));
+        $this->assertInstanceOf(ValidationException::class, $retry->error);
+        $this->assertSame([160.0], DB::table('phr_goals')->where('patient_id', $patient)->pluck('target_high')->map(static fn (mixed $target): float => (float) $target)->all());
+    }
+
+    /** A plan holds the medications it names, so none is deleted between the check and the write. */
+    public function test_a_goal_plan_holds_its_medications_so_a_delete_waits(): void
+    {
+        $medication = $this->medicationFor('Synthetic Planned Medication');
+        $goal = app(PhrGoalService::class)->create($this->patient, (int) $this->owner->id, [
+            'measure' => 'weight', 'unit' => 'lb', 'direction' => 'under', 'target_high' => 160, 'set_on' => now()->toDateString(),
+        ], CarbonImmutable::today())['id'];
+        $delete = static fn () => PhrMedication::query()->findOrFail($medication)->delete();
+
+        $waiting = null;
+        $pause = $this->pauseAfter(self::locks('phr_medications'), function () use ($delete, &$waiting): void {
+            $waiting = $this->runOnSecondConnection($delete);
+        });
+        app(PhrGoalService::class)->update($this->patient, $goal, ['plan' => [['medication_id' => $medication]]], CarbonImmutable::today());
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($waiting, 'A medication cannot be deleted while a plan that names it is written.');
+        $this->assertSame([$medication], DB::table('phr_goal_plan_items')->where('goal_id', $goal)->pluck('medication_id')->map(static fn (mixed $id): int => (int) $id)->all());
+        $this->assertNull($this->runOnSecondConnection($delete)->error);
+    }
+
+    /**
      * A snooze or dismissal of an Upcoming refill (#491) holds the fill it follows from, so
      * an edit relinking that fill to another medication waits instead of moving it between
      * the reminder's check and its write. The dismissal commits for the fill as it was
@@ -476,6 +524,11 @@ final class PhrRowLockSerializationTest extends TestCase
     private static function reads(string $table): \Closure
     {
         return static fn (string $sql): bool => preg_match('/^select .* from "'.$table.'" where /', $sql) === 1;
+    }
+
+    private static function locks(string $table): \Closure
+    {
+        return static fn (string $sql): bool => preg_match('/^select .* from "'.$table.'" where .* for update$/', $sql) === 1;
     }
 
     /** @return list<int> */

@@ -43,6 +43,7 @@ const CLINICAL_CATEGORIES: DataHubCategoryKey[] = [
   'negative_assertions',
   'health_logs',
   'health_log_entries',
+  'goals',
   'respiratory_events',
   'sinus_settings',
   'sinus_enrollments',

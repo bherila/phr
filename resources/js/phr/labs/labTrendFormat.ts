@@ -48,7 +48,7 @@ export function reportedAs(point: PhrLabTrendPoint): string | null {
  * The range in the test's unit, or the lab's own words, with its unit where that is another one.
  * A single bound reads as it does on the result's own page: "<5" and "≤5" are two ranges.
  */
-export function trendRange(point: PhrLabTrendPoint): string | null {
+export function trendRange(point: Pick<PhrLabTrendPoint, 'range_min' | 'range_max' | 'range_min_inclusive' | 'range_max_inclusive' | 'source_range' | 'source_unit' | 'converted'>): string | null {
   const min = formatLabReferenceBound(point.range_min)
   const max = formatLabReferenceBound(point.range_max)
   if (min !== null && max !== null) return `${min}–${max}`

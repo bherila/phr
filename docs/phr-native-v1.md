@@ -103,6 +103,14 @@ the `medication_transitions` generation, after `episodes`: an archive written
 before it restores the stay and its medications with no transitions. The table is new,
 so no relationship of an existing table is added (`TABLE_RELATIONSHIPS` is unchanged).
 
+## Goals
+
+`phr_goals` holds the targets a person set for a measurement, and `phr_goal_plan_items` the
+lines of each goal's plan. A line's relationships are its goal (required) and a home
+medication (nullable), both of the same patient. A goal's progress is computed from the
+archive's own results and vitals, so none is stored. Together they are the `goals`
+generation, after `sinus_event_feedback`: an archive written before them restores with no goals.
+
 ## Archives older than a table
 
 A document's addendum or amendment link (#409) is a row of `phr_document_relations`,
@@ -169,8 +177,8 @@ preservation tables, then `ehi_evidence`, the seven evidence and review tables, 
 ones through `encounter_links`, the five encounter link tables, `visit_participants`, a
 visit's care team, `document_relations`, the document addendum links of #409,
 `episodes`, the episode and episode-encounter tables, `medication_transitions`,
-`agent_record_changes`, and `sinus_event_feedback`, what the person said about each Sinus
-Sentinel detection) may be
+`agent_record_changes`, `sinus_event_feedback`, what the person said about each Sinus
+Sentinel detection, and `goals`, the health goals and their plans) may be
 wholly absent, in which case it reads as empty. Generations are ordered: an archive may
 lack a generation only if it also lacks every later one, so pre-EHI and M1-era archives
 restore. Part of a generation, a later generation without an earlier one, a missing
@@ -229,7 +237,7 @@ relationship difference fails closed.
   removes it.
 - Upcoming items (#491) are computed from the record, so an archive's records bring them back
   by themselves. A person's snooze or dismissal of one (`phr_reminder_states`) is not
-  archived: it is not health data, and it names the item by a key holding a fill id, which
+  archived: it is not health data, and it names the item by a key holding a fill or goal id, which
   is not portable. After a restore every item shows again until someone hides it.
 - Derived DICOM volume caches are excluded because they can be rebuilt from original
   DICOM data.

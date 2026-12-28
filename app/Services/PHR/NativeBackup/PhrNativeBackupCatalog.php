@@ -396,6 +396,18 @@ final class PhrNativeBackupCatalog
                 'patient_column' => 'phr_patient_id',
                 'relationships' => ['respiratory_event_id' => self::record('phr_respiratory_events', false)],
             ],
+            // A person's goals, then what they are doing about each, after the medications it names.
+            'phr_goals' => [
+                'patient_column' => 'patient_id',
+                'relationships' => ['created_by_user_id' => self::actor(true)],
+            ],
+            'phr_goal_plan_items' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'goal_id' => self::record('phr_goals', false),
+                    'medication_id' => self::record('phr_medications', true),
+                ],
+            ],
         ];
     }
 

@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { formatDate } from '@/lib/dateFormat'
+import { targetText } from '@/phr/goals/goals'
 import { errorMessage } from '@/phr/shared'
 import { patientPageUrl } from '@/phr/shell/phrRoutes'
 
@@ -31,14 +32,25 @@ const STATUS_TONE: Record<Reminder['status'], StatusTone> = {
 }
 
 function details(reminder: Reminder): string {
-  const parts = [
-    `Filled ${formatDate(reminder.fill.filled_on)}`,
-    `${reminder.fill.days_supply} days' supply`,
-  ]
-  if (reminder.fill.pharmacy_name) parts.push(reminder.fill.pharmacy_name)
+  const parts = reminder.kind === 'recheck'
+    ? [`For your goal, ${targetText(reminder.goal)}`]
+    : [
+        `Filled ${formatDate(reminder.fill.filled_on)}`,
+        `${reminder.fill.days_supply} days' supply`,
+        ...(reminder.fill.pharmacy_name ? [reminder.fill.pharmacy_name] : []),
+      ]
   if (reminder.state === 'snoozed' && reminder.snoozed_until) parts.push(`Snoozed until ${formatDate(reminder.snoozed_until)}`)
   if (reminder.state === 'dismissed') parts.push('Dismissed')
   return parts.join(' · ')
+}
+
+function dueLabel(reminder: Reminder): string {
+  const lead = reminder.kind === 'recheck' ? 'By' : reminder.status === 'overdue' ? 'Ran out' : 'Due'
+  return `${lead} ${formatDate(reminder.due_on)} (${dueWhen(reminder)})`
+}
+
+function reminderUrl(patientId: number, reminder: Reminder): string {
+  return reminder.kind === 'recheck' ? patientPageUrl(patientId, 'goals', reminder.goal.id) : patientPageUrl(patientId, 'medication-fills', reminder.fill.id)
 }
 
 interface UpcomingPanelProps {
@@ -48,9 +60,9 @@ interface UpcomingPanelProps {
 }
 
 /**
- * The Summary page's to-do list: records waiting for review, then refills coming due, computed from the record. A person who
- * can edit the patient snoozes one until a date or dismisses it, and can show it again; neither
- * changes the fill or the medication.
+ * The Summary page's to-do list: records waiting for review, then refills coming due and goals to
+ * measure again, computed from the record. A person who can edit the patient snoozes one until a
+ * date or dismisses it, and can show it again; neither changes the fill, the medication or the goal.
  */
 export function UpcomingPanel({ patientId, pendingReview = null }: UpcomingPanelProps): ReactElement {
   const [data, setData] = useState<RemindersResponse | null>(null)
@@ -102,8 +114,8 @@ export function UpcomingPanel({ patientId, pendingReview = null }: UpcomingPanel
   const asOf = data?.as_of ?? ''
   const reminders = data?.reminders ?? []
   const review = pendingReview ?? 0
-  // Until the review count is known, all that can be said is that no refill is.
-  const nothing = pendingReview === null ? 'No refills coming up.' : 'Nothing coming up.'
+  // Until the review count is known, all that can be said is that nothing else is.
+  const nothing = pendingReview === null ? 'No refills or rechecks coming up.' : 'Nothing coming up.'
 
   return (
     <section aria-labelledby="phr-upcoming-heading" aria-busy={data === null && error === null} className="rounded-lg border border-border bg-card">
@@ -116,7 +128,7 @@ export function UpcomingPanel({ patientId, pendingReview = null }: UpcomingPanel
         )}
       </div>
 
-      {error && <p role="alert" className="px-4 pt-3 text-sm text-destructive">{data === null ? `Refills could not be loaded: ${error}` : error}</p>}
+      {error && <p role="alert" className="px-4 pt-3 text-sm text-destructive">{data === null ? `What is due could not be loaded: ${error}` : error}</p>}
 
       {data === null && error === null && (
         <div className="px-4 py-3 text-sm">
@@ -144,12 +156,13 @@ export function UpcomingPanel({ patientId, pendingReview = null }: UpcomingPanel
             <li key={reminder.key} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
               <div className="min-w-0 flex-[1_1_240px]">
                 <div className="flex flex-wrap items-center gap-x-2">
-                  <a href={patientPageUrl(patientId, 'medication-fills', reminder.fill.id)} className="font-medium text-foreground hover:underline">
+                  <a href={reminderUrl(patientId, reminder)} className="font-medium text-foreground hover:underline">
                     {reminder.title}
                   </a>
                   <StatusDot
-                    tone={STATUS_TONE[reminder.status]}
-                    label={`${reminder.status === 'overdue' ? 'Ran out' : 'Due'} ${formatDate(reminder.due_on)} (${dueWhen(reminder)})`}
+                    // Measuring again is the person's own plan: late is not a warning.
+                    tone={reminder.kind === 'recheck' ? 'neutral' : STATUS_TONE[reminder.status]}
+                    label={dueLabel(reminder)}
                   />
                 </div>
                 <p className="mt-0.5 text-xs text-muted-foreground">{details(reminder)}</p>
@@ -180,7 +193,7 @@ export function UpcomingPanel({ patientId, pendingReview = null }: UpcomingPanel
             <DialogHeader>
               <DialogTitle>Snooze until</DialogTitle>
               <DialogDescription>
-                {snoozing?.title} is hidden until this date, then shows again. The fill and the medication are not changed.
+                {snoozing?.title} is hidden until this date, then shows again. {snoozing?.kind === 'recheck' ? 'The goal is not changed.' : 'The fill and the medication are not changed.'}
               </DialogDescription>
             </DialogHeader>
             <label className="mt-4 grid gap-1 text-sm font-medium text-foreground">

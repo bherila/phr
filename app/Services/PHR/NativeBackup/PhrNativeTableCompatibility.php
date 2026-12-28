@@ -70,6 +70,8 @@ final class PhrNativeTableCompatibility
         'agent_record_changes' => ['phr_agent_record_changes'],
         // What the person said about each Sinus Sentinel detection (sinus-sentinel#21).
         'sinus_event_feedback' => ['phr_sinus_event_feedback'],
+        // Health goals and their plans. Archives written before them have none.
+        'goals' => ['phr_goals', 'phr_goal_plan_items'],
     ];
 
     /**

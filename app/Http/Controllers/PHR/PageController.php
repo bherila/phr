@@ -21,6 +21,7 @@ class PageController extends Controller
     public const PATIENT_PAGES = [
         'review',
         'summary',
+        'goals',
         'health-log',
         'labs',
         'vitals',

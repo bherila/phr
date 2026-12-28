@@ -57,6 +57,10 @@ class PhrPatientAccessRecorder
         'phr.patients.health-logs.show' => [PhrPatientAccessEvent::VIEWED, 'health-logs', 'healthLog'],
         'phr.patients.health-logs.entries.index' => [PhrPatientAccessEvent::VIEWED, 'health-logs', 'healthLog'],
         'phr.patients.health-logs.entries.show' => [PhrPatientAccessEvent::VIEWED, 'health-log-entries', 'entry'],
+        // A goal shows the readings it follows, and the choices for one what the record measures.
+        'phr.patients.goals.index' => [PhrPatientAccessEvent::VIEWED, 'goals', null],
+        'phr.patients.goals.choices' => [PhrPatientAccessEvent::VIEWED, 'goals', null],
+        'phr.patients.goals.show' => [PhrPatientAccessEvent::VIEWED, 'goals', 'goal'],
         'phr.patients.immunizations.index' => [PhrPatientAccessEvent::VIEWED, 'immunizations', null],
         'phr.patients.immunizations.show' => [PhrPatientAccessEvent::VIEWED, 'immunizations', 'immunization'],
         'phr.patients.lab-results.index' => [PhrPatientAccessEvent::VIEWED, 'lab-results', null],

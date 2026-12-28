@@ -857,6 +857,27 @@ class PhrNativeBackupTest extends TestCase
             'created_at' => $now,
             'updated_at' => $now,
         ]);
+        $goalId = DB::table('phr_goals')->insertGetId([
+            'patient_id' => $patient->id,
+            'created_by_user_id' => $owner->id,
+            'measure' => 'weight',
+            'name' => 'Weight',
+            'unit' => 'lb',
+            'direction' => 'under',
+            'target_high' => 160,
+            'set_on' => '2026-01-05',
+            'status' => 'active',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+        DB::table('phr_goal_plan_items')->insert([
+            'patient_id' => $patient->id,
+            'goal_id' => $goalId,
+            'position' => 0,
+            'body' => 'Synthetic plan line',
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
         DB::table('phr_sinus_settings')->insert([
             'phr_patient_id' => $patient->id,
             'settings' => json_encode(['sensitivity' => 0.5], JSON_THROW_ON_ERROR),

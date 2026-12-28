@@ -12,6 +12,7 @@ import type { SidebarMode } from './useSidebarMode'
 export const GO_TO_KEYS: readonly { key: string, page: string }[] = [
   { key: 'r', page: 'review' },
   { key: 's', page: 'summary' },
+  { key: 'g', page: 'goals' },
   { key: 'h', page: 'health-log' },
   { key: 'l', page: 'labs' },
   { key: 'v', page: 'vitals' },

@@ -33,6 +33,7 @@ final class PhrDataInventoryService
         'negative_assertions' => ['table' => 'phr_negative_assertions', 'patient_column' => 'patient_id'],
         'health_logs' => ['table' => 'phr_health_logs', 'patient_column' => 'patient_id'],
         'health_log_entries' => ['table' => 'phr_health_log_entries', 'patient_column' => 'patient_id'],
+        'goals' => ['table' => 'phr_goals', 'patient_column' => 'patient_id'],
         'respiratory_events' => ['table' => 'phr_respiratory_events', 'patient_column' => 'phr_patient_id'],
         'sinus_settings' => ['table' => 'phr_sinus_settings', 'patient_column' => 'phr_patient_id'],
         'sinus_enrollments' => ['table' => 'phr_sinus_enrollments', 'patient_column' => 'phr_patient_id'],
