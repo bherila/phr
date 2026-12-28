@@ -2,7 +2,7 @@ import type { Goal, GoalDetail, GoalReading } from './goals'
 
 /** Goals for tests, with the server's shapes. Every value is made up. */
 export function reading(value: number, at: string, overrides: Partial<GoalReading> = {}): GoalReading {
-  return { type: 'vital', id: Math.round(value * 100), at: `${at} 08:00:00`, date_only: false, value, secondary: null, comparator: null, review_status: 'confirmed', ...overrides }
+  return { type: 'vital', id: Math.round(value * 100), at: `${at} 08:00:00`, date_only: false, value, secondary: null, comparator: null, review_status: null, ...overrides }
 }
 
 export function goal(overrides: Partial<Omit<Goal, 'progress'>> & { progress?: Partial<Goal['progress']> } = {}): Goal {
@@ -51,4 +51,9 @@ export const PRESSURE = { measure: 'blood_pressure', name: 'Blood pressure', uni
 export function detail(overrides: Parameters<typeof goal>[0] & Partial<Pick<GoalDetail, 'plan' | 'range' | 'events'>> = {}): GoalDetail {
   const { plan = [], range = null, events = [], ...rest } = overrides
   return { ...goal(rest), plan, range, events }
+}
+
+/** A raw response, as fetchWrapper's Raw requests give one. */
+export function answer(body: unknown, status = 200): Pick<Response, 'ok' | 'status' | 'statusText' | 'json'> {
+  return { ok: status < 400, status, statusText: '', json: () => Promise.resolve(body) }
 }

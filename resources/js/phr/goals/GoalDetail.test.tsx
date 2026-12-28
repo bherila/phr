@@ -4,7 +4,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 
 import { GoalDetail } from './GoalDetail'
 import { calendarDay, type GoalDetail as Goal } from './goals'
-import { detail, LDL, reading } from './testGoals'
+import { answer, detail, LDL, reading } from './testGoals'
 
 const mockGet = jest.fn()
 const mockGetRaw = jest.fn()
@@ -17,8 +17,8 @@ jest.mock('@/fetchWrapper', () => ({
   fetchWrapper: {
     get: (...args: unknown[]) => mockGet(...args),
     getRaw: (...args: unknown[]) => mockGetRaw(...args),
-    post: (...args: unknown[]) => mockPost(...args),
-    patch: (...args: unknown[]) => mockPatch(...args),
+    postRaw: (...args: unknown[]) => mockPost(...args),
+    patchRaw: (...args: unknown[]) => mockPatch(...args),
     delete: (...args: unknown[]) => mockDelete(...args),
   },
 }))
@@ -70,7 +70,7 @@ describe('GoalDetail', () => {
 
   it('finishes a goal today, and offers to reopen it', async () => {
     await show(detail())
-    mockPatch.mockResolvedValue({ goal: detail({ status: 'finished', finished_on: '2026-12-28', progress: { state: 'finished' } }) })
+    mockPatch.mockResolvedValue(answer({ goal: detail({ status: 'finished', finished_on: '2026-12-28', progress: { state: 'finished' } }) }))
     fireEvent.click(screen.getByRole('button', { name: 'Finish goal' }))
     expect(await screen.findByRole('button', { name: 'Reopen goal' })).toBeInTheDocument()
     expect(mockPatch).toHaveBeenCalledWith(url, { status: 'finished', finished_on: calendarDay() })
@@ -83,7 +83,7 @@ describe('GoalDetail', () => {
     const dialog = await screen.findByRole('dialog', { name: 'New target: Weight' })
     expect(within(dialog).getByLabelText('Target')).toHaveValue('')
     fireEvent.change(within(dialog).getByLabelText('Target'), { target: { value: '155' } })
-    mockPost.mockResolvedValue({ goal: detail({ id: 14 }) })
+    mockPost.mockResolvedValue(answer({ goal: detail({ id: 14 }) }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add goal' }))
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/phr/patient/7/goals/14'))
     expect(mockPost).toHaveBeenCalledWith('/api/phr/patients/7/goals', expect.objectContaining({ measure: 'weight', unit: 'lb', target_high: 155, set_on: calendarDay(), replaces_goal_id: 5 }))
@@ -101,7 +101,7 @@ describe('GoalDetail', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Edit goal: Weight' })
     expect(within(dialog).getByLabelText('Doctor')).toHaveValue('Synthetic Doctor, MD')
     fireEvent.change(within(dialog).getByLabelText('Target'), { target: { value: '158' } })
-    mockPatch.mockResolvedValue({ goal: detail({ target_high: 158 }) })
+    mockPatch.mockResolvedValue(answer({ goal: detail({ target_high: 158 }) }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save goal' }))
     expect(await screen.findByText('Get to 158 lb')).toBeInTheDocument()
     expect(mockPatch).toHaveBeenCalledWith(url, { direction: 'under', target_low: null, target_high: 158, target_secondary: null, clinician_name: 'Synthetic Doctor, MD', set_on: '2026-07-18', target_date: null, recheck_every: 'week' })
@@ -113,7 +113,7 @@ describe('GoalDetail', () => {
     const dialog = await screen.findByRole('dialog', { name: 'My plan: Weight' })
     fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'Synthetic Tablet' }))
     fireEvent.change(within(dialog).getByLabelText('Step 1'), { target: { value: ' Walk after dinner ' } })
-    mockPatch.mockResolvedValue({ goal: detail({ plan: [{ medication: null, text: 'Walk after dinner' }] }) })
+    mockPatch.mockResolvedValue(answer({ goal: detail({ plan: [{ medication: null, text: 'Walk after dinner' }] }) }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save plan' }))
     expect(await screen.findByText('Walk after dinner')).toBeInTheDocument()
     expect(mockPatch).toHaveBeenCalledWith(url, { plan: [{ medication_id: 22 }, { text: 'Walk after dinner' }] })
@@ -124,14 +124,60 @@ describe('GoalDetail', () => {
     const note = screen.getByRole('textbox', { name: 'For my next visit' })
     expect(screen.queryByRole('button', { name: 'Save note' })).toBeNull()
     fireEvent.change(note, { target: { value: 'Synthetic question?' } })
-    mockPatch.mockRejectedValueOnce('Synthetic failure')
+    mockPatch.mockResolvedValueOnce(answer({ message: 'Synthetic failure' }, 500))
     fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
     expect(await screen.findByText('Synthetic failure')).toBeInTheDocument()
     expect(note).toHaveValue('Synthetic question?')
-    mockPatch.mockResolvedValue({ goal: detail({ visit_note: 'Synthetic question?' }) })
+    mockPatch.mockResolvedValue(answer({ goal: detail({ visit_note: 'Synthetic question?' }) }))
     fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save note' })).toBeNull())
     expect(mockPatch).toHaveBeenLastCalledWith(url, { visit_note: 'Synthetic question?' })
+  })
+
+  it('keeps what is typed while the note is being saved', async () => {
+    await show(detail())
+    const note = screen.getByRole('textbox', { name: 'For my next visit' })
+    fireEvent.change(note, { target: { value: 'First question?' } })
+    let finish = (_: unknown): void => undefined
+    mockPatch.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+    fireEvent.change(note, { target: { value: 'First question? And another?' } })
+    finish(answer({ goal: detail({ visit_note: 'First question?' }) }))
+    expect(await screen.findByRole('button', { name: 'Save note' })).toBeEnabled()
+    expect(note).toHaveValue('First question? And another?')
+  })
+
+  it('sends one change at a time, so the last one made is the one shown', async () => {
+    await show(detail())
+    fireEvent.change(screen.getByRole('textbox', { name: 'For my next visit' }), { target: { value: 'Synthetic question?' } })
+    let finish = (_: unknown): void => undefined
+    mockPatch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finish goal' }))
+    expect(mockPatch).toHaveBeenCalledTimes(1)
+    mockPatch.mockResolvedValue(answer({ goal: detail({ visit_note: 'Synthetic question?', status: 'finished', finished_on: '2026-12-28', progress: { state: 'finished' } }) }))
+    finish(answer({ goal: detail({ visit_note: 'Synthetic question?' }) }))
+    expect(await screen.findByRole('button', { name: 'Reopen goal' })).toBeInTheDocument()
+    expect(mockPatch).toHaveBeenCalledTimes(2)
+  })
+
+  it('counts no change from a start that was only a limit', async () => {
+    const start = reading(5, '2026-01-05', { type: 'lab', comparator: '<' })
+    await show(detail({ progress: { baseline: start }, events: [{ kind: 'reading', on: '2026-02-05', reading: reading(4, '2026-02-05', { type: 'lab' }), met: null, reached: false }] }))
+    expect(screen.queryByText(/Down 1/)).toBeNull()
+  })
+
+  it('carries over a doctor no visit names when a new target is set, and lets another be named', async () => {
+    await show(detail({ clinician_name: 'Synthetic Doctor, MD', progress: { state: 'reached', reached_on: '2026-12-20', gap: null } }))
+    fireEvent.click(screen.getByRole('button', { name: /Set a new target/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'New target: Weight' })
+    expect(within(dialog).getByLabelText('Doctor')).toHaveValue('Synthetic Doctor, MD')
+  })
+
+  it('opens a target for editing exactly as it is stored', async () => {
+    await show(detail({ target_high: 1.234567 }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit goal' }))
+    expect(within(await screen.findByRole('dialog')).getByLabelText('Target')).toHaveValue('1.234567')
   })
 
   it('shows a viewer the goal with nothing to change', async () => {

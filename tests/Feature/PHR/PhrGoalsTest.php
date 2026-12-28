@@ -173,6 +173,85 @@ final class PhrGoalsTest extends TestCase
         $this->assertEquals([174, 173, -1], [$progress['baseline']['value'], $progress['latest']['value'], $progress['change']['primary']]);
     }
 
+    public function test_a_reading_added_later_for_earlier_that_day_does_not_move_the_start(): void
+    {
+        $this->weight('174', '2026-12-01', 'lb', ['observed_at' => '2026-12-01 09:00:00']);
+        $goal = $this->create([...self::WEIGHT, 'set_on' => '2026-12-01']);
+        $this->travel(1)->hours();
+        $this->weight('175', '2026-12-01', 'lb', ['observed_at' => '2026-12-01 08:00:00']);
+
+        $this->assertEquals(174, $this->read($goal['id'])['progress']['baseline']['value']);
+    }
+
+    public function test_a_lab_result_added_after_the_goal_on_its_first_day_is_progress(): void
+    {
+        $this->lab('138', '2025-12-05');
+        $goal = $this->create(['measure' => 'lab', 'analyte' => 'ldl', 'direction' => 'under', 'target_high' => 100, 'set_on' => '2026-12-01']);
+        $this->travel(1)->hours();
+        $this->lab('90', '2026-12-01');
+
+        $progress = $this->read($goal['id'])['progress'];
+
+        $this->assertEquals([138, 'reach', 'reached', '2026-12-01'], [$progress['baseline']['value'], $progress['aim'], $progress['state'], $progress['reached_on']]);
+    }
+
+    /** @param  array<string, mixed>  $vital */
+    #[DataProvider('unusualPressures')]
+    public function test_a_blood_pressure_that_cannot_be_compared_still_stops_an_older_one_deciding(array $vital, string $state, ?string $problem): void
+    {
+        $this->pressure(120, 75, '2026-11-01');
+        $this->vital(['vital_name' => 'Blood Pressure', 'vital_date' => '2026-11-20', ...$vital]);
+
+        $progress = $this->create(['measure' => 'blood_pressure', 'direction' => 'under', 'target_high' => 130, 'target_secondary' => 80, 'set_on' => '2026-10-01'])['progress'];
+
+        $this->assertSame([$state, $problem], [$progress['state'], $progress['blocked']['problem'] ?? null]);
+    }
+
+    /** @return array<string, array{array<string, mixed>, string, string|null}> */
+    public static function unusualPressures(): array
+    {
+        return [
+            'only the top number' => [['value_numeric' => 150, 'unit' => 'mmHg'], 'not_comparable', 'incomplete'],
+            'only the bottom number' => [['value_numeric_secondary' => 75, 'unit' => 'mmHg'], 'not_comparable', 'incomplete'],
+            'words' => [['vital_value' => 'Unable to obtain'], 'not_comparable', 'not_numeric'],
+            'a limit above the target' => [['vital_value' => '>140/75', 'value_numeric_secondary' => 75, 'unit' => 'mmHg'], 'not_yet', null],
+            'a limit on the bottom number' => [['vital_value' => '120/<90', 'value_numeric' => 120, 'value_numeric_secondary' => 90, 'unit' => 'mmHg'], 'not_comparable', 'incomplete'],
+            'both numbers in the text' => [['vital_value' => '118/74 mmHg'], 'on_target', null],
+            'no unit, so mmHg' => [['value_numeric' => 118, 'value_numeric_secondary' => 74], 'on_target', null],
+            'kilopascals' => [['value_numeric' => 16, 'value_numeric_secondary' => 10, 'unit' => 'kPa'], 'not_comparable', 'other_unit'],
+        ];
+    }
+
+    /** @param  array<string, mixed>  $vital */
+    #[DataProvider('writtenWeights')]
+    public function test_a_number_is_taken_from_the_text_only_when_it_is_the_one_there(array $vital, string $state, ?string $problem): void
+    {
+        $this->vital(['vital_name' => 'Weight', 'vital_date' => '2026-11-20', 'unit' => 'lb', ...$vital]);
+
+        $progress = $this->create([...self::WEIGHT, 'target_high' => 200])['progress'];
+
+        $this->assertSame([$state, $problem], [$progress['state'], $progress['blocked']['problem'] ?? null]);
+    }
+
+    /** @return array<string, array{array<string, mixed>, string, string|null}> */
+    public static function writtenWeights(): array
+    {
+        return [
+            'a number and its unit' => [['vital_value' => '190.5 lb'], 'on_target', null],
+            'a range' => [['vital_value' => '190-210 lb'], 'not_comparable', 'not_numeric'],
+            'a limit with its number stored as well' => [['vital_value' => '>200 lb', 'value_numeric' => 200], 'not_yet', null],
+            'a limit written with one sign' => [['vital_value' => '≤ 200 lb'], 'on_target', null],
+        ];
+    }
+
+    public function test_a_single_pressure_is_a_measurement_of_its_own(): void
+    {
+        $this->vital(['vital_name' => 'Systolic blood pressure', 'value_numeric' => 128, 'unit' => 'mmHg', 'vital_date' => '2026-11-20']);
+        $goal = $this->create(['measure' => 'vital', 'name' => 'Systolic blood pressure', 'unit' => 'mmHg', 'direction' => 'under', 'target_high' => 130]);
+
+        $this->assertSame('on_target', $goal['progress']['state']);
+    }
+
     public function test_the_choices_are_what_the_record_measures(): void
     {
         $this->weight('168', '2026-11-28');
@@ -216,6 +295,7 @@ final class PhrGoalsTest extends TestCase
             'a weight by another road' => [['measure' => 'vital', 'name' => 'Body weight'], 'name'],
             'no target' => [['target_high' => null], 'target_high'],
             'a range upside down' => [['direction' => 'between', 'target_low' => 170], 'target_high'],
+            'a range that is one number as stored' => [['direction' => 'between', 'target_low' => 5.0000001, 'target_high' => 5.0000002], 'target_high'],
             'one blood pressure number' => [['measure' => 'blood_pressure', 'target_high' => 130], 'target_secondary'],
             'a negative target' => [['target_high' => -1], 'target_high'],
             'set in the future' => [['set_on' => '2027-01-01'], 'set_on'],
@@ -318,11 +398,11 @@ final class PhrGoalsTest extends TestCase
 
     public function test_a_recheck_is_a_reminder_until_the_next_reading(): void
     {
-        $this->weight('168', '2026-11-20');
+        $first = $this->weight('168', '2026-11-20');
         $goal = $this->create([...self::WEIGHT, 'recheck_every' => 'week']);
 
         [$reminder] = $this->reminders();
-        $this->assertSame(["recheck-{$goal['id']}-20261127", 'recheck', 'Recheck weight', '2026-11-27', 'overdue', 'open'], [$reminder['key'], $reminder['kind'], $reminder['title'], $reminder['due_on'], $reminder['status'], $reminder['state']]);
+        $this->assertSame(["recheck-{$goal['id']}-20261127-{$first->id}", 'recheck', 'Recheck weight', '2026-11-27', 'overdue', 'open'], [$reminder['key'], $reminder['kind'], $reminder['title'], $reminder['due_on'], $reminder['status'], $reminder['state']]);
         $this->assertSame($goal['id'], $reminder['goal']['id']);
 
         $url = "/api/phr/patients/{$this->patient->id}/reminders/{$reminder['key']}";
@@ -330,12 +410,27 @@ final class PhrGoalsTest extends TestCase
         $this->assertSame([], $this->reminders());
 
         // Measured again: the old recheck is gone, and the next one starts open.
-        $this->weight('167', '2026-11-24');
-        $this->assertSame(["recheck-{$goal['id']}-20261201"], array_column($this->reminders(), 'key'));
+        $second = $this->weight('167', '2026-11-24');
+        $this->assertSame(["recheck-{$goal['id']}-20261201-{$second->id}"], array_column($this->reminders(), 'key'));
         $this->actingAs($this->owner)->putJson($url, ['status' => 'dismissed'])->assertNotFound();
 
         $this->weight('167', '2026-12-01');
         $this->assertSame([], $this->reminders());
+    }
+
+    public function test_a_next_reading_due_the_same_day_starts_a_recheck_of_its_own(): void
+    {
+        $this->travelTo(Carbon::parse('2027-02-27 10:00:00'));
+        $this->weight('168', '2027-01-30');
+        $this->create([...self::WEIGHT, 'recheck_every' => 'month']);
+        [$first] = $this->reminders();
+        $this->actingAs($this->owner)->putJson("/api/phr/patients/{$this->patient->id}/reminders/{$first['key']}", ['status' => 'dismissed'])->assertOk();
+
+        $this->weight('167', '2027-01-31');
+        [$second] = $this->reminders();
+
+        $this->assertSame(['2027-02-28', '2027-02-28'], [$first['due_on'], $second['due_on']]);
+        $this->assertSame('open', $second['state']);
     }
 
     public function test_a_long_interval_reminds_ahead(): void

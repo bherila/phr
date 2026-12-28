@@ -310,14 +310,16 @@ from the record on every read (`App\Services\PHR\Goals`), and `goals/goals.ts` s
   that the newest reading meets the target.
 - **An old number is not called on target.** Past its recheck date a goal says when it was last
   measured.
-- **Nothing is guessed.** Units are converted only for a lab test PHR knows. Otherwise the goal
-  says that the newest result cannot be compared, and why.
+- **Nothing is guessed.** Units are converted only for a lab test PHR knows and between pounds and
+  kilograms (to a tenth, as shown). A blood pressure with no unit is in mmHg, as elsewhere in PHR.
+  Otherwise the goal says that the newest result cannot be compared, and why.
 - **A target counts its own number** for a weight ("160 lb or less") and a range ("between"), and
   not for "under" or "over". A blood pressure needs both its numbers under.
-- **Readings are ordinary vitals.** Add reading (on a phone, a button fixed at the bottom and a
+- **Readings are ordinary vitals.** A lab result arrives with its report; for the other goals, Add reading (on a phone, a button fixed at the bottom and a
   screen of its own) writes one, says what it means for the goal, and can undo it. Deleting a goal
   leaves its readings.
-- **The chart** (`GoalChart`) draws the target as a dashed line with the side that meets it shaded.
+- **The chart** (`GoalChart`) draws the target as a dashed line with the side that meets it shaded; a
+  blood pressure has a line for each of its two targets and no shading.
   Its accessible name gives the first and last reading and the target.
 
 ## Labs

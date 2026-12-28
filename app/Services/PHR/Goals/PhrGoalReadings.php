@@ -3,6 +3,7 @@
 namespace App\Services\PHR\Goals;
 
 use App\Models\PhrGoal;
+use App\Models\PhrLabResult;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientVital;
 use App\Services\PHR\Labs\LabReading;
@@ -43,14 +44,46 @@ final class PhrGoalReadings
         $trends = $analytes === [] ? [] : $this->labs->trends($patient, $analytes);
         $vitals = $goals->contains(static fn (PhrGoal $goal): bool => $goal->measure !== PhrGoal::LAB) ? $this->vitals($patient) : collect();
 
+        $recorded = self::recorded($goals, $trends);
         $readings = [];
         foreach ($goals as $goal) {
             $readings[(int) $goal->id] = $goal->measure === PhrGoal::LAB
-                ? self::ofLab($trends[(string) $goal->analyte] ?? null)
+                ? self::ofLab($trends[(string) $goal->analyte] ?? null, $recorded)
                 : $this->ofVitals($goal, $vitals);
         }
 
         return $readings;
+    }
+
+    /**
+     * When PHR first held the lab results dated the day a goal was set: only of those does
+     * PhrGoalProgress ask whether the goal started from them.
+     *
+     * @param  Collection<array-key, PhrGoal>  $goals
+     * @param  array<string, array<string, mixed>>  $trends
+     * @return array<int, CarbonImmutable> by result id
+     */
+    private static function recorded(Collection $goals, array $trends): array
+    {
+        $ids = [];
+        foreach ($goals as $goal) {
+            if ($goal->measure !== PhrGoal::LAB || ! $goal->exists) {
+                continue;
+            }
+            foreach ($trends[(string) $goal->analyte]['points'] ?? [] as $point) {
+                if ($point['at'] !== null && str_starts_with($point['at'], $goal->set_on->toDateString())) {
+                    $ids[] = (int) $point['result_id'];
+                }
+            }
+        }
+        $recorded = [];
+        foreach ($ids === [] ? [] : PhrLabResult::query()->whereKey(array_unique($ids))->get(['id', 'created_at']) as $result) {
+            if ($result->created_at !== null) {
+                $recorded[(int) $result->id] = CarbonImmutable::instance($result->created_at);
+            }
+        }
+
+        return $recorded;
     }
 
     /** @return Collection<int, PhrPatientVital> */
@@ -82,10 +115,10 @@ final class PhrGoalReadings
         return self::ordered($readings);
     }
 
-    /** Which kind of goal counts a vital. */
+    /** Which kind of goal counts a vital, whether or not it can be compared with the target. */
     public function measureOf(PhrPatientVital $vital): string
     {
-        if (array_column($this->metrics->metricCandidates($vital), 'key') === ['systolic_bp', 'diastolic_bp']) {
+        if (self::isBloodPressure($vital->vital_name) || array_column($this->metrics->metricCandidates($vital), 'key') === ['systolic_bp', 'diastolic_bp']) {
             return PhrGoal::BLOOD_PRESSURE;
         }
 
@@ -95,6 +128,16 @@ final class PhrGoalReadings
     public static function isWeight(?string $name): bool
     {
         return preg_match('/^(body )?weight( measured)?$/', PhrGoal::fold($name)) === 1;
+    }
+
+    /** A name for the pair of numbers, and not for one of them or their mean. */
+    public static function isBloodPressure(?string $name): bool
+    {
+        $name = PhrGoal::fold($name);
+
+        return preg_match('/\b(blood pressure|bp)\b/', $name) === 1
+            && str_contains($name, 'systolic') === str_contains($name, 'diastolic')
+            && preg_match('/\bmean\b/', $name) !== 1;
     }
 
     /** 'lb', 'kg' or null for a unit that is neither. */
@@ -113,28 +156,24 @@ final class PhrGoalReadings
         if ($at === null) {
             return null;
         }
-        $metrics = $this->metrics->metricCandidates($vital);
-        $value = $metrics[0]['value'] ?? null;
-        $secondary = $goal->measure === PhrGoal::BLOOD_PRESSURE ? ($metrics[1]['value'] ?? null) : null;
-        $problem = null;
-        if ($value === null) {
+        [$value, $secondary, $problem] = $goal->measure === PhrGoal::BLOOD_PRESSURE ? self::pressure($vital) : [self::number($vital), null, null];
+        if ($problem !== null) {
+            // A blood pressure says what it lacks.
+        } elseif ($value === null) {
             $problem = GoalReading::NOT_NUMERIC;
-        } elseif ($goal->measure === PhrGoal::BLOOD_PRESSURE) {
-            foreach ($metrics as $metric) {
-                $problem ??= str_replace(['[', ']'], '', PhrGoal::fold($metric['unit'])) === 'mmhg' ? null : GoalReading::OTHER_UNIT;
-            }
         } elseif ($goal->measure === PhrGoal::WEIGHT) {
             $unit = self::weightUnit($vital->unit);
             $problem = $unit !== null ? null : (PhrGoal::fold($vital->unit) === '' ? GoalReading::NO_UNIT : GoalReading::OTHER_UNIT);
             if ($unit !== null && $unit !== $goal->unit) {
+                // To a tenth, as a scale shows it, so what the page says and whether the target is met agree.
                 $value = round($unit === 'kg' ? $value * self::POUNDS_PER_KILOGRAM : $value / self::POUNDS_PER_KILOGRAM, 1);
             }
-        } elseif (PhrGoal::fold($vital->unit) !== PhrGoal::fold($goal->unit)) {
+        } elseif ($goal->measure === PhrGoal::VITAL && PhrGoal::fold($vital->unit) !== PhrGoal::fold($goal->unit)) {
             $problem = PhrGoal::fold($vital->unit) === '' ? GoalReading::NO_UNIT : GoalReading::OTHER_UNIT;
         }
-        // A number that is only in the text may be a limit there (">200 lb").
-        $limit = $vital->value_numeric === null && preg_match('/^\s*([<>])\s*(=)?/', (string) $vital->vital_value, $parts) === 1
-            ? $parts[1].($parts[2] ?? '')
+        // The text may say that its number is a limit (">200 lb"), also when the number is stored by itself.
+        $limit = preg_match('/^\s*(?:([<>])\s*(=)?|([≤≥]))/u', (string) $vital->vital_value, $parts) === 1
+            ? (isset($parts[3]) ? ['≤' => '<=', '≥' => '>='][$parts[3]] : $parts[1].($parts[2] ?? ''))
             : null;
 
         return new GoalReading(
@@ -153,11 +192,51 @@ final class PhrGoalReadings
         );
     }
 
+    /** A vital's number, or null for anything that is not one: "65-75 kg" is two, and says neither. */
+    private static function number(PhrPatientVital $vital): ?float
+    {
+        if ($vital->value_numeric !== null) {
+            return (float) $vital->value_numeric;
+        }
+        if (preg_match('/^\s*(?:[<>]\s*=?|[≤≥])?\s*(-?(?:\d+(?:\.\d+)?|\.\d+))(.*)$/us', (string) $vital->vital_value, $parts) !== 1) {
+            return null;
+        }
+
+        return preg_match('/\d/', $parts[2]) === 1 && PhrGoal::fold($parts[2]) !== PhrGoal::fold($vital->unit) ? null : (float) $parts[1];
+    }
+
+    /**
+     * A blood pressure's two numbers, or why it cannot be compared. One with no unit is in mmHg,
+     * as everywhere in PHR (VitalMetricResolver).
+     *
+     * @return array{float|null, float|null, GoalReading::OTHER_UNIT|GoalReading::NOT_NUMERIC|GoalReading::INCOMPLETE|null}
+     */
+    private static function pressure(PhrPatientVital $vital): array
+    {
+        $text = (string) $vital->vital_value;
+        $written = preg_match('/^\s*(?:[<>]\s*=?|[≤≥])?\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*(?:mm\s*\[?hg\]?)?\s*$/iu', $text, $parts) === 1 ? $parts : null;
+        $first = $written !== null && $vital->value_numeric === null ? (float) $written[1] : self::number($vital);
+        $second = $vital->value_numeric_secondary !== null ? (float) $vital->value_numeric_secondary : ($written === null ? null : (float) $written[2]);
+        // A limit on the lower number has nowhere to be said.
+        if ($first === null || $second === null || preg_match('/\/\s*[<>≤≥]/u', $text) === 1) {
+            return [null, null, $first === null && $second === null ? GoalReading::NOT_NUMERIC : GoalReading::INCOMPLETE];
+        }
+        $unit = PhrGoal::fold($vital->unit) ?: 'mmhg';
+        foreach ([$unit, PhrGoal::fold($vital->secondary_unit) ?: $unit] as $one) {
+            if (str_replace(['[', ']'], '', $one) !== 'mmhg') {
+                return [null, null, GoalReading::OTHER_UNIT];
+            }
+        }
+
+        return [$first, $second, null];
+    }
+
     /**
      * @param  array<string, mixed>|null  $trend  one of PhrLabTrends::trends()
+     * @param  array<int, CarbonImmutable>  $recorded  recorded()'s
      * @return list<GoalReading>
      */
-    private static function ofLab(?array $trend): array
+    private static function ofLab(?array $trend, array $recorded): array
     {
         $readings = [];
         foreach ([...($trend['points'] ?? []), ...($trend['not_comparable'] ?? [])] as $point) {
@@ -182,6 +261,7 @@ final class PhrGoalReadings
                 written: $problem === null ? null : $point['source_value'],
                 writtenUnit: $problem === null ? null : $point['source_unit'],
                 reviewStatus: $point['review_status'],
+                recordedAt: $recorded[(int) $point['result_id']] ?? null,
             );
         }
 

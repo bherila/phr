@@ -19,15 +19,15 @@ import {
   type GoalChoices,
   type GoalDetail,
   type GoalDirection,
+  GoalRefused,
   goalUnit,
-  numberText,
   previewText,
   rangeText,
   readingText,
   type Recheck,
   RECHECK_OPTIONS,
   targetText,
-  typedNumber,
+  typedFor,
   updateGoal,
 } from './goals'
 
@@ -77,7 +77,7 @@ function defaultRecheck(measure: GoalChoice['measure']): Recheck {
 }
 
 function initialState(goal: Goal | null, choice: string | null): FormState {
-  const typed = (value: number | null | undefined): string => (value === null || value === undefined ? '' : numberText(value))
+  const typed = (value: number | null | undefined): string => (value === null || value === undefined ? '' : String(value))
   return {
     choice: goal === null ? choice : choiceKey(goal),
     name: '',
@@ -161,7 +161,7 @@ export function GoalFormDialog({ patientId, goal = null, startWith = null, repla
   const unitText = chosen === null ? '' : goalUnit({ measure: chosen.measure, unit: pickUnit ? form.unit || 'lb' : chosen.unit })
   const recheck = touchedRecheck || goal !== null || measure === null ? form.recheck : defaultRecheck(measure)
   const direction = pair ? 'under' : form.direction
-  const numbers = { low: typedNumber(form.low), high: typedNumber(form.high), secondary: typedNumber(form.secondary) }
+  const numbers = { low: typedFor(measure, form.low), high: typedFor(measure, form.high), secondary: typedFor(measure, form.secondary) }
   const complete = (direction === 'under' || numbers.low !== null) && (direction === 'over' || numbers.high !== null) && (!pair || numbers.secondary !== null)
     && (direction !== 'between' || (numbers.low ?? 0) < (numbers.high ?? 0))
   const aim = chosen === null ? null : {
@@ -228,7 +228,7 @@ export function GoalFormDialog({ patientId, goal = null, startWith = null, repla
             ...(replaces === null ? {} : { replaces_goal_id: replaces.id }),
           }))
     } catch (caught) {
-      const refused = caught !== null && typeof caught === 'object' && 'errors' in caught ? (caught as { errors: Record<string, string[]> }).errors : {}
+      const refused = caught instanceof GoalRefused ? caught.errors : {}
       const placed: FieldErrors<Record<Field, string>> = {}
       for (const [name, messages] of Object.entries(refused)) {
         const field = SERVER_FIELDS[name]
@@ -257,7 +257,8 @@ export function GoalFormDialog({ patientId, goal = null, startWith = null, repla
   const matching = needle === '' ? offered : offered.filter((choice) => choice.name.toLowerCase().includes(needle))
   const listed = showAll ? matching : offered.filter((choice) => choice.goal_id === null).filter((choice, index) => index < FIRST_CHOICES || choiceKey(choice) === form.choice)
   const range = chosen?.range ? rangeText(chosen.range, unitText) : null
-  const clinicians = [...new Set([...(goal?.clinician_name ? [goal.clinician_name] : []), ...(choices?.clinicians ?? [])])]
+  const setWith = (goal ?? replaces)?.clinician_name
+  const clinicians = [...new Set([...(setWith ? [setWith] : []), ...(choices?.clinicians ?? [])])]
 
   return (
     <RecordFormDialog

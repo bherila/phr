@@ -399,7 +399,9 @@ final class PhrNativeBackupCatalog
             // A person's goals, then what they are doing about each, after the medications it names.
             'phr_goals' => [
                 'patient_column' => 'patient_id',
-                'relationships' => ['created_by_user_id' => self::actor(true)],
+                // Not an actor to map: a goal a manager set would stop the owner's archive from
+                // restoring where that manager has no account.
+                'excluded_columns' => ['created_by_user_id' => 'Names an account of the installation that wrote the archive, and nothing shows it; restore sets it to null.'],
             ],
             'phr_goal_plan_items' => [
                 'patient_column' => 'patient_id',

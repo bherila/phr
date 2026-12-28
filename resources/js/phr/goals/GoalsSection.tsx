@@ -13,7 +13,7 @@ const MAX_CARDS = 6
 function GoalCard({ patientId, goal }: { patientId: number, goal: Goal }): ReactElement {
   const { latest } = goal.progress
   const standing = goalStanding(goal)
-  // A blood pressure's two targets make no single band.
+  // A limit ("<90") has no place on the line. A blood pressure's two targets make no single band.
   const band = goal.measure === 'blood_pressure' ? { min: null, max: null } : { min: goal.target_low, max: goal.target_high }
   return (
     <NumberCard
@@ -24,7 +24,7 @@ function GoalCard({ patientId, goal }: { patientId: number, goal: Goal }): React
       date={latest?.at ?? null}
       reviewStatus={latest?.review_status ?? undefined}
       status={<StatusDot tone={standing.tone} label={standing.label} />}
-      chart={<Sparkline points={goal.readings} {...band} className="max-w-28 shrink" />}
+      chart={<Sparkline points={goal.readings.filter((reading) => reading.comparator === null)} {...band} className="max-w-28 shrink" />}
       footer={aimText(goal)}
     />
   )

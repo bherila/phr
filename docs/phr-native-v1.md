@@ -108,7 +108,10 @@ so no relationship of an existing table is added (`TABLE_RELATIONSHIPS` is uncha
 `phr_goals` holds the targets a person set for a measurement, and `phr_goal_plan_items` the
 lines of each goal's plan. A line's relationships are its goal (required) and a home
 medication (nullable), both of the same patient. A goal's progress is computed from the
-archive's own results and vitals, so none is stored. Together they are the `goals`
+archive's own results and vitals, so none is stored. Who created a goal is left out: it names an
+account of the installation that wrote the archive, and one set by a manager must not stop the
+owner restoring elsewhere. A goal deletes for good and leaves no marker, so, as with any row
+removed that way, restoring an archive from before the deletion brings it back. Together they are the `goals`
 generation, after `sinus_event_feedback`: an archive written before them restores with no goals.
 
 ## Archives older than a table

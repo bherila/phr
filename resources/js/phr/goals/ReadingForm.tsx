@@ -6,7 +6,7 @@ import { formatDate } from '@/lib/dateFormat'
 import { cn } from '@/lib/utils'
 import { errorMessage } from '@/phr/shared'
 
-import { calendarDay, type Goal, goalUnit, logReading, readingText, typedNumber } from './goals'
+import { calendarDay, type Goal, goalUnit, logReading, readingText, typedFor } from './goals'
 
 export interface SavedReading {
   goalId: number
@@ -37,8 +37,8 @@ export function ReadingForm({ patientId, goal, onSaved, onCancel, large = false 
 
   async function save(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
-    const value = typedNumber(first)
-    const secondary = pair ? typedNumber(second) : null
+    const value = typedFor(goal.measure, first)
+    const secondary = pair ? typedFor(goal.measure, second) : null
     if (value === null || (pair && secondary === null)) {
       setError(pair ? 'Enter both numbers.' : 'Enter a number.')
       return

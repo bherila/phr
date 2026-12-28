@@ -41,8 +41,9 @@ use Illuminate\Support\Facades\DB;
  * end by the day the supply runs out.
  *
  * Recheck: a goal in progress whose person asked to be reminded is due so long after its newest
- * reading (PhrGoalProgress::recheckBy()). The next reading moves the day on, and with it the
- * key, so dismissing one recheck never hides the one after it. Only the browser's panel lists
+ * reading (PhrGoalProgress::recheckBy()). The key names that reading as well as the day: a next
+ * reading can be due the same day (a month after January 30 and 31), and dismissing one recheck
+ * never hides the one after it. Only the browser's panel lists
  * these: reminders.list keeps to refills, whose shape its clients were given.
  *
  * @phpstan-type Reminder array{
@@ -83,8 +84,8 @@ final class PhrReminderService
     /** An item's state when nothing hides it: neither dismissed nor snoozed until a date still ahead. */
     public const string OPEN = 'open';
 
-    /** An item key: its kind and the id of the record it follows from, and for a recheck the day it is due. */
-    public const string KEY_PATTERN = '(?:refill-[1-9][0-9]{0,18}|recheck-[1-9][0-9]{0,18}-[0-9]{8})';
+    /** An item key: its kind and the id of the record it follows from, and for a recheck the day it is due and the reading it counts from (0 for none). */
+    public const string KEY_PATTERN = '(?:refill-[1-9][0-9]{0,18}|recheck-[1-9][0-9]{0,18}-[0-9]{8}-[0-9]{1,19})';
 
     public function __construct(private readonly PhrGoalReadings $goalReadings) {}
 
@@ -301,7 +302,8 @@ final class PhrReminderService
      */
     private static function recheck(PhrGoal $goal, array $readings, CarbonImmutable $today): ?array
     {
-        $dueOn = $goal->status === PhrGoal::ACTIVE ? PhrGoalProgress::recheckBy($goal, $readings === [] ? null : $readings[array_key_last($readings)]) : null;
+        $newest = $readings === [] ? null : $readings[array_key_last($readings)];
+        $dueOn = $goal->status === PhrGoal::ACTIVE ? PhrGoalProgress::recheckBy($goal, $newest) : null;
         if ($dueOn === null) {
             return null;
         }
@@ -313,7 +315,7 @@ final class PhrReminderService
         $dueIn = (int) $today->diffInDays($dueOn, false);
 
         return [
-            'key' => self::KIND_RECHECK.'-'.$goal->id.'-'.$dueOn->format('Ymd'),
+            'key' => self::KIND_RECHECK.'-'.$goal->id.'-'.$dueOn->format('Ymd').'-'.($newest->id ?? 0),
             'kind' => self::KIND_RECHECK,
             'title' => 'Recheck '.$name,
             'due_on' => $dueOn->toDateString(),

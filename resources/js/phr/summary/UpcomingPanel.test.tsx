@@ -78,7 +78,7 @@ describe('UpcomingPanel', () => {
     const { medication: _medication, fill: _fill, ...shared } = reminder() as Refill
     serve([{
       ...shared,
-      key: 'recheck-3-20261127',
+      key: 'recheck-3-20261127-44',
       kind: 'recheck',
       title: 'Recheck LDL cholesterol',
       due_on: '2026-11-27',
@@ -89,9 +89,8 @@ describe('UpcomingPanel', () => {
     render(<UpcomingPanel patientId={7} />)
 
     expect(await screen.findByRole('link', { name: 'Recheck LDL cholesterol' })).toHaveAttribute('href', '/phr/patient/7/goals/3')
-    expect(screen.getByText('By 2026-11-27 (3 days ago)')).toBeInTheDocument()
+    expect(screen.getByText('By 2026-11-27 (3 days ago)')).toHaveAttribute('data-tone', 'neutral')
     expect(screen.getByText('For your goal, under 100 mg/dL')).toBeInTheDocument()
-    expect(document.querySelector('.bg-warning')).toBeNull()
   })
 
   it('dismisses an item and reloads the list', async () => {

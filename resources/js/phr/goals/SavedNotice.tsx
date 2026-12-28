@@ -36,7 +36,8 @@ export function SavedNotice({ patientId, saved, goal, onUndone, onDone }: SavedN
     <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm">
       <div className="min-w-0 flex-[1_1_200px]">
         <p className="font-semibold text-foreground">{saved.text} saved</p>
-        {goal && <p className="text-muted-foreground">{savedText(goal)}</p>}
+        {/* The goal goes by its newest reading, which one for an earlier day is not. */}
+        {goal && <p className="text-muted-foreground">{goal.progress.latest?.id === saved.vitalId ? savedText(goal) : goal.readings.some((reading) => reading.id === saved.vitalId) && 'Your goal goes by a newer reading.'}</p>}
         {error && <p role="alert" className="text-destructive">{error}</p>}
       </div>
       <div className="flex gap-2">

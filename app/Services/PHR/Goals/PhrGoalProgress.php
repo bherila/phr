@@ -188,10 +188,11 @@ final class PhrGoalProgress
         $start = null;
         foreach ($readings as $at => $reading) {
             $logged = $reading->day() === $setOn && $reading->recordedAt !== null && $goal->created_at !== null && $reading->recordedAt->gt($goal->created_at);
-            if ($reading->day() > $setOn || $logged) {
+            if ($reading->day() > $setOn) {
                 break;
             }
-            $start = $at;
+            // A later one of that day may still have been there when the goal was set.
+            $start = $logged ? $start : $at;
         }
 
         return $start ?? ($readings === [] ? null : 0);

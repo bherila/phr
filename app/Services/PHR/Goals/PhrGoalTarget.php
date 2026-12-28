@@ -19,7 +19,8 @@ final class PhrGoalTarget
     {
         $direction = (string) ($input['direction'] ?? '');
         [$low, $high, $second] = array_map(
-            static fn (string $key): ?float => isset($input[$key]) ? (float) $input[$key] : null,
+            // To the places the columns keep, so what is checked here is what is stored.
+            static fn (string $key): ?float => isset($input[$key]) ? round((float) $input[$key], 6) : null,
             ['target_low', 'target_high', 'target_secondary'],
         );
         if ($measure === PhrGoal::BLOOD_PRESSURE) {

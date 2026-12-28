@@ -4,10 +4,11 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 
 import type { Goal, GoalChoices } from './goals'
 import { GoalsPage } from './GoalsPage'
-import { detail, goal, LDL, PRESSURE, reading } from './testGoals'
+import { answer, detail, goal, LDL, PRESSURE, reading } from './testGoals'
 
 const mockGet = jest.fn()
 const mockPost = jest.fn()
+const mockPostRaw = jest.fn()
 const mockDelete = jest.fn()
 const mockPush = jest.fn()
 
@@ -15,6 +16,7 @@ jest.mock('@/fetchWrapper', () => ({
   fetchWrapper: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
+    postRaw: (...args: unknown[]) => mockPostRaw(...args),
     delete: (...args: unknown[]) => mockDelete(...args),
   },
 }))
@@ -41,7 +43,7 @@ function show(): void {
 }
 
 beforeEach(() => {
-  for (const mock of [mockGet, mockPost, mockDelete, mockPush]) mock.mockReset()
+  for (const mock of [mockGet, mockPost, mockPostRaw, mockDelete, mockPush]) mock.mockReset()
 })
 
 describe('GoalsPage', () => {
@@ -68,7 +70,7 @@ describe('GoalsPage', () => {
     expect(mockPost).not.toHaveBeenCalled()
 
     mockPost.mockResolvedValue({ vital: { id: 88, patient_id: 7, vital_name: 'Weight' } })
-    serve([goal({ progress: { gap: { primary: 7, secondary: null } } })])
+    serve([goal({ progress: { latest: reading(167, '2026-12-28', { id: 88 }), gap: { primary: 7, secondary: null } } })])
     fireEvent.change(within(form).getByLabelText('Weight in lb'), { target: { value: '167' } })
     fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
 
@@ -80,6 +82,20 @@ describe('GoalsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
     await waitFor(() => expect(screen.queryByText('167 lb saved')).toBeNull())
     expect(mockDelete).toHaveBeenCalledWith(`${base}/vitals/88`, {})
+  })
+
+  it('does not say of a reading for an earlier day what the newest one means', async () => {
+    serve([goal()])
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a Weight reading' }))
+    mockPost.mockResolvedValue({ vital: { id: 88 } })
+    const newest = reading(150, '2026-12-28', { id: 90 })
+    serve([goal({ progress: { state: 'on_target', latest: newest, gap: null }, readings: [reading(200, '2026-12-01', { id: 88 }), newest] })])
+    const form = screen.getByRole('form', { name: 'Add a Weight reading' })
+    fireEvent.change(within(form).getByLabelText('Weight in lb'), { target: { value: '200' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Your goal goes by a newer reading.')).toBeInTheDocument()
+    expect(screen.queryByText(/^That is/)).toBeNull()
   })
 
   it('takes both numbers of a blood pressure, on the day it was measured, from a phone', async () => {
@@ -115,15 +131,15 @@ describe('GoalsPage', () => {
     expect(within(dialog).getByText('Enter a target to see how far it is.')).toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add goal' }))
     expect(within(dialog).getByText('Enter a number, like 100.')).toBeInTheDocument()
-    expect(mockPost).not.toHaveBeenCalled()
+    expect(mockPostRaw).not.toHaveBeenCalled()
 
     fireEvent.change(target, { target: { value: '5.7' } })
     expect(within(dialog).getByText('0.3 to go')).toBeInTheDocument()
     fireEvent.change(within(dialog).getByLabelText('Set on'), { target: { value: '2026-01-05' } })
-    mockPost.mockResolvedValue({ goal: detail({ id: 12 }) })
+    mockPostRaw.mockResolvedValue(answer({ goal: detail({ id: 12 }) }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add goal' }))
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith('/phr/patient/7/goals/12'))
-    expect(mockPost).toHaveBeenCalledWith(`${base}/goals`, {
+    expect(mockPostRaw).toHaveBeenCalledWith(`${base}/goals`, {
       measure: 'lab', analyte: 'hba1c', name: 'Hemoglobin A1c', unit: '%', direction: 'under', target_low: null, target_high: 5.7, target_secondary: null,
       clinician_name: null, set_on: '2026-01-05', target_date: null, recheck_every: '6_months',
     })
@@ -135,7 +151,7 @@ describe('GoalsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Set a goal for Hemoglobin A1c' }))
     const dialog = await screen.findByRole('dialog')
     fireEvent.change(await within(dialog).findByLabelText('Target'), { target: { value: '5.7' } })
-    mockPost.mockRejectedValue({ message: 'Refused', errors: { target_high: ['That target is too high.'] } })
+    mockPostRaw.mockResolvedValue(answer({ message: 'Refused', errors: { target_high: ['That target is too high.'] } }, 422))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add goal' }))
     expect(await within(dialog).findByText('That target is too high.')).toBeInTheDocument()
     expect(within(dialog).getByLabelText('Target')).toHaveAttribute('aria-invalid', 'true')
@@ -151,9 +167,9 @@ describe('GoalsPage', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: /^Something else/ }))
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Synthetic steps' } })
     fireEvent.change(within(dialog).getByLabelText('Target'), { target: { value: '9000' } })
-    mockPost.mockResolvedValue({ goal: detail({ id: 13 }) })
+    mockPostRaw.mockResolvedValue(answer({ goal: detail({ id: 13 }) }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add goal' }))
-    await waitFor(() => expect(mockPost).toHaveBeenCalledWith(`${base}/goals`, expect.objectContaining({ measure: 'vital', analyte: null, name: 'Synthetic steps', unit: null, target_high: 9000, recheck_every: 'week' })))
+    await waitFor(() => expect(mockPostRaw).toHaveBeenCalledWith(`${base}/goals`, expect.objectContaining({ measure: 'vital', analyte: null, name: 'Synthetic steps', unit: null, target_high: 9000, recheck_every: 'week' })))
   })
 
   it('shows a viewer the goals with nothing to change', async () => {

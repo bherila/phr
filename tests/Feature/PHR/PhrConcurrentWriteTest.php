@@ -397,6 +397,17 @@ final class PhrConcurrentWriteTest extends TestCase
         $this->assertSame(0, DB::table('phr_goal_plan_items')->count());
     }
 
+    public function test_a_goal_plan_does_not_name_a_medication_rejected_since_it_was_read_and_keeps_the_plan_it_had(): void
+    {
+        $goal = $this->weightGoal();
+        $this->actingAs($this->owner)->patchJson($this->goalUrl($goal), ['plan' => [['text' => 'Synthetic walk']]])->assertOk();
+        $medication = PhrMedication::query()->create(['patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'name' => 'Synthetic Statin', 'status' => 'active']);
+        $this->afterFirstRead(PhrMedication::class, $medication->id, static fn () => PhrMedication::query()->whereKey($medication->id)->update(['review_status' => PhrReviewStatus::REJECTED]));
+
+        $this->actingAs($this->owner)->patchJson($this->goalUrl($goal), ['plan' => [['medication_id' => $medication->id]]])->assertUnprocessable()->assertJsonValidationErrors('plan');
+        $this->assertSame(['Synthetic walk'], DB::table('phr_goal_plan_items')->pluck('body')->all());
+    }
+
     private function weightGoal(): PhrGoal
     {
         return PhrGoal::query()->create([

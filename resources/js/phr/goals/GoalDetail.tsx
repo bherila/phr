@@ -232,7 +232,8 @@ function Fact({ label, children }: { label: string, children: ReactNode }): Reac
 
 /** "Down 20", against the reading the goal started from. */
 function sinceStart(goal: Goal, value: number | null): string | null {
-  const start = goal.progress.baseline?.value ?? null
+  // A limit ("<5") is not a number to count from.
+  const start = goal.progress.baseline?.comparator == null ? goal.progress.baseline?.value ?? null : null
   if (value === null || start === null || goal.measure === 'blood_pressure' || value === start) return null
   return `${value < start ? 'Down' : 'Up'} ${numberText(Math.abs(value - start))}`
 }
@@ -276,7 +277,8 @@ function VisitNote({ goal, canManage, onSave }: { goal: Goal, canManage: boolean
     setError(null)
     try {
       await onSave(text.trim() || null)
-      setText(text.trim())
+      // What was typed while it was being saved stays, still to be saved.
+      setText((current) => (current === text ? text.trim() : current))
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {

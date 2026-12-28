@@ -302,7 +302,7 @@ final class PhrGoalService
                 throw ValidationException::withMessages(['name' => 'Name what you want to measure.']);
             }
             // Under these names a reading is a weight or a blood pressure, which this goal would never count.
-            if (PhrGoalReadings::isWeight($name) || in_array(PhrGoal::fold($name), ['blood pressure', 'bp'], true)) {
+            if (PhrGoalReadings::isWeight($name) || PhrGoalReadings::isBloodPressure($name)) {
                 throw ValidationException::withMessages(['name' => 'Choose Weight or Blood pressure instead.']);
             }
 
@@ -354,10 +354,10 @@ final class PhrGoalService
         sort($named);
         foreach ($named as $id) {
             $medication = self::standingMedications((int) $goal->patient_id)->find($id);
-            if (! $medication instanceof PhrMedication) {
+            // Also as it stands once locked: a review may have rejected it since it was read.
+            if (! $medication instanceof PhrMedication || ! PhrRecordLifecycle::stands(PhrRowLock::refresh($medication))) {
                 throw ValidationException::withMessages(['plan' => 'A medication in the plan is no longer in the record.']);
             }
-            PhrRowLock::refresh($medication);
         }
         PhrGoalPlanItem::query()->where('goal_id', $goal->id)->delete();
         foreach ($items as $position => $item) {

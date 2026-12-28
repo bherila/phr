@@ -57,7 +57,7 @@ const ProgressSchema = z.object({
     type: z.enum(['lab', 'vital']),
     id: z.number(),
     at: z.string(),
-    problem: z.enum(['other_unit', 'no_unit', 'not_numeric', 'limit']),
+    problem: z.enum(['other_unit', 'no_unit', 'not_numeric', 'incomplete', 'limit']),
     written: z.string().nullable(),
     unit: z.string().nullable(),
   }).nullable(),
@@ -150,17 +150,50 @@ export async function getGoalChoices(patientId: number): Promise<GoalChoices> {
   return GoalChoicesSchema.parse(await fetchWrapper.get(`${goalsUrl(patientId)}/choices`))
 }
 
-export async function createGoal(patientId: number, payload: Record<string, unknown>): Promise<GoalDetail> {
-  const raw: unknown = await fetchWrapper.post(goalsUrl(patientId), payload)
-  void reviewStateChanged(patientId)
-  return WrittenGoalSchema.parse(raw).goal
+/** A goal the server refused, with what it said of each field. */
+export class GoalRefused extends Error {
+  constructor(message: string, readonly errors: Record<string, string[]>) {
+    super(message)
+  }
 }
 
+const RefusalSchema = z.object({ message: z.string().min(1).catch('Request failed.'), errors: z.record(z.string(), z.array(z.string())).catch({}) })
+
+async function writtenGoal(response: Response): Promise<GoalDetail> {
+  const body: unknown = await response.json().catch(() => null)
+  if (!response.ok) {
+    const refusal = RefusalSchema.safeParse(body)
+    throw refusal.success ? new GoalRefused(refusal.data.message, refusal.data.errors) : new Error(response.statusText || 'Request failed.')
+  }
+  return WrittenGoalSchema.parse(body).goal
+}
+
+export async function createGoal(patientId: number, payload: Record<string, unknown>): Promise<GoalDetail> {
+  const goal = await writtenGoal(await fetchWrapper.postRaw(goalsUrl(patientId), payload))
+  void reviewStateChanged(patientId)
+  return goal
+}
+
+/** The write each goal is waiting for. */
+const writing = new Map<number, Promise<unknown>>()
+
+/**
+ * Changes a goal, after any change to it still on its way: each answers with the whole goal, so
+ * an older answer arriving last would show the goal as it no longer is.
+ */
 export async function updateGoal(patientId: number, goalId: number, payload: Record<string, unknown>): Promise<GoalDetail> {
-  const raw: unknown = await fetchWrapper.patch(`${goalsUrl(patientId)}/${goalId}`, payload)
-  // The sidebar counts goals in progress.
-  if ('status' in payload) void reviewStateChanged(patientId)
-  return WrittenGoalSchema.parse(raw).goal
+  const send = async (): Promise<GoalDetail> => writtenGoal(await fetchWrapper.patchRaw(`${goalsUrl(patientId)}/${goalId}`, payload))
+  const before = writing.get(goalId)
+  const mine = before === undefined ? send() : before.then(send, send)
+  writing.set(goalId, mine)
+  try {
+    const goal = await mine
+    // The sidebar counts goals in progress.
+    if ('status' in payload) void reviewStateChanged(patientId)
+    return goal
+  } finally {
+    if (writing.get(goalId) === mine) writing.delete(goalId)
+  }
 }
 
 export async function deleteGoal(patientId: number, goalId: number): Promise<void> {
@@ -205,10 +238,16 @@ function localMinute(date: Date): string {
   return `${calendarDay(date)}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`
 }
 
-/** A typed positive number, or null for anything else ("", "12a", "0"). A decimal comma is read as a point. */
+/** A typed number, zero included, or null for anything else ("", "12a", "-4"). A decimal comma is read as a point. */
 export function typedNumber(text: string): number | null {
   const plain = text.trim().replace(/^(\d*),(\d{1,2})$/, '$1.$2')
-  return /^(\d+(\.\d*)?|\.\d+)$/.test(plain) && Number(plain) > 0 ? Number(plain) : null
+  return /^(\d+(\.\d*)?|\.\d+)$/.test(plain) ? Number(plain) : null
+}
+
+/** The same for one measurement: nobody weighs 0, or has a blood pressure of it. */
+export function typedFor(measure: GoalMeasure | null, text: string): number | null {
+  const value = typedNumber(text)
+  return value === 0 && (measure === 'weight' || measure === 'blood_pressure') ? null : value
 }
 
 export function numberText(value: number): string {
@@ -313,6 +352,7 @@ function blockedText(goal: Goal): string {
   switch (blocked.problem) {
     case 'other_unit': return `${latest} is in ${displayUnits(blocked.unit) || 'another unit'}, the goal is in ${goalUnit(goal) || 'no unit'}`
     case 'no_unit': return `${latest} has no unit`
+    case 'incomplete': return `${latest} does not give both numbers`
     case 'limit': return `${latest} is only a limit, ${withUnit(blocked.written ?? '', goalUnit(goal))}`
     case 'not_numeric': return blocked.written ? `${latest} is “${blocked.written}”, not a number` : `${latest} is not a number`
   }

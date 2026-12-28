@@ -1,4 +1,4 @@
-import { aimText, endedText, type Goal, goalStanding, meetsTarget, previewText, readingText, savedText, setByText, targetText, typedNumber } from './goals'
+import { aimText, endedText, type Goal, goalStanding, meetsTarget, previewText, readingText, savedText, setByText, targetText, typedFor, typedNumber } from './goals'
 import { goal, LDL, PRESSURE, reading } from './testGoals'
 
 const words = (value: Goal): string[] => {
@@ -78,8 +78,9 @@ describe('what a goal says', () => {
 
 describe('a goal still being typed', () => {
   it('reads a decimal comma and refuses what is not a positive number', () => {
-    expect([typedNumber(' 5.7 '), typedNumber('5,7'), typedNumber('.5')]).toEqual([5.7, 5.7, 0.5])
-    expect(['', '12a', '0', '-4', '1,000', '1e3'].map(typedNumber)).toEqual([null, null, null, null, null, null])
+    expect([typedNumber(' 5.7 '), typedNumber('5,7'), typedNumber('.5'), typedNumber('0')]).toEqual([5.7, 5.7, 0.5, 0])
+    expect([typedFor('vital', '0'), typedFor('weight', '0'), typedFor('blood_pressure', '0')]).toEqual([0, null, null])
+    expect(['', '12a', '-4', '1,000', '1e3'].map(typedNumber)).toEqual([null, null, null, null, null])
   })
 
   it('counts the target number only for a weight or a range', () => {

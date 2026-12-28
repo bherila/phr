@@ -1920,7 +1920,8 @@ final class PhrNativeRestoreTest extends TestCase
         $patient = $this->patientWithOwnerGrant((int) $owner->id);
         $medication = PhrMedication::query()->create(['patient_id' => $patient->id, 'user_id' => $owner->id, 'name' => 'Synthetic Statin', 'status' => 'active']);
         $goal = PhrGoal::query()->create([
-            'patient_id' => $patient->id, 'created_by_user_id' => $owner->id, 'measure' => PhrGoal::LAB, 'analyte' => 'ldl',
+            // Set by someone the record is shared with, who has no account where it is restored.
+            'patient_id' => $patient->id, 'created_by_user_id' => User::factory()->create()->id, 'measure' => PhrGoal::LAB, 'analyte' => 'ldl',
             'name' => 'LDL cholesterol', 'unit' => 'mg/dL', 'direction' => PhrGoal::UNDER, 'target_high' => 100, 'clinician_name' => 'Synthetic Doctor',
             'set_on' => '2026-01-05', 'recheck_every' => '6_months', 'status' => PhrGoal::ACTIVE, 'visit_note' => 'Synthetic note',
         ]);
@@ -1940,6 +1941,7 @@ final class PhrNativeRestoreTest extends TestCase
         $restored = PhrGoal::query()->sole();
         $this->assertSame(['ldl', '100.000000', 'Synthetic Doctor', '6_months', 'Synthetic note'], array_values($restored->only(['analyte', 'target_high', 'clinician_name', 'recheck_every', 'visit_note'])));
         $this->assertSame('2026-01-05', $restored->set_on->toDateString());
+        $this->assertNull($restored->created_by_user_id);
         $this->assertSame(['Synthetic Statin', 'Synthetic walk'], $restored->planItems->map(static fn (PhrGoalPlanItem $item): ?string => $item->medication->name ?? $item->body)->all());
         $this->assertSame([], $this->foreignKeyViolations());
 

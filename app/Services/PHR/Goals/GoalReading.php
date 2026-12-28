@@ -20,9 +20,12 @@ final readonly class GoalReading
     /** It is words, not a number. */
     public const string NOT_NUMERIC = 'not_numeric';
 
+    /** A blood pressure without both its numbers. */
+    public const string INCOMPLETE = 'incomplete';
+
     /**
      * @param  'lab'|'vital'  $type
-     * @param  self::OTHER_UNIT|self::NO_UNIT|self::NOT_NUMERIC|null  $problem
+     * @param  self::OTHER_UNIT|self::NO_UNIT|self::NOT_NUMERIC|self::INCOMPLETE|null  $problem
      * @param  float|null  $secondary  a blood pressure's lower number
      * @param  string|null  $written  the value as its source wrote it, for a reading with a problem
      * @param  CarbonImmutable|null  $recordedAt  when PHR first held it
