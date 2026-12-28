@@ -242,6 +242,22 @@ final class PhrLabTrendsTest extends TestCase
         $this->assertCount(2, $this->trend((string) $zinc->id)['points']);
     }
 
+    public function test_the_list_carries_each_tests_newest_measurements_for_a_small_trend(): void
+    {
+        $this->sodium('<120', '2025-12-01');
+        foreach (range(1, 10) as $day) {
+            $this->sodium((string) (130 + $day), sprintf('2026-01-%02d', $day));
+        }
+        $this->sodium('Hemolyzed', '2026-01-11');
+        $this->sodium('150', '2026-01-12', ['review_status' => 'rejected']);
+
+        $test = $this->actingAs($this->owner)->getJson($this->url('lab-trends'))->assertOk()->json('tests.0');
+        // The latest result is what the lab last reported; the trend is only of what can be drawn.
+        $this->assertSame(['Hemolyzed', 12], [$test['latest']['source_value'], $test['count']]);
+        $this->assertEquals([133, 134, 135, 136, 137, 138, 139, 140], array_column($test['recent'], 'value'));
+        $this->assertSame('2026-01-10 00:00:00', $test['recent'][7]['at']);
+    }
+
     public function test_a_panel_is_its_tests_across_draws_whatever_was_ordered(): void
     {
         $this->sodium('138', '2026-01-01 08:00:00', ['test_name' => 'BMP']);
@@ -511,6 +527,10 @@ final class PhrLabTrendsTest extends TestCase
             'lab_trends.get' => $this->trend('sodium'),
             'lab_panels.get' => $this->panel('bmp'),
         ];
+        // The small trends are the page's own; an agent asks for a test's points.
+        foreach (['tests', 'unmatched'] as $list) {
+            $browser['lab_trends.list'][$list] = array_map(static fn (array $test): array => array_diff_key($test, ['recent' => true]), $browser['lab_trends.list'][$list]);
+        }
         $client = Client::query()->create([
             'name' => 'Synthetic Lab Client', 'secret' => null, 'provider' => 'users',
             'redirect_uris' => ['https://client.example.test/callback'], 'grant_types' => ['authorization_code', 'refresh_token'], 'revoked' => false,

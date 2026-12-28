@@ -32,6 +32,7 @@ use App\Services\PHR\Fills\PatientNameMatcher;
 use App\Services\PHR\Import\Ehi\EhiImportPresenter;
 use App\Services\PHR\Import\PhrImportJobDao;
 use App\Services\PHR\Import\PhrImportJobPresenter;
+use App\Services\PHR\Labs\PhrLabTrends;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\PHR\DisplayPreferences;
 use App\Support\PHR\PhrMedicationCategory;
@@ -108,6 +109,7 @@ final readonly class PhrReviewQueueService
         private AgentClinicalRecordVersion $versions,
         private PatientNameMatcher $names,
         private FillEobLinker $eobLinker,
+        private PhrLabTrends $labTrends,
     ) {}
 
     /**
@@ -431,6 +433,8 @@ final readonly class PhrReviewQueueService
         $mismatched = $this->medicationsFromMismatchedFills($patient, $rows);
         $duplicates = $this->openDuplicates($patient, $rows);
         $eobCandidates = $this->eobCandidates($patient, $rows);
+        $labIds = array_values(array_map(static fn (array $row): int => (int) $row[1]->getKey(), array_filter($rows, static fn (array $row): bool => $row[1] instanceof PhrLabResult)));
+        $previousLabs = $labIds === [] ? [] : $this->labTrends->previous($patient, $labIds);
         $groups = [];
         $truncated = [];
         foreach ($rows as [$page, $record]) {
@@ -475,7 +479,10 @@ final readonly class PhrReviewQueueService
             if ($updated instanceof CarbonInterface && ($groups[$key]['date'] === null || $updated->toIso8601String() > $groups[$key]['date'])) {
                 $groups[$key]['date'] = $updated->toIso8601String();
             }
-            $groups[$key]['items'][] = $this->recordItem($page, $record, $patient, $mismatched, $duplicates, $eobCandidates);
+            $groups[$key]['items'][] = [
+                ...$this->recordItem($page, $record, $patient, $mismatched, $duplicates, $eobCandidates),
+                ...($record instanceof PhrLabResult ? ['lab' => $this->labFacts($record, $previousLabs[(int) $record->getKey()] ?? null)] : []),
+            ];
         }
 
         return array_map(static fn (array $group): array => [
@@ -555,6 +562,35 @@ final readonly class PhrReviewQueueService
             'change' => $created instanceof CarbonInterface && $updated instanceof CarbonInterface && $updated->greaterThan($created) ? 'update' : 'new',
             'version' => $this->versions->for($record),
             'updated_at' => $updated instanceof CarbonInterface ? $updated->toIso8601String() : null,
+        ];
+    }
+
+    /**
+     * What a person needs to judge a lab result in place, beside the others of its report: the
+     * value, the range it is read against, and the measurement before it.
+     *
+     * @param  array{at: string|null, value: float|null, current: float|null, unit: string|null}|null  $previous
+     * @return array<string, mixed>
+     */
+    private function labFacts(PhrLabResult $result, ?array $previous): array
+    {
+        return [
+            'panel' => $result->test_name,
+            // When it was drawn, as the trends use: with the lab, this is what one report is.
+            'at' => ($result->collection_datetime ?? $result->result_datetime)?->toDateTimeString(),
+            'resulting_lab' => $result->resulting_lab,
+            'value' => $result->displayValue(),
+            'value_numeric' => $result->value_numeric,
+            'value_comparator' => $result->value_comparator,
+            'unit' => $result->unit,
+            'range_min' => $result->range_min,
+            'range_max' => $result->range_max,
+            'range_min_inclusive' => $result->range_min_inclusive,
+            'range_max_inclusive' => $result->range_max_inclusive,
+            'range_unit' => $result->range_unit,
+            'reference_range_text' => $result->reference_range_text,
+            'abnormal_flag' => $result->abnormal_flag,
+            'previous' => $previous,
         ];
     }
 
