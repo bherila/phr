@@ -320,9 +320,7 @@ final class PhrGoalService
     /** Called with the patient's row held, so no other goal can be written in between. */
     private static function refuseDuplicate(PhrPatient $patient, PhrGoal $goal): void
     {
-        $others = PhrGoal::query()->where('patient_id', $patient->id)->where('status', '!=', PhrGoal::FINISHED)->where('measure', $goal->measure)
-            ->when($goal->exists, static fn (Builder $query) => $query->whereKeyNot($goal->id))->get();
-        if ($others->contains(static fn (PhrGoal $other): bool => $other->measureKey() === $goal->measureKey())) {
+        if ($goal->otherInProgress((int) $patient->id) !== null) {
             throw ValidationException::withMessages(['measure' => "There is already a goal for {$goal->name}. Edit that one, or finish it first."]);
         }
     }

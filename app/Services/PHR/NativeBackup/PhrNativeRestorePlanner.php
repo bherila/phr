@@ -3,10 +3,12 @@
 namespace App\Services\PHR\NativeBackup;
 
 use App\Models\PhrDocument;
+use App\Models\PhrGoal;
 use App\Models\PhrNativeRecordIdentity;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
 use App\Services\PHR\Records\PhrDeletedRecordPurger;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -18,6 +20,9 @@ final class PhrNativeRestorePlanner
      * written, and for the rows that exist only for it (#478): not recreated, and counted.
      */
     public const string PURGED = 'purged';
+
+    /** The blocker for a goal in progress the patient already has another of (#548). */
+    public const string GOAL_IN_PROGRESS = 'goal_in_progress';
 
     /**
      * Unique keys a created row could collide on with a row the target already
@@ -257,6 +262,10 @@ final class PhrNativeRestorePlanner
                             $action = 'block';
                             $blockers[] = 'record_conflict';
                         }
+                        if ($action === 'create' && $targetPatientId !== null && $table === 'phr_goals' && self::hasGoalInProgress($record, $targetPatientId)) {
+                            $action = 'block';
+                            $blockers[] = self::GOAL_IN_PROGRESS;
+                        }
                         $actions[$table][$nativeId] = $action;
                         $tables[$table][$action === 'omit' ? 'skip' : $action]++;
                     }
@@ -480,6 +489,21 @@ final class PhrNativeRestorePlanner
         }
 
         return false;
+    }
+
+    /**
+     * Whether the patient has another goal in progress for what an archived one in progress
+     * measures: the rule the Goals page keeps. Which of the two stands is the person's to decide,
+     * so neither is finished for them. Goals are written under the patient's row, which an apply
+     * has locked.
+     *
+     * @param  array<string, mixed>  $record
+     */
+    private static function hasGoalInProgress(array $record, int $targetPatientId): bool
+    {
+        $goal = (new PhrGoal)->forceFill(array_map(PhrNativeRecordCodec::decodeValue(...), Arr::only($record['attributes'], ['measure', 'analyte', 'name', 'status'])));
+
+        return $goal->status !== PhrGoal::FINISHED && $goal->otherInProgress($targetPatientId) !== null;
     }
 
     /** @param array<string, mixed> $artifact */

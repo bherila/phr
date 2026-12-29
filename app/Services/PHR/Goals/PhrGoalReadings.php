@@ -57,7 +57,8 @@ final class PhrGoalReadings
 
     /**
      * When PHR first held the lab results dated the day a goal was set: only of those does
-     * PhrGoalProgress ask whether the goal started from them.
+     * PhrGoalProgress ask whether the goal started from them. A measurement read from two sources
+     * is one point under its newest record, and was held since the first of them came in.
      *
      * @param  Collection<array-key, PhrGoal>  $goals
      * @param  array<string, array<string, mixed>>  $trends
@@ -65,21 +66,21 @@ final class PhrGoalReadings
      */
     private static function recorded(Collection $goals, array $trends): array
     {
-        $ids = [];
+        $shownAs = [];
         foreach ($goals as $goal) {
             if ($goal->measure !== PhrGoal::LAB || ! $goal->exists) {
                 continue;
             }
             foreach ($trends[(string) $goal->analyte]['points'] ?? [] as $point) {
                 if ($point['at'] !== null && str_starts_with($point['at'], $goal->set_on->toDateString())) {
-                    $ids[] = (int) $point['result_id'];
+                    $shownAs += array_fill_keys($point['result_ids'], (int) $point['result_id']);
                 }
             }
         }
         $recorded = [];
-        foreach ($ids === [] ? [] : PhrLabResult::query()->whereKey(array_unique($ids))->get(['id', 'created_at']) as $result) {
+        foreach ($shownAs === [] ? [] : PhrLabResult::query()->whereKey(array_keys($shownAs))->orderBy('created_at')->get(['id', 'created_at']) as $result) {
             if ($result->created_at !== null) {
-                $recorded[(int) $result->id] = CarbonImmutable::instance($result->created_at);
+                $recorded[$shownAs[(int) $result->id]] ??= CarbonImmutable::instance($result->created_at);
             }
         }
 
@@ -192,7 +193,10 @@ final class PhrGoalReadings
         );
     }
 
-    /** A vital's number, or null for anything that is not one: "65-75 kg" is two, and says neither. */
+    /**
+     * A vital's number, or null for anything that is not one: "65-75 kg" is two, and "190+ lb" may
+     * be more. Only the reading's own unit may follow the number.
+     */
     private static function number(PhrPatientVital $vital): ?float
     {
         if ($vital->value_numeric !== null) {
@@ -202,7 +206,10 @@ final class PhrGoalReadings
             return null;
         }
 
-        return preg_match('/\d/', $parts[2]) === 1 && PhrGoal::fold($parts[2]) !== PhrGoal::fold($vital->unit) ? null : (float) $parts[1];
+        $rest = PhrGoal::fold($parts[2]);
+        $isUnit = $rest === PhrGoal::fold($vital->unit) || (self::weightUnit($rest) !== null && self::weightUnit($rest) === self::weightUnit($vital->unit));
+
+        return $rest === '' || $isUnit ? (float) $parts[1] : null;
     }
 
     /**
