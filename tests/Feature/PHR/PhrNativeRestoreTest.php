@@ -34,6 +34,7 @@ use App\Services\PHR\NativeBackup\NativeRestoreException;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeLifecycleCompatibility;
 use App\Services\PHR\NativeBackup\PhrNativeRecordCodec;
+use App\Services\PHR\NativeBackup\PhrNativeRestorePlanner;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
 use App\Services\PHR\NativeBackup\PhrNativeTableCompatibility;
 use App\Support\PHR\PhrReviewStatus;
@@ -1953,6 +1954,50 @@ final class PhrNativeRestoreTest extends TestCase
         $this->assertSame(0, PhrGoal::query()->count());
         @unlink($current);
         @unlink($older);
+    }
+
+    /** The Goals page allows one goal in progress for each measurement, and so does a restore (#548). */
+    public function test_an_archived_goal_in_progress_is_not_restored_beside_another_for_its_measurement(): void
+    {
+        $owner = User::factory()->create(['user_role' => 'user']);
+        $patient = $this->patientWithOwnerGrant((int) $owner->id);
+        $pulse = ['patient_id' => $patient->id, 'measure' => PhrGoal::VITAL, 'name' => 'Resting Pulse', 'unit' => 'bpm', 'direction' => PhrGoal::UNDER, 'target_high' => 70, 'set_on' => '2026-01-05', 'status' => PhrGoal::ACTIVE];
+        $archived = PhrGoal::query()->create($pulse);
+        PhrGoal::query()->create([...$pulse, 'name' => 'Heart Rate Variability']);
+        $archive = $this->archiveCopy($patient, (int) $owner->id);
+        PhrGoal::query()->where('patient_id', $patient->id)->delete();
+        $current = PhrGoal::query()->create([...$pulse, 'name' => 'resting  pulse', 'target_high' => 60, 'status' => PhrGoal::PAUSED]);
+
+        $blocked = $this->readyAttempt($archive, (int) $owner->id);
+        $this->assertSame([PhrNativeRestorePlanner::GOAL_IN_PROGRESS], $blocked->plan_counts_json['blockers']);
+        $this->assertSame(['create' => 1, 'skip' => 0, 'block' => 1], $blocked->plan_counts_json['tables']['phr_goals']);
+        try {
+            app(PhrNativeRestoreService::class)->queue($blocked, (int) $owner->id, (string) $blocked->plan_digest, false);
+            $this->fail('A blocked restore was queued.');
+        } catch (NativeRestoreException $exception) {
+            $this->assertSame('restore_blocked', $exception->failureCategory);
+        }
+        $this->assertSame([[$current->id, PhrGoal::PAUSED, '60.000000']], PhrGoal::query()->get()->map(static fn (PhrGoal $goal): array => [$goal->id, $goal->status, $goal->target_high])->all());
+
+        // Finished, it no longer stands in the way; and one taken up again after the preview does.
+        $current->update(['status' => PhrGoal::FINISHED, 'finished_on' => '2026-02-01']);
+        $ready = $this->readyAttempt($archive, (int) $owner->id);
+        $this->assertSame([], $ready->plan_counts_json['blockers']);
+        $current->update(['status' => PhrGoal::ACTIVE, 'finished_on' => null]);
+        try {
+            app(PhrNativeRestoreService::class)->apply($ready->refresh());
+            $this->fail('A goal was restored beside another in progress.');
+        } catch (NativeRestoreException $exception) {
+            $this->assertSame('preview_changed', $exception->failureCategory);
+        }
+        $this->assertSame([$current->id], PhrGoal::query()->pluck('id')->all());
+
+        $current->update(['status' => PhrGoal::FINISHED, 'finished_on' => '2026-02-01']);
+        app(PhrNativeRestoreService::class)->apply($this->readyAttempt($archive, (int) $owner->id));
+        $this->assertSame(PhrGoal::FINISHED, $current->refresh()->status);
+        $restored = PhrGoal::query()->where('status', PhrGoal::ACTIVE)->orderBy('id')->pluck('name')->all();
+        $this->assertSame([$archived->name, 'Heart Rate Variability'], $restored);
+        @unlink($archive);
     }
 
     public function test_a_visits_care_team_survives_a_round_trip_and_an_archive_written_before_it_restores_with_none(): void

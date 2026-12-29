@@ -111,7 +111,11 @@ medication (nullable), both of the same patient. A goal's progress is computed f
 archive's own results and vitals, so none is stored. Who created a goal is left out: it names an
 account of the installation that wrote the archive, and one set by a manager must not stop the
 owner restoring elsewhere. A goal deletes for good and leaves no marker, so, as with any row
-removed that way, restoring an archive from before the deletion brings it back. Together they are the `goals`
+removed that way, restoring an archive from before the deletion brings it back. A patient has at
+most one goal in progress (or paused) for a measurement. An archived one in progress is therefore
+a `goal_in_progress` blocker, in the preview and again under the patient's lock at apply, when the
+patient has another for the same measurement: nothing is restored and the current goal is left as
+it is until the person finishes or deletes it. Together they are the `goals`
 generation, after `sinus_event_feedback`: an archive written before them restores with no goals.
 
 ## Archives older than a table

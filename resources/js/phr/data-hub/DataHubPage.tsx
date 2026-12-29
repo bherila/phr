@@ -310,6 +310,7 @@ const RESTORE_MESSAGES: Record<string, string> = {
   artifact_conflict: 'A stored file with this identity differs from the archive.',
   artifact_write_failed: 'A source file could not be written. No patient records were committed.',
   current_identity_missing: 'Current data is missing required stable identity metadata.',
+  goal_in_progress: 'The patient already has a goal in progress for a measurement that a goal in the archive is also in progress for. Finish or delete the current one on the Goals page, then upload the archive again.',
   invalid_access_grant: 'An archived access grant has an invalid role for its mapped account.',
   invalid_archive: 'This file is not a valid phr-native-v1 archive.',
   invalid_upload: 'The selected archive could not be uploaded.',

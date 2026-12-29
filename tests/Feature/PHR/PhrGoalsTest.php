@@ -195,6 +195,22 @@ final class PhrGoalsTest extends TestCase
         $this->assertEquals([138, 'reach', 'reached', '2026-12-01'], [$progress['baseline']['value'], $progress['aim'], $progress['state'], $progress['reached_on']]);
     }
 
+    /** A second source of a measurement says nothing new: PHR has held it since the first. */
+    public function test_a_copy_of_a_result_imported_after_the_goal_leaves_its_start_and_state(): void
+    {
+        $this->lab('138', '2025-12-05');
+        $this->lab('90', '2026-12-01');
+        $goal = $this->create(['measure' => 'lab', 'analyte' => 'ldl', 'direction' => 'under', 'target_high' => 100, 'set_on' => '2026-12-01']);
+        $before = [$goal['progress']['baseline']['value'], $goal['progress']['aim'], $goal['progress']['state'], $goal['progress']['reached_on']];
+        $this->assertEquals([90, 'on_target'], [$before[0], $before[2]]);
+        $this->travel(1)->hours();
+        $this->lab('90', '2026-12-01');
+
+        $progress = $this->read($goal['id'])['progress'];
+
+        $this->assertEquals($before, [$progress['baseline']['value'], $progress['aim'], $progress['state'], $progress['reached_on']]);
+    }
+
     /** @param  array<string, mixed>  $vital */
     #[DataProvider('unusualPressures')]
     public function test_a_blood_pressure_that_cannot_be_compared_still_stops_an_older_one_deciding(array $vital, string $state, ?string $problem): void
@@ -238,6 +254,11 @@ final class PhrGoalsTest extends TestCase
     {
         return [
             'a number and its unit' => [['vital_value' => '190.5 lb'], 'on_target', null],
+            'its unit spelled another way' => [['vital_value' => '190.5lbs'], 'on_target', null],
+            'only a number' => [['vital_value' => '190.5'], 'on_target', null],
+            'an open end' => [['vital_value' => '190+ lb'], 'not_comparable', 'not_numeric'],
+            'another unit than the one stored' => [['vital_value' => '86 kg'], 'not_comparable', 'not_numeric'],
+            'words after the unit' => [['vital_value' => '190 lb or more'], 'not_comparable', 'not_numeric'],
             'a range' => [['vital_value' => '190-210 lb'], 'not_comparable', 'not_numeric'],
             'a limit with its number stored as well' => [['vital_value' => '>200 lb', 'value_numeric' => 200], 'not_yet', null],
             'a limit written with one sign' => [['vital_value' => '≤ 200 lb'], 'on_target', null],

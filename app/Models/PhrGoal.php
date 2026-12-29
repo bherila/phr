@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\PHR\Goals\PhrGoalProgress;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -127,6 +128,17 @@ class PhrGoal extends Model
             self::VITAL => 'vital:'.self::fold($this->name),
             default => $this->measure,
         };
+    }
+
+    /**
+     * Another goal of the patient for the same measurement that is not finished. There may be only
+     * one, so whatever would add this goal, or take it up again, asks here first.
+     */
+    public function otherInProgress(int $patientId): ?self
+    {
+        return self::query()->where('patient_id', $patientId)->where('status', '!=', self::FINISHED)->where('measure', $this->measure)
+            ->when($this->exists, fn (Builder $query): Builder => $query->whereKeyNot($this->getKey()))
+            ->get()->first(fn (self $other): bool => $other->measureKey() === $this->measureKey());
     }
 
     /** A name or unit as it is compared: "Resting  Pulse" and "resting pulse" are one. */
