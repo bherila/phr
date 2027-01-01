@@ -170,6 +170,7 @@ class PhrDocument extends Model
         'tags',
         'import_source',
         'external_id',
+        'fhir_withdrawn_at',
         'imported_at',
         'review_status',
         'loinc_code',

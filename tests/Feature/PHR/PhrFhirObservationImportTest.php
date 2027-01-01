@@ -291,7 +291,9 @@ final class PhrFhirObservationImportTest extends TestCase
 
         // The other server's own result is not held back by this one's withdrawal.
         $this->import([[...$other, 'status' => 'final']]);
-        $this->assertSame(['Synthetic glucose', null], [$lab->refresh()->analyte, $lab->result_status]);
+        $this->assertSame(['Synthetic natrium', 'cancelled'], [$lab->refresh()->analyte, $lab->result_status]);
+        $glucose = PhrLabResult::query()->whereKeyNot($lab->id)->sole();
+        $this->assertSame(['Synthetic glucose', null], [$glucose->analyte, $glucose->result_status]);
     }
 
     public function test_a_withdrawal_that_states_only_its_id_is_taken_at_its_word(): void
