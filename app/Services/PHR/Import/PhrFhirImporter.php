@@ -244,16 +244,12 @@ class PhrFhirImporter
 
                 return [$imported, $rows];
             });
-            // A skipped document can still be named by a new addendum.
-            // Never replay its own old metadata or outgoing references.
-            $documents = isset($this->matchedDocuments[$position]) ? [$this->matchedDocuments[$position]] : $written[$position];
-            foreach ($documents as $row) {
-                if ($row instanceof PhrDocument && $row->external_id !== null) {
-                    $local = self::externalId($entry['resource'], $fullUrl);
-                    $documentKeys[$local] = array_key_exists($local, $documentKeys) && $documentKeys[$local] !== $row->external_id ? null : $row->external_id;
-                    if ($fullUrl !== null) {
-                        $documentKeys[$fullUrl] = $row->external_id;
-                    }
+            $document = $this->documentTarget($position, $written[$position]);
+            if ($document !== null && $document->external_id !== null) {
+                $local = self::externalId($entry['resource'], $fullUrl);
+                $documentKeys[$local] = array_key_exists($local, $documentKeys) && $documentKeys[$local] !== $document->external_id ? null : $document->external_id;
+                if ($fullUrl !== null) {
+                    $documentKeys[$fullUrl] = $document->external_id;
                 }
             }
             $result->merge($imported);
@@ -461,6 +457,26 @@ class PhrFhirImporter
         foreach ($written[$position] ?? ($statement === null ? [] : ($written[$statement] ?? [])) as $model) {
             if ($model instanceof PhrMedication) {
                 return $model;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A skipped document can still be named by a new addendum. Keep the
+     * target separate from rows whose outgoing references should be read.
+     *
+     * @param  list<Model>  $written
+     */
+    private function documentTarget(int|string $position, array $written): ?PhrDocument
+    {
+        if (isset($this->matchedDocuments[$position])) {
+            return $this->matchedDocuments[$position];
+        }
+        foreach ($written as $row) {
+            if ($row instanceof PhrDocument) {
+                return $row;
             }
         }
 
