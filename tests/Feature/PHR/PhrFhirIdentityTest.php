@@ -240,6 +240,46 @@ final class PhrFhirIdentityTest extends TestCase
         $this->assertSame(1, $this->read([[...$other, 'status' => 'entered-in-error']], 4, 'second')->unchanged);
     }
 
+    public function test_a_withdrawn_folded_assessment_disappears_without_withdrawing_the_visit_or_another_assessment(): void
+    {
+        $visit = ['resourceType' => 'Encounter', 'id' => 'visit', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];
+        $impression = ['resourceType' => 'ClinicalImpression', 'id' => 'assessment', 'status' => 'completed', 'encounter' => ['reference' => 'Encounter/visit'], 'summary' => 'Synthetic incorrect'];
+        $other = [...$impression, 'id' => 'other', 'summary' => 'Synthetic valid'];
+        $this->read([$visit, $impression, $other], 3);
+        $stored = PhrOfficeVisit::query()->sole();
+        $stored->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+
+        $this->read([$visit, [...$impression, 'status' => 'entered-in-error']], 5);
+        $this->assertSame(['finished', 'Synthetic valid', PhrReviewStatus::PENDING], [$stored->refresh()->encounter_state, $stored->assessment, $stored->review_status]);
+        $this->read([$visit, $impression, $other], 4);
+        $this->assertSame('Synthetic valid', $stored->refresh()->assessment);
+        $this->read([$visit, [...$impression, 'summary' => 'Synthetic corrected']], 6);
+        $this->assertSame("Synthetic corrected\n\nSynthetic valid", $stored->refresh()->assessment);
+    }
+
+    public function test_an_older_visit_still_receives_the_new_records_that_reference_it(): void
+    {
+        $visit = ['resourceType' => 'Encounter', 'id' => 'visit', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];
+        $this->read([$visit], 5);
+        $this->read([[...$visit, 'status' => 'planned'], [...self::LAB, 'encounter' => ['reference' => 'Encounter/visit']]], 4);
+        $stored = PhrOfficeVisit::query()->sole();
+        $this->assertSame('finished', $stored->encounter_state);
+        $this->assertDatabaseHas('phr_office_visit_lab_results', ['office_visit_id' => $stored->id, 'lab_result_id' => PhrLabResult::query()->sole()->id]);
+    }
+
+    public function test_a_folded_assessment_without_an_id_keeps_its_full_url_identity(): void
+    {
+        $visit = ['resourceType' => 'Encounter', 'id' => 'visit', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];
+        foreach ([3 => 'Synthetic earlier', 5 => 'Synthetic corrected'] as $day => $summary) {
+            $impression = ['resourceType' => 'ClinicalImpression', 'status' => 'completed', 'encounter' => ['reference' => 'Encounter/visit'], 'summary' => $summary, 'meta' => ['lastUpdated' => "2026-01-0{$day}T08:00:00Z"]];
+            app(PhrFhirImporter::class)->importBundle(['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => [
+                ['resource' => $visit], ['fullUrl' => 'urn:uuid:synthetic-impression', 'resource' => $impression],
+            ]], $this->patient, $this->patient->owner_user_id);
+        }
+
+        $this->assertSame('Synthetic corrected', PhrOfficeVisit::query()->sole()->assessment);
+    }
+
     public function test_latest_known_withdrawal_survives_an_older_or_undated_file_without_another_review(): void
     {
         $resources = [
