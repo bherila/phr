@@ -42,7 +42,7 @@ final class PhrFhirDocumentReferences
 
     private const string IMPORT_SOURCE = 'fhir';
 
-    /** @var list<array{document: string, relation: string, reference: string, lookup: string}> */
+    /** @var list<array{document: string, relation: string, reference: string}> */
     private array $pendingRelations = [];
 
     public function __construct(
@@ -100,10 +100,7 @@ final class PhrFhirDocumentReferences
             $reference = is_array($relation) ? $this->string(data_get($relation, 'target.reference')) : null;
             if ($externalId !== null && $code !== null && $reference !== null) {
                 // One relation per document: the first PHR keeps.
-                $this->pendingRelations[] = [
-                    'document' => $externalId, 'relation' => $code, 'reference' => $reference,
-                    'lookup' => self::lookup($reference, $index, $base),
-                ];
+                $this->pendingRelations[] = ['document' => $externalId, 'relation' => $code, 'reference' => $reference];
 
                 break;
             }
@@ -128,7 +125,7 @@ final class PhrFhirDocumentReferences
             if (! $document instanceof PhrDocument) {
                 continue;
             }
-            $targetKey = $this->referencedExternalId($relation['lookup'], $index, $documentKeys);
+            $targetKey = $this->referencedExternalId($relation['reference'], $index, $documentKeys, $document);
             $target = $targetKey === null ? null : $this->document($patient, $targetKey);
             $changed = $this->relations->setFromSource($document, $relation['relation'], $relation['reference'], $target?->id);
             if ($changed) {
@@ -141,18 +138,38 @@ final class PhrFhirDocumentReferences
                 }
             }
         }
-        $this->relations->resolvePending((int) $patient->id, self::IMPORT_SOURCE, fn (string $reference): ?string => $this->referencedExternalId($reference, $index, $documentKeys));
+        $this->relations->resolvePending((int) $patient->id, self::IMPORT_SOURCE, fn (string $reference, PhrDocument $document): ?string => $this->referencedExternalId($reference, $index, $documentKeys, $document));
     }
 
     /**
-     * Keep the exact reference for review, but look it up on the referring
-     * server first. An absolute reference already states its server.
-     *
-     * @param  array<string, array<string, mixed>>  $index
+     * A relative addendum can await a later bundle. Keep its server scope
+     * without storing the URL or rewriting the original reference.
      */
-    private static function lookup(string $reference, array $index, ?string $base): string
+    public static function rememberServer(PhrDocument $document, ?string $base): void
     {
-        return $base !== null && isset($index[$base.$reference]) ? $base.$reference : $reference;
+        $prior = json_decode((string) $document->getRawOriginal('fhir_identity'), true);
+        $server = $base !== null ? hash('sha256', $base) : ($prior['server'] ?? null);
+        if ($server !== null) {
+            $facts = json_decode((string) $document->getAttribute('fhir_identity'), true);
+            $facts['server'] = $server;
+            $document->setAttribute('fhir_identity', json_encode($facts, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    private static function server(PhrDocument $document): ?string
+    {
+        return json_decode((string) $document->getAttribute('fhir_identity'), true)['server'] ?? null;
+    }
+
+    /** Find the matching sibling even when the target was imported in an earlier bundle. */
+    private static function scopedTarget(PhrDocument $source, string $local, string $server): ?string
+    {
+        $targets = PhrDocument::query()->where('patient_id', $source->patient_id)->where('import_source', self::IMPORT_SOURCE)
+            ->where(fn ($query) => $query->where('external_id', $local)->orWhere('external_id', 'like', PhrFhirIdentity::siblingPrefix($local).'%'))
+            ->get(['id', 'external_id', 'fhir_identity'])
+            ->filter(static fn (PhrDocument $target): bool => self::server($target) === $server);
+
+        return $targets->count() === 1 ? $targets->sole()->external_id : null;
     }
 
     private function document(PhrPatient $patient, string $externalId): ?PhrDocument
@@ -175,8 +192,18 @@ final class PhrFhirDocumentReferences
      * @param  array<string, array<string, mixed>>  $index
      * @param  array<string, string|null>  $documentKeys
      */
-    private function referencedExternalId(string $reference, array $index, array $documentKeys): ?string
+    private function referencedExternalId(string $reference, array $index, array $documentKeys, PhrDocument $source): ?string
     {
+        if (isset($documentKeys[$reference]) && str_contains($reference, '://')) {
+            // Exact fullUrl, including a REST-shaped URL on an id-less document.
+            return $documentKeys[$reference];
+        }
+        if (preg_match('~^(?:([A-Za-z][A-Za-z0-9+.\-]*://.+/))?(DocumentReference/[A-Za-z0-9\-.]{1,64})(?:/_history/[^/]+)?$~', $reference, $match) === 1) {
+            $server = $match[1] === '' ? self::server($source) : hash('sha256', $match[1]);
+            if ($server !== null) {
+                return self::scopedTarget($source, $match[2], $server);
+            }
+        }
         // A null key is ambiguous. Never fall through to the historical base
         // row when the bundle gave the same local id to several documents.
         if (array_key_exists($reference, $documentKeys)) {
@@ -288,7 +315,11 @@ final class PhrFhirDocumentReferences
             return null;
         }
 
-        return $index[self::lookup($reference, $index, $base)] ?? null;
+        if ($base !== null && preg_match('~^[A-Z][A-Za-z]+/~', $reference) === 1) {
+            $reference = $base.$reference;
+        }
+
+        return $index[$reference] ?? null;
     }
 
     /** @param array<string, mixed> $resource */

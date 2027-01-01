@@ -217,6 +217,9 @@ class PhrFhirImporter
                             ? PhrSourceWithdrawal::moment(data_get($entry, 'resource.meta.lastUpdated'))?->utc()->toDateTimeString() : null;
                         $row->setAttribute('fhir_withdrawn_at', $at);
                     }
+                    if ($row instanceof PhrDocument) {
+                        PhrFhirDocumentReferences::rememberServer($row, self::restfulBase($fullUrl));
+                    }
                     if ($row->isDirty(['fhir_identity', 'fhir_withdrawn_at'])) {
                         $row->save();
                     }
@@ -571,8 +574,8 @@ class PhrFhirImporter
      * - An absolute reference (a URL or a URN) is only the entry with that fullUrl, at
      *   any `_history` version: the same server base and the same `Type/id`. The same
      *   `Type/id` on another server is another resource.
-     * - A relative `Type/id` is the resource at the referring entry's server base when
-     *   the bundle holds it, else the bundle's resource with that `Type/id`.
+     * - Resolve a relative `Type/id` on the referring server. Use a unique
+     *   local match only if one of the entries has no known server.
      *
      * @param  int|null  $from  the bundle position of the resource the reference is in
      */
@@ -597,7 +600,17 @@ class PhrFhirImporter
             return $this->fullUrls[$base.$m[1].'/'.$m[2]];
         }
 
-        return $this->typeIds[$m[1].'/'.$m[2]] ?? null;
+        $match = $this->typeIds[$m[1].'/'.$m[2]] ?? null;
+
+        return $match !== null && $this->compatibleServers($from, $match) ? $match : null;
+    }
+
+    private function compatibleServers(?int $from, int $target): bool
+    {
+        $server = self::restfulBase($this->entryUrls[$from] ?? null);
+        $other = self::restfulBase($this->entryUrls[$target] ?? null);
+
+        return $server === null || $other === null || $server === $other;
     }
 
     /** A RESTful URL without its `_history` version. */
@@ -1299,7 +1312,7 @@ class PhrFhirImporter
         $openRequests = array_values(array_filter($requests, static fn (int $request): bool => ! isset($namedBy[$request])));
         foreach ($openRequests as $request) {
             $coded = $sharing($openStatements, $codes[$request]);
-            if (count($coded) === 1 && count($sharing($openRequests, $codes[$request])) === 1) {
+            if (count($coded) === 1 && count($sharing($openRequests, $codes[$request])) === 1 && $this->compatibleServers($request, $coded[0])) {
                 $pairs['request_of'][$coded[0]] = $request;
                 $pairs['statement_of'][$request] = $coded[0];
 

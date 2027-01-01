@@ -11,14 +11,16 @@ use Tests\TestCase;
 final class PhrFhirRelativeReferenceTest extends TestCase
 {
     /** @param list<array{string,array<string,mixed>}> $resources */
-    private function read(array $resources): void
+    private function read(array $resources, ?PhrPatient $patient = null): PhrPatient
     {
-        $patient = PhrPatient::query()->create(['owner_user_id' => $this->createUser()->id, 'display_name' => 'Synthetic Patient', 'relationship' => 'self']);
+        $patient ??= PhrPatient::query()->create(['owner_user_id' => $this->createUser()->id, 'display_name' => 'Synthetic Patient', 'relationship' => 'self']);
         $entries = [];
         foreach ($resources as [$server, $resource]) {
             $entries[] = ['fullUrl' => "https://{$server}.example/{$resource['resourceType']}/{$resource['id']}", 'resource' => $resource];
         }
         app(PhrFhirImporter::class)->importBundle(['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => $entries], $patient, $patient->owner_user_id);
+
+        return $patient;
     }
 
     public function test_relative_references_resolve_the_drug_and_order_from_the_statements_server(): void
@@ -53,6 +55,54 @@ final class PhrFhirRelativeReferenceTest extends TestCase
         ]);
 
         $this->assertSame(['Synthetic alpha', 'Synthetic beta'], PhrMedication::query()->orderBy('id')->pluck('name')->all());
+    }
+
+    public function test_a_single_request_on_another_server_is_not_the_referenced_order(): void
+    {
+        $request = ['resourceType' => 'MedicationRequest', 'id' => 'order', 'status' => 'active', 'intent' => 'order', 'medicationCodeableConcept' => ['text' => 'Synthetic other'], 'requester' => ['display' => 'Synthetic unrelated prescriber']];
+        $statement = ['resourceType' => 'MedicationStatement', 'id' => 'current', 'status' => 'active', 'medicationCodeableConcept' => ['text' => 'Synthetic current'], 'basedOn' => [['reference' => 'MedicationRequest/order']]];
+        // Even a matching RxNorm code does not make B's order the one A named.
+        $coding = [['system' => 'http://www.nlm.nih.gov/research/umls/rxnorm', 'code' => '9990001']];
+        $request['medicationCodeableConcept']['coding'] = $coding;
+        $statement['medicationCodeableConcept']['coding'] = $coding;
+        $this->read([['a', $statement], ['b', $request]]);
+
+        $this->assertSame(2, PhrMedication::query()->count());
+        $this->assertNull(PhrMedication::query()->where('external_id', 'MedicationStatement/current')->sole()->prescriber_name);
+    }
+
+    public function test_a_pending_relative_reference_waits_for_the_same_server_across_imports(): void
+    {
+        $note = ['resourceType' => 'DocumentReference', 'id' => 'note', 'status' => 'current', 'content' => [['attachment' => ['title' => 'note.txt']]]];
+        $addendum = [...$note, 'id' => 'addendum', 'description' => 'Synthetic addendum', 'relatesTo' => [['code' => 'appends', 'target' => ['reference' => 'DocumentReference/note']]]];
+        $patient = $this->read([['a', $addendum]]);
+        $this->read([['b', [...$note, 'description' => 'Synthetic other']]], $patient);
+        $stored = PhrDocument::query()->where('title', 'Synthetic addendum')->sole();
+        $this->assertNull($stored->relatesTo?->related_document_id);
+
+        $this->read([['a', [...$note, 'description' => 'Synthetic correct']]], $patient);
+        $target = PhrDocument::query()->where('title', 'Synthetic correct')->sole();
+        $this->assertSame($target->id, $stored->refresh()->relatesTo?->related_document_id);
+        $this->assertSame('DocumentReference/note', $stored->relatesTo?->related_reference);
+    }
+
+    public function test_a_relative_target_on_another_server_in_the_same_bundle_is_not_used(): void
+    {
+        $note = ['resourceType' => 'DocumentReference', 'id' => 'note', 'status' => 'current', 'description' => 'Synthetic other', 'content' => [['attachment' => ['title' => 'note.txt']]]];
+        $addendum = [...$note, 'id' => 'addendum', 'description' => 'Synthetic addendum', 'relatesTo' => [['code' => 'appends', 'target' => ['reference' => 'DocumentReference/note']]]];
+        $this->read([['a', $addendum], ['b', $note]]);
+        $stored = PhrDocument::query()->where('title', 'Synthetic addendum')->sole();
+        $this->assertNull($stored->relatesTo?->related_document_id);
+    }
+
+    public function test_an_addendum_can_reference_a_previously_imported_sibling_on_its_server(): void
+    {
+        $note = ['resourceType' => 'DocumentReference', 'id' => 'note', 'status' => 'current', 'content' => [['attachment' => ['title' => 'note.txt']]]];
+        $patient = $this->read([['b', [...$note, 'description' => 'Synthetic other']], ['a', [...$note, 'description' => 'Synthetic correct']]]);
+        $addendum = [...$note, 'id' => 'addendum', 'description' => 'Synthetic addendum', 'relatesTo' => [['code' => 'appends', 'target' => ['reference' => 'DocumentReference/note']]]];
+        $this->read([['a', $addendum]], $patient);
+        $target = PhrDocument::query()->where('title', 'Synthetic correct')->sole();
+        $this->assertSame($target->id, PhrDocument::query()->where('title', 'Synthetic addendum')->sole()->relatesTo?->related_document_id);
     }
 
     public function test_an_ambiguous_relative_reference_stays_unresolved(): void
