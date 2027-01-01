@@ -66,6 +66,30 @@ final class PhrFhirIdentityTest extends TestCase
         $this->assertSame(3, PhrLabResult::query()->count());
     }
 
+    public function test_a_legacy_row_is_reused_only_for_the_same_test_and_time(): void
+    {
+        $this->read([self::LAB]);
+        $legacy = PhrLabResult::query()->sole();
+        PhrLabResult::query()->whereKey($legacy->id)->update(['fhir_identity' => null]);
+        $this->assertSame(1, $this->read([[...self::LAB, 'code' => ['text' => 'Synthetic chloride']]], server: 'other')->created);
+        $this->assertSame(1, $this->read([self::LAB], server: 'moved')->unchanged);
+        $this->assertNotNull($legacy->refresh()->getAttribute('fhir_identity'));
+        $this->assertSame(1, $this->read([[...self::LAB, 'effectiveDateTime' => '2026-01-01T18:00:00Z']], server: 'other')->created);
+        $this->assertSame(3, PhrLabResult::query()->count());
+    }
+
+    public function test_an_addendum_is_linked_to_the_correct_sibling_document(): void
+    {
+        $note = ['resourceType' => 'DocumentReference', 'id' => 'note', 'type' => ['text' => 'Progress Note'], 'status' => 'current', 'description' => 'Synthetic first note', 'content' => [['attachment' => ['title' => 'note.txt']]]];
+        $this->read([$note]);
+        $addendum = [...$note, 'id' => 'addendum', 'description' => 'Synthetic addendum', 'relatesTo' => [['code' => 'appends', 'target' => ['reference' => 'DocumentReference/note']]]];
+        $this->read([$addendum, [...$note, 'description' => 'Synthetic second note']], server: 'second');
+        $target = PhrDocument::query()->where('title', 'Synthetic second note')->sole();
+        $addendum = PhrDocument::query()->where('title', 'Synthetic addendum')->sole();
+        $this->assertSame($target->id, $addendum->relatesTo?->related_document_id);
+        $this->assertSame(3, PhrDocument::query()->count());
+    }
+
     public function test_a_source_identifier_disambiguates_two_otherwise_identical_records(): void
     {
         foreach (['first', 'second', 'first'] as $identifier) {

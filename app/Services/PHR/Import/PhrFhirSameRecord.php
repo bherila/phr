@@ -2,6 +2,7 @@
 
 namespace App\Services\PHR\Import;
 
+use App\Support\PHR\PhrSourceWithdrawal;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -38,11 +39,15 @@ final class PhrFhirSameRecord
      * only the identity facts, excluding values, narrative and inline files.
      *
      * @param  array<array-key, mixed>  $resource
-     * @return array{ids: list<string>, names: list<string>, days: list<string>}
+     * @return array{ids: list<string>, names: list<string>, days: list<string>, observed: string|null}
      */
     public static function facts(array $resource): array
     {
-        return ['ids' => self::identifiers($resource), 'names' => self::names($resource, []), 'days' => self::dates($resource)];
+        return [
+            'ids' => self::identifiers($resource), 'names' => self::names($resource, []),
+            'days' => self::dates($resource),
+            'observed' => self::observed($resource),
+        ];
     }
 
     /**
@@ -69,28 +74,33 @@ final class PhrFhirSameRecord
             if ($known !== [] && $ids !== []) {
                 return array_intersect($known, $ids) !== [];
             }
-            // The same patient can have two tests on one day, or the same test
-            // on two days. Neither a matching day nor a matching name alone
-            // outweighs contradictory information supplied by the source.
-            $originalNames = $facts['names'];
-            $originalDays = $facts['days'];
-            if ($originalNames !== [] && $incoming !== [] && ! self::overlap($incoming, $originalNames)) {
-                return false;
-            }
-            if ($days !== [] && $originalDays !== [] && array_intersect($days, $originalDays) === []) {
-                return false;
-            }
-
-            return true;
+            $known = $facts['names'];
+            $knownDays = $facts['days'];
+        } else {
+            // Compare the mapped values of records imported before identity
+            // metadata was available. Keep their existing external ids.
+            $known = self::texts(array_intersect_key($stored, array_flip(self::NAMES)));
+            $knownDays = self::days(array_intersect_key($stored, array_flip(self::DATES)));
         }
 
-        // Documents and legacy rows may lack the original resource. Compare
-        // their mapped fields, allowing for a correction in one of them.
-        $known = self::texts(array_intersect_key($stored, array_flip(self::NAMES)));
-        $knownDays = self::days(array_intersect_key($stored, array_flip(self::DATES)));
+        // The same patient can have two tests on one day, or the same test
+        // twice. A matching name alone cannot outweigh a different sample time.
+        if ($known !== [] && $incoming !== [] && ! self::overlap($incoming, $known)) {
+            return false;
+        }
+        $observed = self::observed($resource);
+        if ($observed !== null && isset($facts['observed'])) {
+            return $observed === $facts['observed'];
+        }
 
-        return self::overlap($incoming, $known) || array_intersect($days, $knownDays) !== []
-            || (($incoming === [] || $known === []) && ($days === [] || $knownDays === []));
+        return $days === [] || $knownDays === [] || array_intersect($days, $knownDays) !== [];
+    }
+
+    /** @param  array<array-key, mixed>  $resource */
+    private static function observed(array $resource): ?string
+    {
+        return ($resource['resourceType'] ?? null) === 'Observation'
+            ? PhrSourceWithdrawal::moment($resource['effectiveDateTime'] ?? null)?->utc()->toDateTimeString() : null;
     }
 
     /**
@@ -131,6 +141,10 @@ final class PhrFhirSameRecord
             foreach (is_array($codings = data_get($concept, 'coding')) ? $codings : [] as $coding) {
                 array_push($names, data_get($coding, 'display'), data_get($coding, 'code'));
             }
+        }
+        if (($resource['resourceType'] ?? null) === 'DocumentReference' && isset($resource['description'])) {
+            // Two distinct notes can have the same document type and filename.
+            return self::texts([$resource['description']]);
         }
         array_push($names, $resource['description'] ?? null, $resource['summary'] ?? null, data_get($resource, 'content.0.attachment.title'));
 

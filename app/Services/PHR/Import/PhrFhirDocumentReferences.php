@@ -114,8 +114,9 @@ final class PhrFhirDocumentReferences
      * then resolve kept references a document read now answers.
      *
      * @param  array<string, array<string, mixed>>  $index
+     * @param  array<string, string>  $documentKeys  the actual keys chosen for this bundle, including siblings with the same local id
      */
-    public function linkRelations(PhrPatient $patient, array $index): void
+    public function linkRelations(PhrPatient $patient, array $index, array $documentKeys = []): void
     {
         $pending = $this->pendingRelations;
         $this->pendingRelations = [];
@@ -124,7 +125,8 @@ final class PhrFhirDocumentReferences
             if (! $document instanceof PhrDocument) {
                 continue;
             }
-            $target = $relation['target'] === null ? null : $this->document($patient, $relation['target']);
+            $targetKey = $documentKeys[$relation['reference']] ?? $relation['target'];
+            $target = $targetKey === null ? null : $this->document($patient, $targetKey);
             $changed = $this->relations->setFromSource($document, $relation['relation'], $relation['reference'], $target?->id);
             if ($changed) {
                 // What the source says the document amends is part of it: a change is
@@ -136,7 +138,7 @@ final class PhrFhirDocumentReferences
                 }
             }
         }
-        $this->relations->resolvePending((int) $patient->id, self::IMPORT_SOURCE, fn (string $reference): ?string => $this->referencedExternalId($reference, $index));
+        $this->relations->resolvePending((int) $patient->id, self::IMPORT_SOURCE, fn (string $reference): ?string => $documentKeys[$reference] ?? $this->referencedExternalId($reference, $index));
     }
 
     private function document(PhrPatient $patient, string $externalId): ?PhrDocument

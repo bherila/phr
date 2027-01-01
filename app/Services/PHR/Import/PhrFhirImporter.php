@@ -176,6 +176,7 @@ class PhrFhirImporter
         $index = $this->referenceIndex($bundle);
         $folded = $this->foldedImpressions();
         $written = [];
+        $documentKeys = [];
         $teams = $this->foldedCareTeams();
         $this->medicationPairs = $this->medicationPairs();
         $this->labPanels = $this->labPanels();
@@ -224,11 +225,19 @@ class PhrFhirImporter
 
                 return [$imported, $rows];
             });
+            foreach ($written[$position] as $row) {
+                if ($row instanceof PhrDocument && $row->external_id !== null) {
+                    $documentKeys[self::externalId($entry['resource'], $fullUrl)] = $row->external_id;
+                    if ($fullUrl !== null) {
+                        $documentKeys[$fullUrl] = $row->external_id;
+                    }
+                }
+            }
             $result->merge($imported);
         }
         $this->linkEncounters((int) $patient->id, $written, $result);
         // Addenda name the document they append to, which may come later in the bundle.
-        $this->documentReferences->linkRelations($patient, $index);
+        $this->documentReferences->linkRelations($patient, $index, $documentKeys);
         $this->importTransitions($patient, $written, $result);
         foreach ($this->leftOut as $reason => $count) {
             $result->warn(sprintf(self::LEFT_OUT_WARNINGS[$reason], $count));
@@ -1062,7 +1071,7 @@ class PhrFhirImporter
     private function withdraw(PhrPatient $patient, string $model, string $key, array $resource, string $reason, PhrImportResult $result): void
     {
         $at = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
-        $stored = $this->structuredImporter->amendStored($model, $patient, 'fhir', $key, static function (Model $row) use ($at, $reason, $resource): ?array {
+        $stored = $this->structuredImporter->amendStored($model, $patient, 'fhir', $key, static function (Model $row) use ($at, $reason, $resource): array {
             if ($row instanceof PhrMedication) {
                 $flags = $row->review_flags ?? [];
                 foreach ($flags as $i => $flag) {
