@@ -128,7 +128,7 @@ final class PhrDocumentRelations
      * Resolve the patient's kept source references that name a document by this
      * import identity. Returns how many were resolved.
      *
-     * @param  callable(string): ?string  $externalIdFor  the external_id a source reference names, or null
+     * @param  callable(string, PhrDocument): ?string  $externalIdFor  the external_id a source reference names, or null
      */
     public function resolvePending(int $patientId, string $importSource, callable $externalIdFor): int
     {
@@ -146,20 +146,23 @@ final class PhrDocumentRelations
         });
     }
 
-    /** @param  callable(string): ?string  $externalIdFor */
+    /** @param  callable(string, PhrDocument): ?string  $externalIdFor */
     private function resolvePendingLocked(int $patientId, string $importSource, callable $externalIdFor): int
     {
         $resolved = 0;
         $pending = PhrDocumentRelation::query()->where('patient_id', $patientId)->whereNull('related_document_id')->whereNotNull('related_reference')
             ->orderBy('id')->lockForUpdate()->get();
         foreach ($pending as $relation) {
-            $externalId = $externalIdFor((string) $relation->related_reference);
+            $document = PhrDocument::query()->where('patient_id', $patientId)->where('import_source', $importSource)->find($relation->document_id);
+            if (! $document instanceof PhrDocument) {
+                continue;
+            }
+            $externalId = $externalIdFor((string) $relation->related_reference, $document);
             if ($externalId === null) {
                 continue;
             }
             $target = PhrDocument::query()->where('patient_id', $patientId)->where('import_source', $importSource)->where('external_id', $externalId)->value('id');
-            $document = PhrDocument::query()->find($relation->document_id);
-            if ($target === null || ! $document instanceof PhrDocument || ! $this->linkable($document, (int) $target)) {
+            if ($target === null || ! $this->linkable($document, (int) $target)) {
                 continue;
             }
             $this->recorder()->around($document, static function () use ($relation, $target, $document): void {

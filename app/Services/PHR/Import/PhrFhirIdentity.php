@@ -17,6 +17,12 @@ final readonly class PhrFhirIdentity
 {
     private function __construct(public string $externalId, public ?Model $stored, public bool $occupied) {}
 
+    public static function siblingPrefix(string $base): string
+    {
+        // Hash the grouping key so even long URLs fit and LIKE sees no input wildcards.
+        return strstr($base, '/', true).'/alternate:'.hash('sha256', $base).':';
+    }
+
     /**
      * Called while holding the patient lock through the write. Lock candidates in row order,
      * then compare their current contents. The base may include a medication category.
@@ -27,8 +33,7 @@ final readonly class PhrFhirIdentity
      */
     public static function resolve(string $model, PhrPatient $patient, string $base, array $resource, array $names = [], bool $withdrawal = false): self
     {
-        // Hash the grouping key so even long URLs fit and LIKE sees no input wildcards.
-        $prefix = strstr($base, '/', true).'/alternate:'.hash('sha256', $base).':';
+        $prefix = self::siblingPrefix($base);
         $rows = $model::query()->where('patient_id', $patient->id)->where('import_source', 'fhir')
             ->where(fn (Builder $q) => $q->where('external_id', $base)->orWhere('external_id', 'like', $prefix.'%'))
             ->orderBy('id')->get();
