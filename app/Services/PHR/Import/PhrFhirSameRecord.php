@@ -109,6 +109,13 @@ final class PhrFhirSameRecord
                 return array_intersect($known, $ids) !== [];
             }
             $known = $facts['names'];
+            // The retained resource can contain only a relative Medication/id.
+            // Its resolved name lives on the row. A paired request may have
+            // contributed a different name, so only compare the primary drug.
+            if ($known === [] && isset($original['medicationReference']) && ! (($resource['resourceType'] ?? null) === 'MedicationRequest'
+                && str_starts_with((string) ($stored['external_id'] ?? ''), 'MedicationStatement/'))) {
+                $known = self::texts([$stored['name'] ?? null]);
+            }
             $knownDays = $facts['days'];
         } else {
             // Compare the mapped values of records imported before identity

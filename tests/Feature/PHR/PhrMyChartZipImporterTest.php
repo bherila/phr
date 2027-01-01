@@ -78,6 +78,26 @@ class PhrMyChartZipImporterTest extends TestCase
         self::assertTrue(PhrCondition::query()->where('name', 'Synthetic next')->exists());
     }
 
+    public function test_a_failed_member_cannot_link_the_next_members_documents(): void
+    {
+        [$owner, $patient] = $this->ownerAndPatient();
+        $note = ['resourceType' => 'DocumentReference', 'id' => 'note', 'status' => 'current', 'description' => 'Synthetic note', 'content' => [['attachment' => ['title' => 'note.txt']]]];
+        $other = [...$note, 'id' => 'other', 'description' => 'Synthetic other'];
+        $bundle = static fn (array $resources): string => json_encode(['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => array_map(static fn (array $resource): array => ['resource' => $resource], $resources)], JSON_THROW_ON_ERROR);
+        Event::listen('eloquent.creating: '.PhrCondition::class, static function (): void {
+            throw new \RuntimeException('Synthetic member failure');
+        });
+        $zip = $this->zip([
+            'failed.json' => $bundle([[...$other, 'relatesTo' => [['code' => 'appends', 'target' => ['reference' => 'DocumentReference/note']]]], ['resourceType' => 'Condition', 'id' => 'broken', 'code' => ['text' => 'Synthetic broken']]]),
+            'next.json' => $bundle([$other, $note]),
+        ]);
+
+        $result = app(PhrMyChartZipImporter::class)->importFile($zip, $patient, $owner->id);
+        self::assertSame(1, $result->skipped);
+        self::assertSame(2, PhrDocument::query()->count());
+        $this->assertDatabaseCount('phr_document_relations', 0);
+    }
+
     public function test_a_withdrawal_links_the_new_file_once_and_keeps_the_original_source(): void
     {
         [$owner, $patient] = $this->ownerAndPatient();
