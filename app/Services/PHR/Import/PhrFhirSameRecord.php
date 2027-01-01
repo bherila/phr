@@ -34,14 +34,96 @@ final class PhrFhirSameRecord
     ];
 
     /**
-     * False only where the two have a name, a code or a day to compare and none agrees. One
-     * that agrees is enough: a person may have corrected the other, and a withdrawal often
-     * states little. `$names` are any the caller resolved, such as a referenced medication's.
+     * A lab, vital or document does not keep the original resource. Remember
+     * only the identity facts, excluding values, narrative and inline files.
      *
      * @param  array<array-key, mixed>  $resource
-     * @param  list<mixed>  $names
+     * @return array{ids: list<string>, names: list<string>, days: list<string>}
+     */
+    public static function facts(array $resource): array
+    {
+        return ['ids' => self::identifiers($resource), 'names' => self::names($resource, []), 'days' => self::dates($resource)];
+    }
+
+    /**
+     * Use the resource as received when available. A person may have corrected the
+     * clinical columns, and a paired medication's request has its own identity.
+     *
+     * @param  array<array-key, mixed>  $resource
+     * @param  list<mixed>  $names  any the caller resolved, such as a referenced medication's
      */
     public static function plausible(Model $row, array $resource, array $names = []): bool
+    {
+        $stored = $row->getAttributes();
+        $original = json_decode((string) ($stored['raw_text'] ?? ''), true);
+        if (is_array($original) && array_is_list($original)) {
+            $original = $original[($resource['resourceType'] ?? null) === 'MedicationRequest' ? 1 : 0] ?? null;
+        }
+        $incoming = self::names($resource, $names);
+        $days = self::dates($resource);
+        $facts = is_array($original) && isset($original['resourceType'])
+            ? self::facts($original) : json_decode((string) ($stored['fhir_identity'] ?? ''), true);
+        if (is_array($facts)) {
+            $known = $facts['ids'];
+            $ids = self::identifiers($resource);
+            if ($known !== [] && $ids !== []) {
+                return array_intersect($known, $ids) !== [];
+            }
+            // The same patient can have two tests on one day, or the same test
+            // on two days. Neither a matching day nor a matching name alone
+            // outweighs contradictory information supplied by the source.
+            $originalNames = $facts['names'];
+            $originalDays = $facts['days'];
+            if ($originalNames !== [] && $incoming !== [] && ! self::overlap($incoming, $originalNames)) {
+                return false;
+            }
+            if ($days !== [] && $originalDays !== [] && array_intersect($days, $originalDays) === []) {
+                return false;
+            }
+
+            return true;
+        }
+
+        // Documents and legacy rows may lack the original resource. Compare
+        // their mapped fields, allowing for a correction in one of them.
+        $known = self::texts(array_intersect_key($stored, array_flip(self::NAMES)));
+        $knownDays = self::days(array_intersect_key($stored, array_flip(self::DATES)));
+
+        return self::overlap($incoming, $known) || array_intersect($days, $knownDays) !== []
+            || (($incoming === [] || $known === []) && ($days === [] || $knownDays === []));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $resource
+     * @return list<string>
+     */
+    private static function identifiers(array $resource): array
+    {
+        $ids = [];
+        foreach (is_array($resource['identifier'] ?? null) ? $resource['identifier'] : [] as $identifier) {
+            if (is_string($identifier['system'] ?? null) && is_string($identifier['value'] ?? null)) {
+                $ids[] = hash('sha256', $identifier['system']."\0".$identifier['value']);
+            }
+        }
+
+        return $ids;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $resource
+     * @return list<string>
+     */
+    private static function dates(array $resource): array
+    {
+        return self::days(array_map(static fn (string $path): mixed => data_get($resource, $path), self::TIMES));
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $resource
+     * @param  list<mixed>  $names
+     * @return list<string>
+     */
+    private static function names(array $resource, array $names): array
     {
         foreach (self::CONCEPTS as $key) {
             $concept = $resource[$key] ?? null;
@@ -51,20 +133,29 @@ final class PhrFhirSameRecord
             }
         }
         array_push($names, $resource['description'] ?? null, $resource['summary'] ?? null, data_get($resource, 'content.0.attachment.title'));
-        $stored = $row->getAttributes();
 
-        $compared = false;
-        foreach ([
-            [self::texts($names), self::texts(array_intersect_key($stored, array_flip(self::NAMES)))],
-            [self::days(array_map(static fn (string $path): mixed => data_get($resource, $path), self::TIMES)), self::days(array_intersect_key($stored, array_flip(self::DATES)))],
-        ] as [$incoming, $known]) {
-            if (array_intersect($incoming, $known) !== []) {
-                return true;
+        return self::texts($names);
+    }
+
+    /**
+     * A fuller description ("Essential hypertension", "Sodium, serum")
+     * can still describe the same record.
+     *
+     * @param  list<string>  $incoming
+     * @param  list<string>  $known
+     */
+    private static function overlap(array $incoming, array $known): bool
+    {
+        foreach ($incoming as $a) {
+            foreach ($known as $b) {
+                if ($a === $b || str_starts_with($a, $b.', ') || str_starts_with($b, $a.', ')
+                    || str_ends_with($a, ' '.$b) || str_ends_with($b, ' '.$a)) {
+                    return true;
+                }
             }
-            $compared = $compared || ($incoming !== [] && $known !== []);
         }
 
-        return ! $compared;
+        return false;
     }
 
     /**

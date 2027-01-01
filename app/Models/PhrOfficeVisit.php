@@ -67,6 +67,7 @@ class PhrOfficeVisit extends Model
         'user_id',
         'import_source',
         'external_id',
+        'fhir_withdrawn_at',
         'source_document_id',
         'review_status',
         'visit_date',

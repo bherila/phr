@@ -21,11 +21,13 @@ use App\Support\PHR\PhrClinicalNote;
 use App\Support\PHR\PhrEncounterVocabulary;
 use App\Support\PHR\PhrMedicationCategory;
 use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrRowLock;
 use App\Support\PHR\PhrSourceWithdrawal;
 use App\Support\PHR\PhrVisitParticipants;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use InvalidArgumentException;
 use Throwable;
@@ -93,6 +95,7 @@ class PhrFhirImporter
     private const array NOTED_MODELS = [
         'Observation' => [PhrLabResult::class, PhrPatientVital::class],
         'DocumentReference' => [PhrDocument::class],
+        'Encounter' => [PhrOfficeVisit::class],
         // An assessment with no encounter in its file is stored as a visit of its own.
         'ClinicalImpression' => [PhrOfficeVisit::class],
         'Condition' => [PhrCondition::class],
@@ -193,9 +196,33 @@ class PhrFhirImporter
             }
 
             $fullUrl = is_string($entry['fullUrl'] ?? null) ? $entry['fullUrl'] : null;
-            [$imported, $written[$position]] = $this->structuredImporter->collectingWritten(
-                fn (): PhrImportResult => $this->importResource($entry['resource'], $patient, $actorUserId, $fullUrl, $folded['of'][$position] ?? [], $position, $teams['of'][$position] ?? [], $index),
-            );
+            // Serialize the choice between an existing row and a new sibling through
+            // the write, including when no row for this source id exists yet.
+            [$imported, $written[$position]] = DB::transaction(function () use ($entry, $patient, $actorUserId, $fullUrl, $folded, $position, $teams, $index): array {
+                [$imported, $rows] = $this->structuredImporter->collectingWritten(fn (): PhrImportResult => $this->importResource(
+                    $entry['resource'], PhrRowLock::refresh($patient), $actorUserId, $fullUrl,
+                    $folded['of'][$position] ?? [], $position, $teams['of'][$position] ?? [], $index,
+                ));
+                // A visit or document may first arrive already marked entered-in-error.
+                // Clear its timestamp only after successfully writing a newer statement.
+                foreach ($rows as $row) {
+                    if (($row instanceof PhrDocument || $row instanceof PhrLabResult || $row instanceof PhrPatientVital)
+                        && ($row->wasRecentlyCreated || $row->wasChanged() || $row->getAttribute('fhir_identity') === null)) {
+                        $row->setAttribute('fhir_identity', json_encode(PhrFhirSameRecord::facts($entry['resource']), JSON_THROW_ON_ERROR));
+                    }
+                    if ($row instanceof PhrDocument || $row instanceof PhrOfficeVisit) {
+                        $field = $row instanceof PhrDocument ? 'doc_status' : 'encounter_state';
+                        $at = $row->getAttribute($field) === 'entered-in-error'
+                            ? PhrSourceWithdrawal::moment(data_get($entry, 'resource.meta.lastUpdated'))?->utc()->toDateTimeString() : null;
+                        $row->setAttribute('fhir_withdrawn_at', $at);
+                    }
+                    if ($row->isDirty(['fhir_identity', 'fhir_withdrawn_at'])) {
+                        $row->save();
+                    }
+                }
+
+                return [$imported, $rows];
+            });
             $result->merge($imported);
         }
         $this->linkEncounters((int) $patient->id, $written, $result);
@@ -766,6 +793,38 @@ class PhrFhirImporter
             return $this->leaveOut($resource, $patient, $externalId, $reason);
         }
 
+        $model = $resourceType === 'Observation' && $this->hasCategory($resource, 'vital-signs')
+            ? PhrPatientVital::class : (self::NOTED_MODELS[$resourceType][0] ?? null);
+        if ($model === null) {
+            return new PhrImportResult(skipped: 1);
+        }
+        $names = [];
+        if ($model === PhrMedication::class) {
+            $record = $this->medicationRecord($resource, $externalId);
+            $names[] = $record['name'] ?? null;
+            $this->adoptUnscoped($patient, $externalId, (string) $record['external_id']);
+            $externalId = (string) $record['external_id'];
+        }
+        $identity = PhrFhirIdentity::resolve($model, $patient, $externalId, $resource, $names);
+        $externalId = $identity->externalId;
+        $stored = $identity->stored;
+        if ($stored instanceof PhrOfficeVisit || $stored instanceof PhrDocument) {
+            $field = $stored instanceof PhrOfficeVisit ? 'encounter_state' : 'doc_status';
+            if (($resource['status'] ?? null) === 'entered-in-error' || ($resource['docStatus'] ?? null) === 'entered-in-error') {
+                return $this->leaveOut($resource, $patient, self::externalId($resource, $fullUrl), PhrSourceWithdrawal::ENTERED_IN_ERROR);
+            }
+            if ($stored->getAttribute($field) === 'entered-in-error') {
+                $at = $stored->getAttribute('fhir_withdrawn_at');
+                $restated = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
+                // Skip before storing inline content or linking an outdated addendum.
+                if (! is_string($at) || $restated === null || $restated->utc()->toDateTimeString() <= $at) {
+                    $this->keptWithdrawn++;
+
+                    return new PhrImportResult(unchanged: 1);
+                }
+            }
+        }
+
         return match ($resourceType) {
             'Observation' => $this->importObservation($resource, $patient, $actorUserId, $externalId, $position),
             'Condition' => $this->importFact($resource, $patient, $actorUserId, 'phr_problem_list', [
@@ -821,6 +880,7 @@ class PhrFhirImporter
                 'provider_name' => data_get($resource, 'assessor.display'),
                 'chief_complaint' => $this->text($resource['description'] ?? null),
                 'assessment' => $this->summary($resource),
+                'encounter_state' => null,
                 'raw_text' => json_encode($resource),
             ]], ['import_source' => 'fhir']),
             'DocumentReference' => $this->documentReferences->import($resource, $index, $patient, $actorUserId, $externalId),
@@ -840,9 +900,17 @@ class PhrFhirImporter
     {
         $restated = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
 
-        return $this->structuredImporter->importUnreviewed($patient, $actorUserId, $jobType, [$record], ['import_source' => 'fhir', 'reconcile' => function (Model $stored, array $attributes) use ($resource, $record, $restated, $reconcile): array {
+        return $this->structuredImporter->importUnreviewed($patient, $actorUserId, $jobType, [$record], ['import_source' => 'fhir', 'reconcile' => function (Model $stored, array $attributes) use ($record, $restated, $reconcile): array {
             $notes = $stored instanceof PhrMedication ? implode("\n", array_column($stored->review_flags ?? [], 'message')) : (string) $stored->getAttribute('notes');
-            if (PhrSourceWithdrawal::stands($notes, $restated) && PhrFhirSameRecord::plausible($stored, $resource, [$record['name'] ?? null])) {
+            $requestTime = null;
+            if ($stored instanceof PhrMedication && $notes !== '') {
+                $pair = json_decode((string) ($record['raw_text'] ?? ''), true);
+                $prior = json_decode((string) $stored->raw_text, true);
+                if (is_array($pair[1] ?? null) && is_array($prior[1] ?? null) && self::externalId($pair[1]) === self::externalId($prior[1])) {
+                    $requestTime = PhrSourceWithdrawal::moment(data_get($pair, '1.meta.lastUpdated'));
+                }
+            }
+            if (PhrSourceWithdrawal::stands($notes, $restated, $requestTime)) {
                 $this->keptWithdrawn++;
 
                 return array_intersect_key($attributes, ['source_document_id' => true]);
@@ -932,43 +1000,26 @@ class PhrFhirImporter
             $externalId = $scoped;
         }
         $result = new PhrImportResult;
-        $sentence = PhrSourceWithdrawal::NOTES[$reason];
-        $note = PhrSourceWithdrawal::note($reason, PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated')));
         $names = [in_array($type, ['MedicationStatement', 'MedicationRequest'], true) ? $this->medicationRecord($resource, $externalId)['name'] ?? null : null];
         foreach (self::NOTED_MODELS[$type] ?? [] as $modelClass) {
-            $stored = $this->structuredImporter->amendStored($modelClass, $patient, 'fhir', $externalId, function (Model $row) use ($sentence, $note, $reason, $resource, $names): ?array {
-                if (! PhrFhirSameRecord::plausible($row, $resource, $names)) {
+            $identity = PhrFhirIdentity::resolve($modelClass, $patient, $externalId, $resource, $names, withdrawal: true);
+            if ($identity->stored === null) {
+                if ($identity->occupied) {
                     $this->otherRecords++;
+                }
 
-                    return null;
-                }
-                if ($row instanceof PhrMedication) {
-                    $flags = $row->review_flags ?? [];
-
-                    return in_array($reason, array_column($flags, 'code'), true) ? [] : ['review_flags' => [...$flags, ['code' => $reason, 'message' => $note]]];
-                }
-                if ($row instanceof PhrDocument) {
-                    return ['doc_status' => 'entered-in-error'];
-                }
-                if ($row instanceof PhrOfficeVisit) {
-                    return ['encounter_state' => 'entered-in-error'];
-                }
-                $notes = (string) $row->getAttribute('notes');
-
-                return [
-                    ...(str_contains($notes, $sentence) ? [] : ['notes' => trim($note."\n".$notes)]),
-                    // Trends leave out a result with either of these statuses.
-                    ...($row instanceof PhrLabResult && $reason !== PhrSourceWithdrawal::NOT_A_LAB ? ['result_status' => $resource['status'] ?? 'entered-in-error'] : []),
-                ];
-            });
-            if ($stored === null) {
                 continue;
             }
-            if ($stored->wasChanged()) {
-                $this->leftOutStored++;
-                $result->addUpdated();
-            } else {
-                $result->addUnchanged();
+            $this->withdraw($patient, $modelClass, $identity->externalId, $resource, $reason, $result);
+        }
+        if ($type === 'MedicationRequest' && PhrMedicationCategory::isHomeList(PhrMedicationCategory::fromFhir($resource['category'] ?? null))) {
+            // A paired home request lives only as the second resource of its statement.
+            // Do not guess from a drug name, since several statements may name it.
+            $statements = PhrMedication::query()->where('patient_id', $patient->id)->where('import_source', 'fhir')
+                ->where('external_id', 'like', 'MedicationStatement/%')->whereNull('retracted_at')
+                ->where('raw_text', 'like', '[%')->orderBy('id')->pluck('external_id');
+            foreach ($statements as $statement) {
+                $this->withdraw($patient, PhrMedication::class, (string) $statement, $resource, $reason, $result, $externalId);
             }
         }
         if ($result->updated + $result->unchanged === 0) {
@@ -976,6 +1027,57 @@ class PhrFhirImporter
         }
 
         return $result;
+    }
+
+    /**
+     * @param  class-string<Model>  $model
+     * @param  array<string, mixed>  $resource
+     */
+    private function withdraw(PhrPatient $patient, string $model, string $key, array $resource, string $reason, PhrImportResult $result, ?string $pairedRequest = null): void
+    {
+        $at = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
+        $stored = $this->structuredImporter->amendStored($model, $patient, 'fhir', $key, static function (Model $row) use ($at, $reason, $resource, $pairedRequest): ?array {
+            if ($row instanceof PhrMedication) {
+                if ($pairedRequest !== null) {
+                    $pair = json_decode((string) $row->raw_text, true);
+                    $request = $pair[1] ?? null;
+                    if (! is_array($request) || self::externalId($request) !== $pairedRequest || ! PhrFhirSameRecord::plausible($row, $resource)) {
+                        return null;
+                    }
+                    $reason = $reason === PhrSourceWithdrawal::DO_NOT_GIVE ? PhrSourceWithdrawal::REQUEST_PROHIBITED : PhrSourceWithdrawal::REQUEST_ERROR;
+                }
+                $flags = $row->review_flags ?? [];
+                foreach ($flags as $i => $flag) {
+                    if ($flag['code'] === $reason) {
+                        $flags[$i]['message'] = PhrSourceWithdrawal::annotate($flag['message'], $reason, $at);
+
+                        return ['review_flags' => $flags];
+                    }
+                }
+
+                return ['review_flags' => [...$flags, ['code' => $reason, 'message' => PhrSourceWithdrawal::note($reason, $at)]]];
+            }
+            if ($row instanceof PhrDocument || $row instanceof PhrOfficeVisit) {
+                $field = $row instanceof PhrDocument ? 'doc_status' : 'encounter_state';
+                $old = $row->getAttribute('fhir_withdrawn_at');
+                $time = $at?->utc()->toDateTimeString();
+
+                return [$field => 'entered-in-error', 'fhir_withdrawn_at' => $old === null || $time > $old ? $time : $old];
+            }
+
+            return [
+                'notes' => PhrSourceWithdrawal::annotate((string) $row->getAttribute('notes'), $reason, $at),
+                ...($row instanceof PhrLabResult && $reason !== PhrSourceWithdrawal::NOT_A_LAB ? ['result_status' => $resource['status'] ?? 'entered-in-error'] : []),
+            ];
+        });
+        if ($stored !== null) {
+            if ($stored->wasChanged()) {
+                $this->leftOutStored++;
+                $result->addUpdated();
+            } else {
+                $result->addUnchanged();
+            }
+        }
     }
 
     /**
@@ -1029,8 +1131,6 @@ class PhrFhirImporter
             'message' => 'May be the same home medication as another imported medication ('.$counterpart.'). Keep one and reject the other.',
             'external_id' => $counterpart,
         ]];
-
-        $this->adoptUnscoped($patient, $externalId, (string) $record['external_id']);
 
         return $this->importFact($resource, $patient, $actorUserId, 'phr_medication', $record);
     }

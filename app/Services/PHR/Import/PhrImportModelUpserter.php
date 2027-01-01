@@ -4,6 +4,7 @@ namespace App\Services\PHR\Import;
 
 use App\Support\PHR\PhrReviewStatus;
 use App\Support\PHR\PhrRowLock;
+use App\Support\PHR\PhrSourceWithdrawal;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -124,16 +125,36 @@ class PhrImportModelUpserter
                     return null;
                 }
                 $existing->fill($changed);
-                if ($existing->isDirty()) {
+                $timingOnly = self::withdrawalTimingOnly($existing);
+                if ($existing->isDirty() && ! $timingOnly) {
                     $existing->setAttribute('review_status', PhrReviewStatus::PENDING);
                 }
                 $existing->save();
+                if ($timingOnly) {
+                    $existing->syncChanges();
+                }
 
                 return $existing;
             });
         } catch (ModelNotFoundException) {
             return null;
         }
+    }
+
+    /** A repeat with a better timestamp says nothing new for a person to review. */
+    private static function withdrawalTimingOnly(Model $row): bool
+    {
+        foreach ($row->getDirty() as $field => $value) {
+            if ($field === 'fhir_withdrawn_at') {
+                continue;
+            }
+            if (! in_array($field, ['notes', 'review_flags'], true)
+                || PhrSourceWithdrawal::withoutDates((string) $row->getRawOriginal($field)) !== PhrSourceWithdrawal::withoutDates((string) $value)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static function isBlank(mixed $value): bool

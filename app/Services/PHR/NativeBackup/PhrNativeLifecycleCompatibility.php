@@ -62,6 +62,7 @@ final class PhrNativeLifecycleCompatibility
         // The review status a machine-written document waits in (#408). Older documents were all confirmed.
         // Clinical note metadata (#409): null on every document an older archive holds.
         'phr_documents' => [
+            'fhir_identity',
             'review_status',
             'loinc_code',
             'source_type_label',
@@ -71,12 +72,15 @@ final class PhrNativeLifecycleCompatibility
             'authored_at',
             'signed_at',
             'doc_status',
+            'fhir_withdrawn_at',
             'patient_signature_status',
             'patient_signed_at',
         ],
         // Whether each lab reference bound is inclusive (#259); null is "not stated".
         // EHI lab provenance (#213 M3): null on every result an older archive holds.
+        'phr_patient_vitals' => ['fhir_identity'],
         'phr_lab_results' => [
+            'fhir_identity',
             'range_min_inclusive',
             'range_max_inclusive',
             'value_raw',
@@ -107,6 +111,7 @@ final class PhrNativeLifecycleCompatibility
             // Coded encounter class, state, location, admit source and disposition (#410).
             'encounter_class',
             'encounter_state',
+            'fhir_withdrawn_at',
             'location',
             'admit_source',
             'admit_source_text',
@@ -155,7 +160,8 @@ final class PhrNativeLifecycleCompatibility
      */
     private const array LEGACY_VALUES = [
         'phr_eobs' => ['review_status' => 'confirmed', 'correction_revision' => 0],
-        'phr_documents' => ['review_status' => 'confirmed'],
+        'phr_documents' => [
+            'fhir_identity', 'review_status' => 'confirmed'],
         // A boolean as an archive writes it (PhrNativeRecordCodec): 1.
         'phr_health_logs' => ['name_reserved' => 1],
     ];

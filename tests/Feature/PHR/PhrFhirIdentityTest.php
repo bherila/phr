@@ -1,0 +1,146 @@
+<?php
+
+namespace Tests\Feature\PHR;
+
+use App\Models\PhrDocument;
+use App\Models\PhrLabResult;
+use App\Models\PhrMedication;
+use App\Models\PhrOfficeVisit;
+use App\Models\PhrPatient;
+use App\Services\PHR\Import\PhrFhirImporter;
+use App\Services\PHR\Import\PhrImportResult;
+use App\Support\PHR\PhrReviewStatus;
+use App\Support\PHR\PhrSourceWithdrawal;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+final class PhrFhirIdentityTest extends TestCase
+{
+    private PhrPatient $patient;
+
+    private const array LAB = [
+        'resourceType' => 'Observation', 'id' => '123', 'status' => 'final',
+        'category' => [['coding' => [['code' => 'laboratory']]]],
+        'code' => ['text' => 'Synthetic sodium'], 'effectiveDateTime' => '2026-01-01T08:00:00Z', 'valueInteger' => 140,
+    ];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->patient = PhrPatient::query()->create(['owner_user_id' => $this->createUser()->id, 'display_name' => 'Synthetic Patient', 'relationship' => 'self']);
+    }
+
+    /** @param list<array<string,mixed>> $resources */
+    private function read(array $resources, ?int $day = null, string $server = 'first'): PhrImportResult
+    {
+        $entries = [];
+        foreach ($resources as $resource) {
+            if ($day !== null) {
+                $resource['meta']['lastUpdated'] = "2026-01-0{$day}T08:00:00Z";
+            }
+            $entries[] = ['fullUrl' => "https://{$server}.example/{$resource['resourceType']}/{$resource['id']}", 'resource' => $resource];
+        }
+
+        return app(PhrFhirImporter::class)->importBundle(['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => $entries], $this->patient, $this->patient->owner_user_id);
+    }
+
+    public function test_a_shared_local_id_keeps_distinct_tests_and_each_can_move_or_be_corrected(): void
+    {
+        $other = [...self::LAB, 'code' => ['text' => 'Synthetic glucose'], 'valueInteger' => 92];
+        $next = [...self::LAB, 'effectiveDateTime' => '2026-01-02T08:00:00Z'];
+        $this->read([self::LAB]);
+        $first = PhrLabResult::query()->sole();
+        $first->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        $this->assertSame(1, $this->read([$other], server: 'second')->created);
+        $this->assertSame(1, $this->read([$next], server: 'third')->created);
+        foreach ([self::LAB, $other, $next] as $resource) {
+            $this->assertSame(1, $this->read([$resource], server: 'moved')->unchanged);
+        }
+        $this->assertSame(1, $this->read([[...$other, 'valueInteger' => 93]], server: 'second')->updated);
+        $glucose = PhrLabResult::query()->where('analyte', 'Synthetic glucose')->sole();
+        $this->assertSame('93', $glucose->value);
+        $this->assertSame(1, $this->read([['resourceType' => 'Observation', 'id' => '123', 'status' => 'cancelled']])->skipped);
+        $this->assertSame(1, $this->read([[...$other, 'status' => 'cancelled']])->updated);
+        $this->assertSame('cancelled', $glucose->refresh()->result_status);
+        $this->assertSame(['Observation/123', PhrReviewStatus::CONFIRMED, null], [$first->refresh()->external_id, $first->review_status, $first->notes]);
+        $this->assertSame(3, PhrLabResult::query()->count());
+    }
+
+    public function test_a_source_identifier_disambiguates_two_otherwise_identical_records(): void
+    {
+        foreach (['first', 'second', 'first'] as $identifier) {
+            $this->read([[...self::LAB, 'identifier' => [['system' => 'https://synthetic.example', 'value' => $identifier]]]]);
+        }
+        $this->assertSame(2, PhrLabResult::query()->count());
+    }
+
+    /** @return array<string, array{array<string,mixed>,string}> */
+    public static function reasons(): array
+    {
+        return [
+            'mistake' => [['status' => 'entered-in-error'], PhrSourceWithdrawal::REQUEST_ERROR],
+            'prohibition' => [['doNotPerform' => true], PhrSourceWithdrawal::REQUEST_PROHIBITED],
+        ];
+    }
+
+    /** @param array<string,mixed> $change */
+    #[DataProvider('reasons')]
+    public function test_withdrawing_a_paired_request_flags_only_its_contribution(array $change, string $reason): void
+    {
+        $statement = ['resourceType' => 'MedicationStatement', 'id' => 'ms', 'status' => 'active', 'basedOn' => [['reference' => 'MedicationRequest/mr']], 'medicationCodeableConcept' => ['text' => 'Synthetic home medication']];
+        $request = ['resourceType' => 'MedicationRequest', 'id' => 'mr', 'status' => 'active', 'intent' => 'order', 'requester' => ['display' => 'Synthetic prescriber'], 'medicationCodeableConcept' => ['text' => 'Synthetic product']];
+        $this->read([$statement, $request]);
+        $medication = PhrMedication::query()->sole();
+        $medication->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        $this->assertSame(1, $this->read([[...$request, ...$change, 'category' => [['coding' => [['code' => 'inpatient']]]]]])->skipped);
+        $this->assertSame(1, $this->read([[...$request, ...$change]], 3)->updated);
+        $this->assertSame([PhrReviewStatus::PENDING, 'Synthetic prescriber', 'active'], [$medication->refresh()->review_status, $medication->prescriber_name, $medication->status]);
+        $this->assertSame([$reason], array_column($medication->review_flags ?? [], 'code'));
+        $medication->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        $this->assertSame(1, $this->read([[...$request, ...$change]], 5)->unchanged);
+        $this->assertSame(1, $this->read([$statement], 6)->unchanged);
+        $this->assertSame(1, $this->read([$statement, $request], 4)->unchanged);
+        $this->assertSame(PhrReviewStatus::CONFIRMED, $medication->refresh()->review_status);
+        $this->assertStringContainsString('paired medication request', $medication->review_flags[0]['message']);
+        $this->assertStringContainsString('2026-01-05', $medication->review_flags[0]['message']);
+        $this->assertSame(1, $this->read([$statement, $request], 6)->updated);
+        $this->assertNull($medication->refresh()->review_flags);
+    }
+
+    public function test_latest_known_withdrawal_survives_an_older_or_undated_file_without_another_review(): void
+    {
+        $resources = [
+            self::LAB,
+            ['resourceType' => 'MedicationRequest', 'id' => 'rx', 'status' => 'active', 'intent' => 'order', 'medicationCodeableConcept' => ['text' => 'Synthetic drug']],
+            ['resourceType' => 'DocumentReference', 'id' => 'note', 'status' => 'current', 'docStatus' => 'final', 'description' => 'Synthetic note', 'content' => [['attachment' => ['title' => 'Synthetic note']]]],
+            ['resourceType' => 'ClinicalImpression', 'id' => 'assessment', 'status' => 'completed', 'date' => '2026-01-01', 'summary' => 'Synthetic assessment'],
+            ['resourceType' => 'Encounter', 'id' => 'visit', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']],
+        ];
+        $withdrawals = array_map(static fn (array $resource): array => [...$resource, 'status' => 'entered-in-error'], $resources);
+        $this->read($resources);
+        $this->read($withdrawals);
+        foreach ([PhrLabResult::class, PhrMedication::class, PhrOfficeVisit::class, PhrDocument::class] as $model) {
+            $model::query()->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        }
+        foreach ([3, 5, 4, null] as $day) {
+            $this->assertSame(0, $this->read($withdrawals, $day)->updated);
+        }
+        foreach ([4, 5, null] as $day) {
+            $this->assertSame(0, $this->read($resources, $day)->updated);
+        }
+        $document = PhrDocument::query()->sole();
+        $this->assertSame(['entered-in-error', PhrReviewStatus::CONFIRMED, '2026-01-05 08:00:00'], [$document->doc_status, $document->review_status, $document->getAttribute('fhir_withdrawn_at')]);
+        $this->assertSame(2, PhrOfficeVisit::query()->where(['encounter_state' => 'entered-in-error', 'review_status' => PhrReviewStatus::CONFIRMED, 'fhir_withdrawn_at' => '2026-01-05 08:00:00'])->count());
+        $lab = PhrLabResult::query()->sole();
+        $drug = PhrMedication::query()->sole();
+        $this->assertSame([PhrReviewStatus::CONFIRMED, PhrReviewStatus::CONFIRMED], [$lab->review_status, $drug->review_status]);
+        $this->assertStringContainsString('2026-01-05', (string) $lab->notes);
+        $this->assertStringContainsString('2026-01-05', $drug->review_flags[0]['message']);
+        $this->read($resources, 6);
+        $this->assertSame('final', $document->refresh()->doc_status);
+        $this->assertNull($document->getAttribute('fhir_withdrawn_at'));
+        $this->assertSame(0, PhrOfficeVisit::query()->where('encounter_state', 'entered-in-error')->orWhereNotNull('fhir_withdrawn_at')->count());
+        $this->assertNull($lab->refresh()->notes);
+        $this->assertNull($drug->refresh()->review_flags);
+    }
+}
