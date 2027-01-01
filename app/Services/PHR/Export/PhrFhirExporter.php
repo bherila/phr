@@ -26,6 +26,7 @@ use App\Support\PHR\PhrDocumentUploadLimits;
 use App\Support\PHR\PhrEncounterVocabulary;
 use App\Support\PHR\PhrLabReferenceRangeNotation;
 use App\Support\PHR\PhrMedicationCategory;
+use App\Support\PHR\PhrSourceWithdrawal;
 use App\Support\PHR\PhrVisitParticipants;
 use App\Support\PHR\Validation\EpisodeDataRules;
 use Illuminate\Support\Carbon;
@@ -182,6 +183,7 @@ class PhrFhirExporter
             'id' => 'phr-lab-'.$lab->id,
             'encounter' => $this->encounterReference('lab-result', (int) $lab->id),
             'status' => $lab->result_status ?: 'final',
+            'note' => $this->withdrawalNotes($lab->notes),
             'category' => [$this->coding('http://terminology.hl7.org/CodeSystem/observation-category', 'laboratory', 'Laboratory')],
             'code' => $this->textCode($lab->analyte ?? $lab->test_name ?? 'Lab result', $lab->loinc_code, PhrClinicalNote::LOINC_SYSTEM),
             'subject' => $this->patientReference($lab->patient_id),
@@ -241,6 +243,28 @@ class PhrFhirExporter
     }
 
     /**
+     * Keep the imported withdrawal sentences and their dates. Other notes on observations
+     * and internal medication review flags are not part of this export.
+     *
+     * @return list<array{text: string}>|null
+     */
+    private function withdrawalNotes(?string $notes): ?array
+    {
+        if ($notes === null || $notes === '') {
+            return null;
+        }
+
+        $annotations = [];
+        foreach (PhrSourceWithdrawal::NOTES as $sentence) {
+            if (preg_match('/'.preg_quote($sentence, '/').'(?: Dated \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\.)?/', $notes, $match) === 1) {
+                $annotations[] = ['text' => $match[0]];
+            }
+        }
+
+        return $annotations ?: null;
+    }
+
+    /**
      * A two-part reading's second part. One that is only a limit ("120/>100") has no number
      * of its own; its bound goes out with its comparator, which the importer reads back.
      *
@@ -260,15 +284,50 @@ class PhrFhirExporter
     }
 
     /**
+     * When neither pressure is a measurement, keep the text readable on its own and send
+     * the bounds as component quantities so the importer need not guess units from prose.
+     * Only recognize the forms written by PhrFhirObservationValue::pair().
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function pressureLimits(PhrPatientVital $vital): array
+    {
+        $text = (string) $vital->displayValue();
+        $limit = '(<=|>=|<|>)(\d+(?:\.\d+)?)';
+        $part = fn (string $name, string $comparator, string $value, ?string $unit): array => [
+            'code' => $this->textCode($name),
+            'valueQuantity' => ['value' => (float) $value, 'comparator' => $comparator, 'unit' => $unit],
+        ];
+        if (preg_match('~^(Systolic|Diastolic) '.$limit.'$~', $text, $m) === 1) {
+            return [$part($m[1], $m[2], $m[3], $vital->displayUnit())];
+        }
+        // A slash in unrelated free text does not imply blood pressure.
+        if ($vital->secondary_unit === null && preg_match('/\b(?:blood pressure|bp)\b/i', (string) $vital->vital_name) !== 1) {
+            return [];
+        }
+        $mixed = PhrPatientVital::unitsDiffer($vital->unit, $vital->secondary_unit);
+        $between = $mixed ? ' '.preg_quote((string) $vital->unit, '~').' / ' : '/';
+        $after = $mixed ? ' '.preg_quote((string) $vital->secondary_unit, '~') : '';
+        if (preg_match('~^'.$limit.$between.$limit.$after.'$~', $text, $m) !== 1) {
+            return [];
+        }
+
+        return [$part('Systolic', $m[1], $m[2], $vital->unit), $part('Diastolic', $m[3], $m[4], $vital->secondary_unit)];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function vitalObservationResource(PhrPatientVital $vital): array
     {
         $secondary = $this->secondaryQuantity($vital);
+        $limits = $vital->value_numeric === null && $secondary === null ? $this->pressureLimits($vital) : [];
+        $text = $limits === [] ? $vital->vital_value : trim($vital->displayValue().' '.$vital->displayUnit());
 
         return [
             'resourceType' => 'Observation',
             'id' => 'phr-vital-'.$vital->id,
+            'note' => $this->withdrawalNotes($vital->notes),
             'encounter' => $this->encounterReference('vital', (int) $vital->id),
             'status' => 'final',
             'category' => [$this->coding('http://terminology.hl7.org/CodeSystem/observation-category', 'vital-signs', 'Vital Signs')],
@@ -279,11 +338,11 @@ class PhrFhirExporter
                 'value' => (float) $vital->value_numeric,
                 'unit' => $vital->unit,
             ] : null,
-            'valueString' => $vital->value_numeric === null ? $vital->vital_value : null,
+            'valueString' => $vital->value_numeric === null ? $text : null,
             'component' => $secondary !== null ? [[
                 'code' => $this->textCode(($vital->vital_name ?? 'Vital sign').' secondary'),
                 'valueQuantity' => $secondary,
-            ]] : null,
+            ]] : $limits,
         ];
     }
 
@@ -318,6 +377,7 @@ class PhrFhirExporter
     private function medicationResource(PhrMedication $medication): array
     {
         $category = $medication->category;
+        $notes = $this->withdrawalNotes(implode("\n", array_column($medication->review_flags ?? [], 'message')));
         $dosage = $this->dosage($medication);
         $concept = $this->textCode($medication->name, $medication->rxnorm_code, 'http://www.nlm.nih.gov/research/umls/rxnorm');
         $reason = $medication->reason_for_use ? [$this->textCode($medication->reason_for_use)] : null;
@@ -326,6 +386,7 @@ class PhrFhirExporter
         if (PhrMedicationCategory::isHomeList($category)) {
             return [
                 'resourceType' => 'MedicationStatement',
+                'note' => $notes,
                 'id' => 'phr-medication-'.$medication->id,
                 'category' => $category === null ? null : $this->category(PhrMedicationCategory::STATEMENT_SYSTEM, $category),
                 'context' => $encounter,
@@ -355,6 +416,7 @@ class PhrFhirExporter
 
         return [
             'resourceType' => 'MedicationRequest',
+            'note' => $notes,
             'id' => 'phr-medication-'.$medication->id,
             'status' => match ($medication->status) {
                 'on_hold' => 'on-hold',
