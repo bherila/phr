@@ -119,6 +119,9 @@ class PhrFhirImporter
     /** Entries whose source explicitly dates them earlier than a stored version. */
     private int $older = 0;
 
+    /** @var array<int, PhrDocument> matched but skipped versions, for addenda only */
+    private array $matchedDocuments = [];
+
     /** Withdrawn entries whose id a different stored record has. */
     private int $otherRecords = 0;
 
@@ -180,6 +183,7 @@ class PhrFhirImporter
         $folded = $this->foldedImpressions();
         $written = [];
         $documentKeys = [];
+        $this->matchedDocuments = [];
         $teams = $this->foldedCareTeams();
         $this->medicationPairs = $this->medicationPairs();
         $this->labPanels = $this->labPanels();
@@ -236,7 +240,10 @@ class PhrFhirImporter
 
                 return [$imported, $rows];
             });
-            foreach ($written[$position] as $row) {
+            // A skipped document can still be named by a new addendum.
+            // Never replay its own old metadata or outgoing references.
+            $documents = isset($this->matchedDocuments[$position]) ? [$this->matchedDocuments[$position]] : $written[$position];
+            foreach ($documents as $row) {
                 if ($row instanceof PhrDocument && $row->external_id !== null) {
                     $documentKeys[self::externalId($entry['resource'], $fullUrl)] = $row->external_id;
                     if ($fullUrl !== null) {
@@ -832,6 +839,9 @@ class PhrFhirImporter
         $identity = PhrFhirIdentity::resolve($model, $patient, $externalId, $resource, $names);
         $externalId = $identity->externalId;
         $stored = $identity->stored;
+        if ($stored instanceof PhrDocument && $position !== null) {
+            $this->matchedDocuments[$position] = $stored;
+        }
         $paired = $position === null ? null : $this->medicationPairs['request_of'][$position] ?? null;
         $request = $paired === null ? null : $this->resources[$paired];
         // A statement and its paired request are written as one record. Neither
@@ -840,6 +850,9 @@ class PhrFhirImporter
             || ($stored instanceof PhrMedication && $request !== null && self::pairedWith($stored, self::externalId($request))
                 && PhrFhirSameRecord::olderThanStored($stored, $request))) {
             $this->older++;
+            if ($resourceType === 'Encounter' && $stored instanceof PhrOfficeVisit && $stored->encounter_state !== 'entered-in-error' && $impressions !== []) {
+                return $this->updateAssessment($stored, $impressions);
+            }
 
             return new PhrImportResult(unchanged: 1);
         }
@@ -858,6 +871,10 @@ class PhrFhirImporter
                     return new PhrImportResult(unchanged: 1);
                 }
             }
+        }
+
+        if ($resourceType === 'Encounter' && $stored instanceof PhrOfficeVisit) {
+            $impressions = self::latestImpressions($stored, $impressions, false);
         }
 
         return match ($resourceType) {
@@ -1617,6 +1634,66 @@ class PhrFhirImporter
     }
 
     /**
+     * Keep independently versioned assessments in bundle order. With an old
+     * Encounter only accept a provably newer assessment. Legacy rows kept
+     * only the Encounter, whose version is then the best available baseline.
+     *
+     * @param  list<array<string, mixed>>  $incoming
+     * @return list<array<string, mixed>>
+     */
+    private static function latestImpressions(PhrOfficeVisit $visit, array $incoming, bool $olderEncounter): array
+    {
+        $raw = json_decode((string) $visit->raw_text, true);
+        $folded = is_array($raw) && array_is_list($raw);
+        $versions = [];
+        foreach ($folded ? array_slice($raw, 1) : [] as $previous) {
+            if (is_array($previous) && ($previous['resourceType'] ?? null) === 'ClinicalImpression') {
+                $versions[self::externalId($previous)] = $previous;
+            }
+        }
+
+        foreach ($incoming as $impression) {
+            $id = self::externalId($impression);
+            $known = $versions[$id] ?? null;
+            $at = PhrSourceWithdrawal::moment(data_get($impression, 'meta.lastUpdated'));
+            $prior = PhrSourceWithdrawal::moment(data_get($known, 'meta.lastUpdated'));
+            if ($olderEncounter && $prior === null) {
+                $prior = PhrSourceWithdrawal::moment(data_get($folded ? $raw[0] : $raw, 'meta.lastUpdated'));
+            }
+            if (($olderEncounter && $at === null) || ($prior !== null && ($at === null || $at->lessThanOrEqualTo($prior)))) {
+                continue;
+            }
+            $versions[$id] = $impression;
+        }
+
+        return array_values($versions);
+    }
+
+    /**
+     * The Encounter was stale. Update only the folded assessment, retaining
+     * the locked visit's clinical fields, participants, and source version.
+     *
+     * @param  list<array<string, mixed>>  $impressions
+     */
+    private function updateAssessment(PhrOfficeVisit $visit, array $impressions): PhrImportResult
+    {
+        $latest = self::latestImpressions($visit, $impressions, true);
+        $raw = json_decode((string) $visit->raw_text, true);
+        $encounter = $raw[0] ?? $raw;
+        $retained = json_encode([$encounter, ...$latest], JSON_THROW_ON_ERROR);
+        if ($latest === [] || $retained === $visit->raw_text) {
+            return new PhrImportResult(unchanged: 1);
+        }
+
+        $updated = $this->structuredImporter->upsertUnreviewed(PhrOfficeVisit::class, [
+            'patient_id' => $visit->patient_id, 'import_source' => 'fhir', 'external_id' => $visit->external_id,
+            'assessment' => $this->assessment($latest, $visit->chief_complaint), 'raw_text' => $retained,
+        ]);
+
+        return $updated->wasChanged() ? new PhrImportResult(updated: 1) : new PhrImportResult(unchanged: 1);
+    }
+
+    /**
      * An Encounter, with what the ClinicalImpressions assessing it and the CareTeams
      * staffing it say.
      *
@@ -1659,7 +1736,7 @@ class PhrFhirImporter
             'discharge_disposition' => PhrEncounterVocabulary::dischargeDispositionCode($this->codeForSystemExactly($hospitalization['dischargeDisposition'] ?? null, PhrEncounterVocabulary::DISCHARGE_DISPOSITION_SYSTEM)),
             'discharge_disposition_text' => $this->conceptText($hospitalization['dischargeDisposition'] ?? null),
             'encounter_diagnoses' => $this->diagnoses($resource, $position),
-            'raw_text' => json_encode($resource),
+            'raw_text' => json_encode($impressions === [] ? $resource : [$resource, ...$impressions]),
         ];
     }
 

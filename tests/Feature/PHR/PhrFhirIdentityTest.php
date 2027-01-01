@@ -7,6 +7,7 @@ use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrOfficeVisit;
 use App\Models\PhrPatient;
+use App\Services\PHR\Import\Ehi\Mapping\EhiSourceIdBridge;
 use App\Services\PHR\Import\PhrFhirImporter;
 use App\Services\PHR\Import\PhrImportResult;
 use App\Support\PHR\PhrReviewStatus;
@@ -200,6 +201,43 @@ final class PhrFhirIdentityTest extends TestCase
         $this->assertNull(PhrMedication::query()->sole()->review_flags);
         $this->assertSame(1, $this->read([$withdrawal], 6)->updated);
         $this->assertSame(PhrSourceWithdrawal::REQUEST_PROHIBITED, PhrMedication::query()->sole()->review_flags[0]['code']);
+    }
+
+    public function test_a_newer_assessment_can_arrive_with_an_older_encounter(): void
+    {
+        $visit = ['resourceType' => 'Encounter', 'id' => 'visit', 'identifier' => [['value' => 'synthetic-visit']], 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];
+        $impression = ['resourceType' => 'ClinicalImpression', 'id' => 'assessment', 'status' => 'completed', 'encounter' => ['reference' => 'Encounter/visit'], 'summary' => 'Synthetic original'];
+        $this->read([$visit, $impression], 5);
+        $stored = PhrOfficeVisit::query()->sole();
+        $stored->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        $old = [...$visit, 'meta' => ['lastUpdated' => '2026-01-04T08:00:00Z'], 'status' => 'planned'];
+        $correction = [...$impression, 'meta' => ['lastUpdated' => '2026-01-06T08:00:00Z'], 'summary' => 'Synthetic corrected'];
+
+        $this->assertSame(1, $this->read([$old, $correction])->updated);
+        $this->assertSame(['finished', 'Synthetic corrected', PhrReviewStatus::PENDING], [$stored->refresh()->encounter_state, $stored->assessment, $stored->review_status]);
+        $this->assertSame(['synthetic-visit'], EhiSourceIdBridge::fhirEncounterIdentifiers('fhir', $stored->raw_text));
+        $stored->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        $this->assertSame(1, $this->read([$old, $correction])->unchanged);
+        $this->assertSame(1, $this->read([$visit, $impression], 5)->unchanged);
+        $this->assertSame(['Synthetic corrected', PhrReviewStatus::CONFIRMED], [$stored->refresh()->assessment, $stored->review_status]);
+    }
+
+    public function test_a_stale_sibling_remains_the_target_of_a_new_addendum_without_replaying_its_own_links(): void
+    {
+        $note = ['resourceType' => 'DocumentReference', 'id' => 'note', 'status' => 'current', 'docStatus' => 'final', 'description' => 'Synthetic first', 'content' => [['attachment' => ['title' => 'note.txt']]]];
+        $other = [...$note, 'description' => 'Synthetic second'];
+        $this->read([$note], 1);
+        $this->read([$other], 5, 'second');
+        $second = PhrDocument::query()->where('title', 'Synthetic second')->sole();
+        $second->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        $addendum = [...$note, 'id' => 'addendum', 'description' => 'Synthetic addendum', 'relatesTo' => [['code' => 'appends', 'target' => ['reference' => 'DocumentReference/note']]]];
+        $stale = [...$other, 'docStatus' => 'preliminary', 'relatesTo' => [['code' => 'appends', 'target' => ['reference' => 'DocumentReference/absent']]]];
+        $this->read([$addendum, $stale], 4, 'second');
+
+        $linked = PhrDocument::query()->where('title', 'Synthetic addendum')->sole();
+        $this->assertSame($second->id, $linked->relatesTo?->related_document_id);
+        $this->assertSame(['final', PhrReviewStatus::CONFIRMED, null], [$second->refresh()->doc_status, $second->review_status, $second->relatesTo]);
+        $this->assertSame(1, $this->read([[...$other, 'status' => 'entered-in-error']], 4, 'second')->unchanged);
     }
 
     public function test_latest_known_withdrawal_survives_an_older_or_undated_file_without_another_review(): void
