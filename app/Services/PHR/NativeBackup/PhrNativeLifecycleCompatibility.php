@@ -76,9 +76,9 @@ final class PhrNativeLifecycleCompatibility
             'patient_signature_status',
             'patient_signed_at',
         ],
+        'phr_patient_vitals' => ['fhir_identity'],
         // Whether each lab reference bound is inclusive (#259); null is "not stated".
         // EHI lab provenance (#213 M3): null on every result an older archive holds.
-        'phr_patient_vitals' => ['fhir_identity'],
         'phr_lab_results' => [
             'fhir_identity',
             'range_min_inclusive',
@@ -160,8 +160,7 @@ final class PhrNativeLifecycleCompatibility
      */
     private const array LEGACY_VALUES = [
         'phr_eobs' => ['review_status' => 'confirmed', 'correction_revision' => 0],
-        'phr_documents' => [
-            'fhir_identity', 'review_status' => 'confirmed'],
+        'phr_documents' => ['review_status' => 'confirmed'],
         // A boolean as an archive writes it (PhrNativeRecordCodec): 1.
         'phr_health_logs' => ['name_reserved' => 1],
     ];

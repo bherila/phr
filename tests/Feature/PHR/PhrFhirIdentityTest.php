@@ -107,6 +107,36 @@ final class PhrFhirIdentityTest extends TestCase
         $this->assertNull($medication->refresh()->review_flags);
     }
 
+    public function test_a_request_with_only_its_shared_id_does_not_withdraw_both_pairs(): void
+    {
+        $request = ['resourceType' => 'MedicationRequest', 'id' => 'shared', 'status' => 'active', 'intent' => 'order'];
+        $statement = ['resourceType' => 'MedicationStatement', 'status' => 'active', 'basedOn' => [['reference' => 'MedicationRequest/shared']]];
+        foreach (['first', 'second'] as $id) {
+            $concept = ['text' => 'Synthetic '.$id];
+            $this->read([[...$statement, 'id' => $id, 'medicationCodeableConcept' => $concept], [...$request, 'medicationCodeableConcept' => $concept]], server: $id);
+        }
+        $withdrawal = [...$request, 'status' => 'entered-in-error'];
+        $this->assertSame(1, $this->read([$withdrawal])->skipped);
+        $this->assertSame(1, $this->read([[...$withdrawal, 'medicationCodeableConcept' => ['text' => 'Synthetic second']]])->updated);
+        $this->assertSame('MedicationStatement/second', PhrMedication::query()->whereNotNull('review_flags')->sole()->external_id);
+    }
+
+    public function test_a_visit_withdrawn_after_the_initial_read_stays_withdrawn(): void
+    {
+        $visit = ['resourceType' => 'Encounter', 'id' => 'visit', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];
+        $this->read([$visit]);
+        $changed = false;
+        PhrOfficeVisit::retrieved(static function (PhrOfficeVisit $visit) use (&$changed): void {
+            if (! $changed) {
+                $changed = true;
+                PhrOfficeVisit::query()->whereKey($visit->id)->update(['encounter_state' => 'entered-in-error', 'fhir_withdrawn_at' => '2026-01-05 08:00:00']);
+            }
+        });
+
+        $this->assertSame(1, $this->read([$visit], 4)->unchanged);
+        $this->assertSame('entered-in-error', PhrOfficeVisit::query()->sole()->encounter_state);
+    }
+
     public function test_latest_known_withdrawal_survives_an_older_or_undated_file_without_another_review(): void
     {
         $resources = [

@@ -26,6 +26,7 @@ use App\Support\PHR\PhrSourceWithdrawal;
 use App\Support\PHR\PhrVisitParticipants;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -1017,9 +1018,26 @@ class PhrFhirImporter
             // Do not guess from a drug name, since several statements may name it.
             $statements = PhrMedication::query()->where('patient_id', $patient->id)->where('import_source', 'fhir')
                 ->where('external_id', 'like', 'MedicationStatement/%')->whereNull('retracted_at')
-                ->where('raw_text', 'like', '[%')->orderBy('id')->pluck('external_id');
+                ->where('raw_text', 'like', '[%')->orderBy('id')->get();
+            $matches = [];
             foreach ($statements as $statement) {
-                $this->withdraw($patient, PhrMedication::class, (string) $statement, $resource, $reason, $result, $externalId);
+                if (! self::pairedWith($statement, $externalId)) {
+                    continue;
+                }
+                try {
+                    $statement = PhrRowLock::refresh($statement);
+                } catch (ModelNotFoundException) {
+                    continue;
+                }
+                if (self::pairedWith($statement, $externalId) && PhrFhirSameRecord::plausible($statement, $resource, $names)) {
+                    $matches[] = (string) $statement->external_id;
+                }
+            }
+            if (count($matches) === 1) {
+                $pairedReason = $reason === PhrSourceWithdrawal::DO_NOT_GIVE ? PhrSourceWithdrawal::REQUEST_PROHIBITED : PhrSourceWithdrawal::REQUEST_ERROR;
+                $this->withdraw($patient, PhrMedication::class, $matches[0], $resource, $pairedReason, $result);
+            } elseif ($matches !== []) {
+                $this->otherRecords++;
             }
         }
         if ($result->updated + $result->unchanged === 0) {
@@ -1029,23 +1047,23 @@ class PhrFhirImporter
         return $result;
     }
 
+    private static function pairedWith(PhrMedication $statement, string $externalId): bool
+    {
+        $pair = json_decode((string) $statement->raw_text, true);
+        $request = $pair[1] ?? null;
+
+        return is_array($request) && self::externalId($request) === $externalId;
+    }
+
     /**
      * @param  class-string<Model>  $model
      * @param  array<string, mixed>  $resource
      */
-    private function withdraw(PhrPatient $patient, string $model, string $key, array $resource, string $reason, PhrImportResult $result, ?string $pairedRequest = null): void
+    private function withdraw(PhrPatient $patient, string $model, string $key, array $resource, string $reason, PhrImportResult $result): void
     {
         $at = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
-        $stored = $this->structuredImporter->amendStored($model, $patient, 'fhir', $key, static function (Model $row) use ($at, $reason, $resource, $pairedRequest): ?array {
+        $stored = $this->structuredImporter->amendStored($model, $patient, 'fhir', $key, static function (Model $row) use ($at, $reason, $resource): ?array {
             if ($row instanceof PhrMedication) {
-                if ($pairedRequest !== null) {
-                    $pair = json_decode((string) $row->raw_text, true);
-                    $request = $pair[1] ?? null;
-                    if (! is_array($request) || self::externalId($request) !== $pairedRequest || ! PhrFhirSameRecord::plausible($row, $resource)) {
-                        return null;
-                    }
-                    $reason = $reason === PhrSourceWithdrawal::DO_NOT_GIVE ? PhrSourceWithdrawal::REQUEST_PROHIBITED : PhrSourceWithdrawal::REQUEST_ERROR;
-                }
                 $flags = $row->review_flags ?? [];
                 foreach ($flags as $i => $flag) {
                     if ($flag['code'] === $reason) {
