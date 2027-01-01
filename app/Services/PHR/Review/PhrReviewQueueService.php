@@ -33,6 +33,7 @@ use App\Services\PHR\Fills\PatientNameMatcher;
 use App\Services\PHR\Import\Ehi\EhiImportPresenter;
 use App\Services\PHR\Import\PhrImportJobDao;
 use App\Services\PHR\Import\PhrImportJobPresenter;
+use App\Services\PHR\Import\PhrWithdrawalDocuments;
 use App\Services\PHR\Labs\PhrLabTrends;
 use App\Support\AgentApi\AgentClinicalRecordVersion;
 use App\Support\PHR\DisplayPreferences;
@@ -428,8 +429,7 @@ final readonly class PhrReviewQueueService
             static fn (array $row): ?int => $row[1]?->getAttribute('source_document_id'),
             $rows,
         ))));
-        $documents = $documentIds === [] ? collect() : PhrDocument::query()->where('patient_id', $patient->id)
-            ->whereIn('id', $documentIds)->pluck('title', 'id');
+        [$documents, $withdrawals] = PhrWithdrawalDocuments::forReview((int) $patient->id, $rows, $documentIds);
         $clientIds = array_values(array_unique(array_filter(array_map(
             static fn (array $row): ?string => self::agentClientId($row[1]?->getAttribute('import_source')),
             $rows,
@@ -485,7 +485,9 @@ final readonly class PhrReviewQueueService
             if ($updated instanceof CarbonInterface && ($groups[$key]['date'] === null || $updated->toIso8601String() > $groups[$key]['date'])) {
                 $groups[$key]['date'] = $updated->toIso8601String();
             }
+            $files = $withdrawals[$record->getTable()][(int) $record->getKey()] ?? [];
             $groups[$key]['items'][] = [
+                ...($files === [] ? [] : ['withdrawal_document_ids' => $files]),
                 ...$this->recordItem($page, $record, $patient, $mismatched, $duplicates, $eobCandidates),
                 ...($record instanceof PhrLabResult ? ['lab' => $this->labFacts($record, $previousLabs[(int) $record->getKey()] ?? null)] : []),
             ];

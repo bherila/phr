@@ -410,6 +410,21 @@ final class PhrNativeBackupCatalog
                     'medication_id' => self::record('phr_medications', true),
                 ],
             ],
+            'phr_withdrawal_documents' => [
+                'patient_column' => 'patient_id',
+                'relationships' => [
+                    'document_id' => self::record('phr_documents', false),
+                    'lab_result_id' => self::record('phr_lab_results', true),
+                    'vital_id' => self::record('phr_patient_vitals', true),
+                    'office_visit_id' => self::record('phr_office_visits', true),
+                    'medication_id' => self::record('phr_medications', true),
+                    'condition_id' => self::record('phr_conditions', true),
+                    'procedure_id' => self::record('phr_procedures', true),
+                    'immunization_id' => self::record('phr_immunizations', true),
+                    'allergy_id' => self::record('phr_allergies', true),
+                    'record_document_id' => self::record('phr_documents', true),
+                ],
+            ],
         ];
     }
 

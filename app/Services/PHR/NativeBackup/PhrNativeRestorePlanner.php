@@ -35,6 +35,17 @@ final class PhrNativeRestorePlanner
      * @var array<string, list<list<string>>>
      */
     private const array UNIQUE_KEYS = [
+        'phr_withdrawal_documents' => [
+            ['document_id', 'lab_result_id'],
+            ['document_id', 'vital_id'],
+            ['document_id', 'office_visit_id'],
+            ['document_id', 'medication_id'],
+            ['document_id', 'condition_id'],
+            ['document_id', 'procedure_id'],
+            ['document_id', 'immunization_id'],
+            ['document_id', 'allergy_id'],
+            ['document_id', 'record_document_id'],
+        ],
         'phr_eob_corrections' => [['eob_id', 'ordinal']],
         'phr_eob_correction_lines' => [['correction_id', 'side', 'position']],
         // A record belongs to at most one encounter (#411).

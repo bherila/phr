@@ -96,6 +96,7 @@ final class PhrPatientDeletionService
             // documents, and on MariaDB that sets a link's target to NULL first; InnoDB then
             // checks the link's patient key, which shares an index with the target, against
             // the patient being deleted, and refuses the whole delete.
+            DB::table('phr_withdrawal_documents')->where('patient_id', $lockedPatient->id)->delete();
             DB::table('phr_document_relations')->where('patient_id', $lockedPatient->id)->delete();
             $lockedPatient->delete();
 

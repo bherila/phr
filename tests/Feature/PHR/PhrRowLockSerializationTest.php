@@ -3,6 +3,7 @@
 namespace Tests\Feature\PHR;
 
 use App\Models\PhrAllergy;
+use App\Models\PhrCondition;
 use App\Models\PhrDocument;
 use App\Models\PhrDocumentRelation;
 use App\Models\PhrEob;
@@ -19,6 +20,7 @@ use App\Models\User;
 use App\Services\PHR\Documents\PhrDocumentRelations;
 use App\Services\PHR\Goals\PhrGoalService;
 use App\Services\PHR\Import\PhrImportModelUpserter;
+use App\Services\PHR\Import\PhrStructuredDataImporter;
 use App\Services\PHR\NativeBackup\NativeRestoreException;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeRestoreService;
@@ -361,6 +363,28 @@ final class PhrRowLockSerializationTest extends TestCase
         $retry = $this->runOnSecondConnection(static fn () => $set(150));
         $this->assertInstanceOf(ValidationException::class, $retry->error);
         $this->assertSame([160.0], DB::table('phr_goals')->where('patient_id', $patient)->pluck('target_high')->map(static fn (mixed $target): float => (float) $target)->all());
+    }
+
+    public function test_a_withdrawal_holds_its_document_until_the_record_is_linked(): void
+    {
+        $documentId = $this->document('Synthetic withdrawal evidence', null);
+        $document = PhrDocument::query()->findOrFail($documentId);
+        $id = $this->condition(null);
+        DB::table('phr_conditions')->where('id', $id)->update(['import_source' => 'fhir', 'external_id' => 'synthetic-withdrawn']);
+        $delete = static fn () => PhrDocument::query()->findOrFail($documentId)->delete();
+        $waiting = null;
+        $pause = $this->pauseAfter(self::locks('phr_documents'), function () use ($delete, &$waiting): void {
+            $waiting = $this->runOnSecondConnection($delete);
+        });
+        $importer = app(PhrStructuredDataImporter::class);
+        $importer->fromDocument($document, 'fhir', fn () => $importer->amendStored(
+            PhrCondition::class, $this->patient, 'fhir', 'synthetic-withdrawn', static fn () => ['notes' => 'Synthetic withdrawal'],
+        ));
+
+        $this->assertPaused($pause);
+        $this->assertWaitedForLock($waiting, 'The document cannot disappear before a withdrawal is linked.');
+        $this->assertDatabaseHas('phr_withdrawal_documents', ['condition_id' => $id, 'document_id' => $documentId]);
+        $this->assertNull($this->runOnSecondConnection($delete)->error);
     }
 
     /** A plan holds the medications it names, so none is deleted between the check and the write. */

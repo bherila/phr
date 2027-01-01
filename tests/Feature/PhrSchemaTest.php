@@ -95,6 +95,7 @@ class PhrSchemaTest extends TestCase
         // SQLite checks a dropped table's rows against every table referencing them,
         // so what points at a lab result goes before the lab results do: the encounter
         // link tables (#411) and medication transitions (#414) point at patients too.
+        Schema::dropIfExists('phr_withdrawal_documents');
         Schema::dropIfExists('phr_ehi_record_links');
         Schema::dropIfExists('phr_ehi_proposal_decisions');
         Schema::dropIfExists('phr_medication_transitions');

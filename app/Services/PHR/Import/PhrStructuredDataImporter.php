@@ -7,6 +7,7 @@ use App\Models\PhrDocument;
 use App\Models\PhrLabResult;
 use App\Models\PhrPatient;
 use App\Support\PHR\Labs\LabAnalyteMatcher;
+use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
@@ -200,7 +201,23 @@ class PhrStructuredDataImporter
      */
     public function amendStored(string $modelClass, PhrPatient $patient, string $importSource, string $externalId, Closure $changes): ?Model
     {
-        return $this->upserter->amendStored($modelClass, (int) $patient->id, $importSource, $externalId, $changes);
+        $amend = fn (): ?Model => $this->upserter->amendStored($modelClass, (int) $patient->id, $importSource, $externalId, $changes);
+        $documentId = $this->sourceDocument['source_document_id'] ?? null;
+        if ($documentId === null || $importSource !== 'fhir') {
+            return $amend();
+        }
+
+        return DB::transaction(static function () use ($patient, $documentId, $amend): ?Model {
+            $documents = PhrDocument::query()->where('patient_id', $patient->id)->whereKey($documentId);
+            PhrRecordLifecycle::scopeLive($documents);
+            $documents->lockForUpdate()->firstOrFail();
+            $record = $amend();
+            if ($record !== null) {
+                PhrWithdrawalDocuments::link($record, $documentId);
+            }
+
+            return $record;
+        });
     }
 
     /**

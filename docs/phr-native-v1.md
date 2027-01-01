@@ -845,3 +845,10 @@ exact-candidate full-lifecycle artifacts on SQLite and MariaDB, including actual
 archive counts/bytes and review/source/identity/access/cleanup proofs, before
 selecting a different paired envelope. Do not use the application schema,
 production records or requested production credentials as substitutes.
+
+### FHIR withdrawal evidence
+
+A row in `phr_withdrawal_documents` links a withdrawing file to one clinical
+record. The original source stays on the record. Restore remaps the document
+and the typed target independently, omitting the link if either has been purged.
+Archives from before this table existed have no withdrawal links.
