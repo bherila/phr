@@ -301,9 +301,14 @@ class PhrFhirExporter
         if (preg_match('~^(Systolic|Diastolic) '.$limit.'$~', $text, $m) === 1) {
             return [$part($m[1], $m[2], $m[3], $vital->displayUnit())];
         }
-        // A slash in unrelated free text does not imply blood pressure.
-        if ($vital->secondary_unit === null && preg_match('/\b(?:blood pressure|bp)\b/i', (string) $vital->vital_name) !== 1) {
-            return [];
+        // An unrelated ratio can have two units too. Without a pressure name,
+        // require at least one stated unit and recognize every unit as pressure.
+        if (preg_match('/\b(?:blood pressure|bp)\b/i', (string) $vital->vital_name) !== 1) {
+            $units = array_map(static fn (?string $unit): string => strtolower(trim((string) $unit)), [$vital->unit, $vital->secondary_unit]);
+            $units = array_diff($units, ['']);
+            if ($units === [] || array_diff($units, ['mmhg', 'mm hg', 'mm[hg]', 'kpa', 'pa']) !== []) {
+                return [];
+            }
         }
         $mixed = PhrPatientVital::unitsDiffer($vital->unit, $vital->secondary_unit);
         $between = $mixed ? ' '.preg_quote((string) $vital->unit, '~').' / ' : '/';
