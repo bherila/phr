@@ -79,7 +79,7 @@ export function reviewRow(item: ReviewItem, group: ReviewGroup, patientId: numbe
     const claimOnly = item.review_status === 'confirmed'
     return {
       item, section, source, title: item.title, detail: item.detail, flags: (item.flags ?? []).map((flag) => flag.message),
-      withdrawalLinks: item.withdrawal_document_ids?.map((id) => patientPageUrl(patientId, 'documents', id)),
+      withdrawalLinks: (item.withdrawal_document_ids ?? []).map((id) => patientPageUrl(patientId, 'documents', id)),
       change: item.duplicate ? 'duplicate' : claimOnly ? 'evidence' : item.change,
       changeDetail: item.duplicate
         ? 'May be the same fill as one already in PHR; compare them and merge or keep both'
