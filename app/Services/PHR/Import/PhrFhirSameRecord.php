@@ -39,7 +39,7 @@ final class PhrFhirSameRecord
      * only the identity facts, excluding values, narrative and inline files.
      *
      * @param  array<array-key, mixed>  $resource
-     * @return array{ids: list<string>, names: list<string>, days: list<string>, observed: string|null}
+     * @return array{ids: list<string>, names: list<string>, days: list<string>, observed: string|null, updated: string|null}
      */
     public static function facts(array $resource): array
     {
@@ -47,7 +47,44 @@ final class PhrFhirSameRecord
             'ids' => self::identifiers($resource), 'names' => self::names($resource, []),
             'days' => self::dates($resource),
             'observed' => self::observed($resource),
+            'updated' => PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'))?->toISOString(),
         ];
+    }
+
+    /**
+     * Only order two versions when both source clocks are known. A paired
+     * request and its statement have independent clocks, even on the same row.
+     *
+     * @param  array<string, mixed>  $resource
+     */
+    public static function olderThanStored(Model $row, array $resource): bool
+    {
+        $incoming = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
+        if ($incoming === null) {
+            return false;
+        }
+
+        $original = self::original($row, $resource);
+        $known = $original === null
+            ? data_get(json_decode((string) ($row->getAttributes()['fhir_identity'] ?? ''), true), 'updated')
+            : data_get($original, 'meta.lastUpdated');
+        $updated = PhrSourceWithdrawal::moment($known);
+
+        return $updated !== null && $incoming->lessThan($updated);
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $resource
+     * @return array<array-key, mixed>|null
+     */
+    private static function original(Model $row, array $resource): ?array
+    {
+        $original = json_decode((string) ($row->getAttributes()['raw_text'] ?? ''), true);
+        if (is_array($original) && array_is_list($original)) {
+            $original = $original[($resource['resourceType'] ?? null) === 'MedicationRequest' ? 1 : 0] ?? null;
+        }
+
+        return is_array($original) && isset($original['resourceType']) ? $original : null;
     }
 
     /**
@@ -60,13 +97,10 @@ final class PhrFhirSameRecord
     public static function plausible(Model $row, array $resource, array $names = []): bool
     {
         $stored = $row->getAttributes();
-        $original = json_decode((string) ($stored['raw_text'] ?? ''), true);
-        if (is_array($original) && array_is_list($original)) {
-            $original = $original[($resource['resourceType'] ?? null) === 'MedicationRequest' ? 1 : 0] ?? null;
-        }
+        $original = self::original($row, $resource);
         $incoming = self::names($resource, $names);
         $days = self::dates($resource);
-        $facts = is_array($original) && isset($original['resourceType'])
+        $facts = $original !== null
             ? self::facts($original) : json_decode((string) ($stored['fhir_identity'] ?? ''), true);
         if (is_array($facts)) {
             $known = $facts['ids'];

@@ -116,6 +116,15 @@ class PhrFhirImporter
     /** Records a source withdrew that an entry not known to be later states again. */
     private int $keptWithdrawn = 0;
 
+    /** Entries whose source explicitly dates them earlier than a stored version. */
+    private int $older = 0;
+
+    /** @var array<int, PhrDocument> matched documents available as reference targets, even when their facts were skipped */
+    private array $matchedDocuments = [];
+
+    /** @var array<int, PhrOfficeVisit> unchanged visits that new resources can name */
+    private array $matchedVisits = [];
+
     /** Withdrawn entries whose id a different stored record has. */
     private int $otherRecords = 0;
 
@@ -180,7 +189,7 @@ class PhrFhirImporter
         $this->medicationPairs = $this->medicationPairs();
         $this->labPanels = $this->labPanels();
         $this->leftOut = [];
-        $this->leftOutStored = $this->keptWithdrawn = $this->otherRecords = 0;
+        $this->leftOutStored = $this->keptWithdrawn = $this->otherRecords = $this->older = 0;
         foreach ($bundleEntries as $position => $entry) {
             if (! is_array($entry) || ! is_array($entry['resource'] ?? null)) {
                 $result->addSkipped();
@@ -207,9 +216,17 @@ class PhrFhirImporter
                 // A visit or document may first arrive already marked entered-in-error.
                 // Clear its timestamp only after successfully writing a newer statement.
                 foreach ($rows as $row) {
-                    if (($row instanceof PhrDocument || $row instanceof PhrLabResult || $row instanceof PhrPatientVital)
-                        && ($row->wasRecentlyCreated || $row->wasChanged() || $row->getAttribute('fhir_identity') === null)) {
-                        $row->setAttribute('fhir_identity', json_encode(PhrFhirSameRecord::facts($entry['resource']), JSON_THROW_ON_ERROR));
+                    if ($row instanceof PhrDocument || $row instanceof PhrLabResult || $row instanceof PhrPatientVital) {
+                        // Advance the clock even when the value stayed the same. An
+                        // older restatement held back by a withdrawal never advances it.
+                        $facts = PhrFhirSameRecord::facts($entry['resource']);
+                        if ($row->wasRecentlyCreated || $row->wasChanged() || $row->getAttribute('fhir_identity') === null) {
+                            $row->setAttribute('fhir_identity', json_encode($facts, JSON_THROW_ON_ERROR));
+                        } elseif ($facts['updated'] !== null && ! PhrSourceWithdrawal::stands((string) ($row->getAttributes()['notes'] ?? ''), null)) {
+                            $prior = json_decode((string) $row->getAttribute('fhir_identity'), true);
+                            $prior['updated'] = $facts['updated'];
+                            $row->setAttribute('fhir_identity', json_encode($prior, JSON_THROW_ON_ERROR));
+                        }
                     }
                     if ($row instanceof PhrDocument || $row instanceof PhrOfficeVisit) {
                         $field = $row instanceof PhrDocument ? 'doc_status' : 'encounter_state';
@@ -227,13 +244,12 @@ class PhrFhirImporter
 
                 return [$imported, $rows];
             });
-            foreach ($written[$position] as $row) {
-                if ($row instanceof PhrDocument && $row->external_id !== null) {
-                    $local = self::externalId($entry['resource'], $fullUrl);
-                    $documentKeys[$local] = array_key_exists($local, $documentKeys) && $documentKeys[$local] !== $row->external_id ? null : $row->external_id;
-                    if ($fullUrl !== null) {
-                        $documentKeys[$fullUrl] = $row->external_id;
-                    }
+            $document = $this->documentTarget($position, $written[$position]);
+            if ($document !== null && $document->external_id !== null) {
+                $local = self::externalId($entry['resource'], $fullUrl);
+                $documentKeys[$local] = array_key_exists($local, $documentKeys) && $documentKeys[$local] !== $document->external_id ? null : $document->external_id;
+                if ($fullUrl !== null) {
+                    $documentKeys[$fullUrl] = $document->external_id;
                 }
             }
             $result->merge($imported);
@@ -244,6 +260,9 @@ class PhrFhirImporter
         $this->importTransitions($patient, $written, $result);
         foreach ($this->leftOut as $reason => $count) {
             $result->warn(sprintf(self::LEFT_OUT_WARNINGS[$reason], $count));
+        }
+        if ($this->older > 0) {
+            $result->warn(sprintf('PHR kept the newer version of %d record(s) because this file supplied an earlier source timestamp.', $this->older));
         }
         if ($this->keptWithdrawn > 0) {
             $result->warn(sprintf('%d record(s) stay withdrawn: the source withdrew them, and this file does not say its version is newer.', $this->keptWithdrawn));
@@ -444,11 +463,34 @@ class PhrFhirImporter
         return null;
     }
 
+    /**
+     * A skipped document can still be named by a new addendum. Keep the
+     * target separate from rows whose outgoing references should be read.
+     *
+     * @param  list<Model>  $written
+     */
+    private function documentTarget(int|string $position, array $written): ?PhrDocument
+    {
+        if (isset($this->matchedDocuments[$position])) {
+            return $this->matchedDocuments[$position];
+        }
+        foreach ($written as $row) {
+            if ($row instanceof PhrDocument) {
+                return $row;
+            }
+        }
+
+        return null;
+    }
+
     /** @param  array<int, list<Model>>  $written */
     private function writtenVisit(?int $position, array $written): ?PhrOfficeVisit
     {
         if ($position === null || ($this->resources[$position]['resourceType'] ?? null) !== 'Encounter') {
             return null;
+        }
+        if (isset($this->matchedVisits[$position])) {
+            return $this->matchedVisits[$position];
         }
         foreach ($written[$position] ?? [] as $model) {
             if ($model instanceof PhrOfficeVisit) {
@@ -485,10 +527,9 @@ class PhrFhirImporter
                 if ($target === null || ($this->resources[$target]['resourceType'] ?? null) !== 'Encounter') {
                     continue;
                 }
-                foreach ($written[$target] ?? [] as $model) {
-                    if ($model instanceof PhrOfficeVisit) {
-                        $visitIds[(int) $model->id] = true;
-                    }
+                $visit = $this->writtenVisit($target, $written);
+                if ($visit !== null) {
+                    $visitIds[(int) $visit->id] = true;
                 }
             }
             if (count($visitIds) !== 1) {
@@ -545,6 +586,8 @@ class PhrFhirImporter
         $this->resources = [];
         $this->fullUrls = [];
         $this->typeIds = [];
+        $this->matchedDocuments = [];
+        $this->matchedVisits = [];
         $this->entryUrls = [];
         foreach ($entries as $position => $entry) {
             if (! is_array($entry) || ! is_array($entry['resource'] ?? null)) {
@@ -643,7 +686,7 @@ class PhrFhirImporter
         $into = [];
         $of = [];
         foreach ($this->resources as $position => $resource) {
-            if (($resource['resourceType'] ?? null) !== 'ClinicalImpression' || ($resource['status'] ?? null) === 'entered-in-error') {
+            if (($resource['resourceType'] ?? null) !== 'ClinicalImpression') {
                 continue;
             }
             $target = $this->resolve($resource['encounter'] ?? $resource['context'] ?? null, $position);
@@ -651,7 +694,7 @@ class PhrFhirImporter
                 continue;
             }
             $into[$position] = $target;
-            $of[$target][] = $resource;
+            $of[$target][] = PhrFhirImpressions::entry($resource, $this->entryUrls[$position] ?? null);
         }
 
         return ['into' => $into, 'of' => $of];
@@ -798,6 +841,15 @@ class PhrFhirImporter
     {
         $resourceType = (string) ($resource['resourceType'] ?? '');
         $externalId = self::externalId($resource, $fullUrl);
+        if ($resourceType === 'ClinicalImpression') {
+            $entry = PhrFhirImpressions::entry($resource, $fullUrl);
+            $visit = PhrFhirImpressions::visit($patient, $entry);
+            if ($visit !== null) {
+                return $visit->encounter_state === 'entered-in-error'
+                    ? new PhrImportResult(unchanged: 1)
+                    : $this->updateAssessment($patient, $visit, [$entry], false);
+            }
+        }
         $reason = $this->reasonToLeaveOut($resource);
         if ($reason !== null) {
             return $this->leaveOut($resource, $patient, $externalId, $reason, $position);
@@ -818,6 +870,28 @@ class PhrFhirImporter
         $identity = PhrFhirIdentity::resolve($model, $patient, $externalId, $resource, $names);
         $externalId = $identity->externalId;
         $stored = $identity->stored;
+        if ($stored instanceof PhrDocument && $position !== null) {
+            $this->matchedDocuments[$position] = $stored;
+        }
+        $paired = $position === null ? null : $this->medicationPairs['request_of'][$position] ?? null;
+        $request = $paired === null ? null : $this->resources[$paired];
+        // A statement and its paired request are written as one record. Neither
+        // version should roll back the other's contribution to that record.
+        if (($stored !== null && PhrFhirSameRecord::olderThanStored($stored, $resource))
+            || ($stored instanceof PhrMedication && $request !== null && self::pairedWith($stored, self::externalId($request))
+                && PhrFhirSameRecord::olderThanStored($stored, $request))) {
+            $this->older++;
+            if ($resourceType === 'Encounter' && $stored instanceof PhrOfficeVisit && $stored->encounter_state !== 'entered-in-error') {
+                if ($position !== null) {
+                    $this->matchedVisits[$position] = $stored;
+                }
+                if ($impressions !== []) {
+                    return $this->updateAssessment($patient, $stored, $impressions, true);
+                }
+            }
+
+            return new PhrImportResult(unchanged: 1);
+        }
         if ($stored instanceof PhrOfficeVisit || $stored instanceof PhrDocument) {
             $field = $stored instanceof PhrOfficeVisit ? 'encounter_state' : 'doc_status';
             if (($resource['status'] ?? null) === 'entered-in-error' || ($resource['docStatus'] ?? null) === 'entered-in-error') {
@@ -833,6 +907,10 @@ class PhrFhirImporter
                     return new PhrImportResult(unchanged: 1);
                 }
             }
+        }
+
+        if ($resourceType === 'Encounter') {
+            $impressions = PhrFhirImpressions::latest($stored instanceof PhrOfficeVisit ? $stored : null, $impressions);
         }
 
         return match ($resourceType) {
@@ -1020,7 +1098,7 @@ class PhrFhirImporter
 
                 continue;
             }
-            $this->withdraw($patient, $modelClass, $identity->externalId, $resource, $reason, $result);
+            $this->withdraw($patient, $identity->stored, $resource, $reason, $result);
         }
         if ($type === 'MedicationRequest' && PhrMedicationCategory::isHomeList(PhrMedicationCategory::fromFhir($resource['category'] ?? null))) {
             // A paired home request lives only as the second resource of its statement.
@@ -1039,12 +1117,12 @@ class PhrFhirImporter
                     continue;
                 }
                 if (self::pairedWith($statement, $externalId) && PhrFhirSameRecord::plausible($statement, $resource, $names)) {
-                    $matches[] = (string) $statement->external_id;
+                    $matches[] = $statement;
                 }
             }
             if (count($matches) === 1) {
                 $pairedReason = $reason === PhrSourceWithdrawal::DO_NOT_GIVE ? PhrSourceWithdrawal::REQUEST_PROHIBITED : PhrSourceWithdrawal::REQUEST_ERROR;
-                $this->withdraw($patient, PhrMedication::class, $matches[0], $resource, $pairedReason, $result);
+                $this->withdraw($patient, $matches[0], $resource, $pairedReason, $result);
             } elseif ($matches !== []) {
                 $this->otherRecords++;
             }
@@ -1065,13 +1143,20 @@ class PhrFhirImporter
     }
 
     /**
-     * @param  class-string<Model>  $model
      * @param  array<string, mixed>  $resource
      */
-    private function withdraw(PhrPatient $patient, string $model, string $key, array $resource, string $reason, PhrImportResult $result): void
+    private function withdraw(PhrPatient $patient, Model $locked, array $resource, string $reason, PhrImportResult $result): void
     {
+        // Check before amendStored so an obsolete withdrawal cannot be linked
+        // as evidence against a newer statement.
+        if (PhrFhirSameRecord::olderThanStored($locked, $resource)) {
+            $this->older++;
+            $result->addUnchanged();
+
+            return;
+        }
         $at = PhrSourceWithdrawal::moment(data_get($resource, 'meta.lastUpdated'));
-        $stored = $this->structuredImporter->amendStored($model, $patient, 'fhir', $key, static function (Model $row) use ($at, $reason, $resource): array {
+        $stored = $this->structuredImporter->amendStored($locked::class, $patient, 'fhir', (string) $locked->getAttribute('external_id'), static function (Model $row) use ($at, $reason, $resource): array {
             if ($row instanceof PhrMedication) {
                 $flags = $row->review_flags ?? [];
                 foreach ($flags as $i => $flag) {
@@ -1585,6 +1670,50 @@ class PhrFhirImporter
     }
 
     /**
+     * The Encounter was stale or absent. Update only the assessment, retaining
+     * the locked visit's clinical fields, participants, and source version.
+     *
+     * @param  list<array<string, mixed>>  $impressions
+     */
+    private function updateAssessment(PhrPatient $patient, PhrOfficeVisit $visit, array $impressions, bool $olderEncounter): PhrImportResult
+    {
+        $latest = PhrFhirImpressions::latest($visit, $impressions, $olderEncounter);
+        $raw = json_decode((string) $visit->raw_text, true);
+        $encounter = $raw[0] ?? $raw;
+        $retained = json_encode([$encounter, ...$latest], JSON_THROW_ON_ERROR);
+        if ($latest === [] || $retained === $visit->raw_text) {
+            return new PhrImportResult(unchanged: 1);
+        }
+
+        $active = PhrFhirImpressions::active($latest);
+        $before = PhrFhirImpressions::active(PhrFhirImpressions::latest($visit, []));
+        $complaint = $visit->chief_complaint === $this->complaint($encounter, $before)
+            ? $this->complaint($encounter, $active) : $visit->chief_complaint;
+        $changes = ['assessment' => $this->assessment($active, $complaint), 'chief_complaint' => $complaint, 'raw_text' => $retained];
+        $withdrawn = in_array('entered-in-error', array_column(array_column($impressions, 'resource'), 'status'), true);
+        $updated = $withdrawn
+            ? $this->structuredImporter->amendStored(PhrOfficeVisit::class, $patient, 'fhir', (string) $visit->external_id, static fn (Model $row): array => $changes)
+            : $this->structuredImporter->upsertUnreviewed(PhrOfficeVisit::class, [
+                'patient_id' => $visit->patient_id, 'import_source' => 'fhir', 'external_id' => $visit->external_id, ...$changes,
+            ]);
+
+        return $updated?->wasChanged() ? new PhrImportResult(updated: 1) : new PhrImportResult(unchanged: 1);
+    }
+
+    /**
+     * @param  array<string, mixed>  $resource
+     * @param  list<array<string, mixed>>  $impressions
+     */
+    private function complaint(array $resource, array $impressions): ?string
+    {
+        $descriptions = array_values(array_filter(array_map(fn (array $impression): ?string => $this->text($impression['description'] ?? null), $impressions)));
+
+        return $this->codeableText(data_get($resource, 'reasonCode.0'))
+            ?? ($descriptions[0] ?? null)
+            ?? $this->text($resource['description'] ?? null);
+    }
+
+    /**
      * An Encounter, with what the ClinicalImpressions assessing it and the CareTeams
      * staffing it say.
      *
@@ -1595,11 +1724,10 @@ class PhrFhirImporter
      */
     private function encounterRecord(array $resource, string $externalId, array $impressions, ?int $position = null, array $careTeams = []): array
     {
+        $retained = $impressions === [] ? $resource : [$resource, ...$impressions];
+        $impressions = PhrFhirImpressions::active($impressions);
         $hospitalization = is_array($resource['hospitalization'] ?? null) ? $resource['hospitalization'] : [];
-        $descriptions = array_values(array_filter(array_map(fn (array $impression): ?string => $this->text($impression['description'] ?? null), $impressions)));
-        $complaint = $this->codeableText(data_get($resource, 'reasonCode.0'))
-            ?? ($descriptions[0] ?? null)
-            ?? $this->text($resource['description'] ?? null);
+        $complaint = $this->complaint($resource, $impressions);
         $participants = $this->encounterParticipants($resource);
         foreach ($careTeams as $careTeam) {
             $participants = PhrVisitParticipants::merge($participants, $this->careTeamMembers($careTeam));
@@ -1627,7 +1755,7 @@ class PhrFhirImporter
             'discharge_disposition' => PhrEncounterVocabulary::dischargeDispositionCode($this->codeForSystemExactly($hospitalization['dischargeDisposition'] ?? null, PhrEncounterVocabulary::DISCHARGE_DISPOSITION_SYSTEM)),
             'discharge_disposition_text' => $this->conceptText($hospitalization['dischargeDisposition'] ?? null),
             'encounter_diagnoses' => $this->diagnoses($resource, $position),
-            'raw_text' => json_encode($resource),
+            'raw_text' => json_encode($retained),
         ];
     }
 

@@ -80,6 +80,11 @@ final class EhiSourceIdBridge
             return [];
         }
         $resource = json_decode($rawResource, true);
+        // Folded visits keep the Encounter followed by its ClinicalImpressions.
+        // Only the Encounter can supply the visit's source identifier.
+        if (is_array($resource) && array_is_list($resource) && ($resource[1]['resource']['resourceType'] ?? null) === 'ClinicalImpression') {
+            $resource = $resource[0] ?? null;
+        }
         $identifiers = is_array($resource) && ($resource['resourceType'] ?? null) === 'Encounter' ? ($resource['identifier'] ?? null) : null;
         if (! is_array($identifiers)) {
             return [];
