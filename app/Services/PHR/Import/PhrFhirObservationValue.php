@@ -123,7 +123,7 @@ final class PhrFhirObservationValue
 
         return [
             'vital_value' => match (true) {
-                $first === null && $own['text'] !== null => $own['text'],
+                $first === null && $own['text'] !== null && $own['text'] !== 'Diastolic '.$second['text'] => $own['text'],
                 $second === null => 'Systolic '.$first['amount'],
                 $first === null => 'Diastolic '.$second['amount'],
                 $ownUnits => "{$first['amount']} {$first['unit']} / {$second['amount']} {$second['unit']}",
