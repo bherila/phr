@@ -80,6 +80,14 @@ function section(name: string): HTMLElement {
 }
 
 describe('ReviewPage', () => {
+  it('opens the withdrawing document separately from the original record', async () => {
+    const withdrawn = { ...record(11, 'conditions', 'Synthetic rhinitis'), withdrawal_document_ids: [72] }
+    mockGet.mockResolvedValue(queue([group('records:fhir:12', 'records', 'FHIR import', [withdrawn], { document_id: 12 })]))
+    render(<ReviewPage patientId={PATIENT} />)
+    expect(await screen.findByRole('link', { name: 'Open withdrawal document' })).toHaveAttribute('href', `/phr/patient/${PATIENT}/documents/72`)
+    expect(screen.getByRole('link', { name: 'Open Synthetic rhinitis' })).toHaveAttribute('href', `/phr/patient/${PATIENT}/conditions/11`)
+  })
+
   it('groups proposals by source with what each one changes', async () => {
     mockGet.mockResolvedValue(queue([ccda, ai, export_]))
     render(<ReviewPage patientId={PATIENT} />)

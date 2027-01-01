@@ -6,6 +6,7 @@ use App\Models\PhrDocument;
 use App\Models\PhrPatient;
 use App\Services\PHR\Import\Ehi\EhiExportNotSupportedHere;
 use App\Services\PHR\Import\Ehi\EhiPackageDetector;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use ZipArchive;
@@ -82,7 +83,8 @@ class PhrMyChartZipImporter
 
                 try {
                     if ($format === PhrStructuredFormat::FHIR) {
-                        $result->merge($this->fhirImporter->importBundle((array) $bundle, $patient, $actorUserId, $document));
+                        // One skipped member must not leave behind an unreported withdrawal.
+                        $result->merge(DB::transaction(fn () => $this->fhirImporter->importBundle((array) $bundle, $patient, $actorUserId, $document)));
                     } else {
                         // Hospital-list medications are retracted once, over every
                         // member: one member's medication list may name a row

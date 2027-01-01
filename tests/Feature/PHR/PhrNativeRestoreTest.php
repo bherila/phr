@@ -1364,6 +1364,7 @@ final class PhrNativeRestoreTest extends TestCase
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'],
+            ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents'],
         ]);
         DB::table('phr_patients')->where('id', $patient->id)->delete();
 
@@ -1411,6 +1412,7 @@ final class PhrNativeRestoreTest extends TestCase
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'],
+            ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents'],
         ]);
         $this->mutateTableRecords($archivePath, 'phr_immunizations', static function (array $record): array {
             foreach (PhrNativeLifecycleCompatibility::TABLE_COLUMNS['phr_immunizations'] as $column) {
@@ -1689,7 +1691,7 @@ final class PhrNativeRestoreTest extends TestCase
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
         // An archive from before the link tables also predates every later generation.
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
 
         // The lab moved to a visit made after the backup: restoring the archived link would
         // put it on two encounters, so it is a conflict.
@@ -1742,7 +1744,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $archive = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $attempt = $this->readyAttempt($archive, (int) $owner->id);
@@ -1794,7 +1796,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $attempt = $this->readyAttempt($current, (int) $owner->id);
@@ -1849,7 +1851,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $attempt = $this->readyAttempt($current, (int) $owner->id);
@@ -1893,7 +1895,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $attempt = $this->readyAttempt($current, (int) $owner->id);
@@ -1932,7 +1934,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, PhrNativeTableCompatibility::LATER_GENERATIONS['goals']);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
 
         DB::table('phr_patients')->where('id', $patient->id)->delete();
         $this->assertSame(0, PhrGoal::query()->count() + PhrGoalPlanItem::query()->count());
@@ -2019,7 +2021,7 @@ final class PhrNativeRestoreTest extends TestCase
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
         // An archive downloaded before #412 has neither the table nor the visit's digest of it.
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
         $this->mutateTableRecords($older, 'phr_office_visits', static function (array $record): array {
             unset($record['attributes']['participants_digest']);
 
@@ -2184,6 +2186,7 @@ final class PhrNativeRestoreTest extends TestCase
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'],
             ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'],
+            ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents'],
         ]);
         DB::table('phr_patients')->where('id', $patient->id)->delete();
 
@@ -2279,7 +2282,7 @@ final class PhrNativeRestoreTest extends TestCase
 
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_fill_evidence'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['eob_corrections'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_fill_evidence'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['eob_corrections'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
         // An EOB archived before it had a review status has no such attribute, and was confirmed.
         $this->mutateTableRecords($older, 'phr_eobs', static function (array $record): array {
             unset($record['attributes']['review_status'], $record['attributes']['lines_digest']);
@@ -2378,7 +2381,7 @@ final class PhrNativeRestoreTest extends TestCase
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
         // An archive written before #409: no relation table, no note columns.
-        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']]);
+        $this->removeTables($older, [...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['withdrawal_documents']]);
         $this->mutateTableRecords($older, 'phr_documents', static function (array $record): array {
             foreach (['loinc_code', 'source_type_label', 'author_name', 'author_role', 'cosigner_name', 'authored_at', 'signed_at', 'doc_status', 'patient_signature_status', 'patient_signed_at'] as $column) {
                 unset($record['attributes'][$column]);

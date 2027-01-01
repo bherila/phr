@@ -85,6 +85,7 @@ export const RecordItemSchema = z.object({
   review_status: z.string().optional(),
   /** Where to open the record when it has no page of its own under its section (an EOB). */
   open_path: z.string().optional(),
+  withdrawal_document_ids: z.array(z.number()).optional(),
   /** Only for a lab result. */
   lab: LabFactsSchema.optional(),
   change: z.enum(['new', 'update']),

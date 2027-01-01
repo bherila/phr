@@ -126,6 +126,7 @@ final class PhrDeletedRecordPurger
     public const array REMOVED_WITH = [
         'phr_medication_fill_evidence' => ['document_id', 'eob_line_id'],
         'phr_goal_plan_items' => ['medication_id'],
+        'phr_withdrawal_documents' => ['lab_result_id', 'vital_id', 'office_visit_id', 'medication_id', 'condition_id', 'procedure_id', 'immunization_id', 'allergy_id', 'record_document_id'],
     ];
 
     /**

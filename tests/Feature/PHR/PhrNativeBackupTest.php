@@ -819,6 +819,11 @@ class PhrNativeBackupTest extends TestCase
                 'updated_at' => $now,
             ]);
         }
+        DB::table('phr_withdrawal_documents')->insert([
+            'patient_id' => $patient->id,
+            'document_id' => $documentId,
+            'condition_id' => DB::table('phr_conditions')->where('patient_id', $patient->id)->value('id'),
+        ]);
         DB::table('phr_portal_messages')->insert([
             'patient_id' => $patient->id,
             'user_id' => $owner->id,

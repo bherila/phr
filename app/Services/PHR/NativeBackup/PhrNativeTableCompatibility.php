@@ -72,6 +72,7 @@ final class PhrNativeTableCompatibility
         'sinus_event_feedback' => ['phr_sinus_event_feedback'],
         // Health goals and their plans. Archives written before them have none.
         'goals' => ['phr_goals', 'phr_goal_plan_items'],
+        'withdrawal_documents' => ['phr_withdrawal_documents'],
     ];
 
     /**

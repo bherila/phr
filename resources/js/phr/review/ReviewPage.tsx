@@ -48,6 +48,7 @@ export interface ReviewRow {
   detail: string | null
   /** Warnings from the server about this record. */
   flags: string[]
+  withdrawalLinks?: string[]
   change: ChangeKind
   changeDetail: string | null
   action: { label: 'Open' | 'Compare', href: string } | null
@@ -78,6 +79,7 @@ export function reviewRow(item: ReviewItem, group: ReviewGroup, patientId: numbe
     const claimOnly = item.review_status === 'confirmed'
     return {
       item, section, source, title: item.title, detail: item.detail, flags: (item.flags ?? []).map((flag) => flag.message),
+      withdrawalLinks: item.withdrawal_document_ids?.map((id) => patientPageUrl(patientId, 'documents', id)),
       change: item.duplicate ? 'duplicate' : claimOnly ? 'evidence' : item.change,
       changeDetail: item.duplicate
         ? 'May be the same fill as one already in PHR; compare them and merge or keep both'
@@ -287,6 +289,11 @@ function reviewColumns(
             {row.changeDetail && <span className="block">{row.changeDetail}</span>}
           </span>
           {row.flags.map((flag) => <span key={flag} className="mt-1 block text-xs text-amber-700 dark:text-amber-400">{flag}</span>)}
+          {row.withdrawalLinks?.map((href, index) => (
+            <a key={href} href={href} className="mt-1 block text-xs font-medium text-primary underline">
+              Open withdrawal document{(row.withdrawalLinks?.length ?? 0) > 1 ? ` ${index + 1}` : ''}
+            </a>
+          ))}
           {failures[row.item.key] && <span role="alert" className="mt-1 block text-xs text-destructive">{failures[row.item.key]}</span>}
         </>
       ),
