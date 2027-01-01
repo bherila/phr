@@ -1688,6 +1688,8 @@ final class PhrNativeRestoreTest extends TestCase
             $links->link((int) $patient->id, $visitId, $type, (int) $recordId);
         }
 
+        DB::table('phr_withdrawal_documents')->insert(['patient_id' => $patient->id, 'document_id' => $documentId, 'lab_result_id' => $labId]);
+        DB::table('phr_withdrawal_documents')->insert(['patient_id' => $patient->id, 'document_id' => $documentId, 'vital_id' => $vitalId]);
         $current = $this->archiveCopy($patient, (int) $owner->id);
         $older = $this->archiveCopy($patient, (int) $owner->id);
         // An archive from before the link tables also predates every later generation.
@@ -1713,6 +1715,11 @@ final class PhrNativeRestoreTest extends TestCase
         $this->assertSame(['lab_results' => 1, 'vitals' => 1, 'medications' => 1, 'procedures' => 1, 'documents' => 1], $restored);
         $restoredLab = (int) DB::table('phr_lab_results')->where('patient_id', $target)->sole()->id;
         $this->assertSame([$restoredLab => $restoredVisit], $links->encounterIds($target, 'lab-result', [$restoredLab]));
+        $restoredDoc = DB::table('phr_documents')->where('patient_id', $target)->sole()->id;
+        $this->assertTrue(DB::table('phr_withdrawal_documents')->where('document_id', $restoredDoc)->where('patient_id', $target)->where('lab_result_id', $restoredLab)->exists());
+        $this->assertSame(2, DB::table('phr_withdrawal_documents')->where('document_id', $restoredDoc)->count());
+        $again = $this->readyAttempt($current, (int) $owner->id);
+        $this->assertSame(2, $again->plan_counts_json['tables']['phr_withdrawal_documents']['skip']);
         $this->assertSame([], $this->foreignKeyViolations());
 
         // One downloaded before the link tables existed restores the records without links.

@@ -429,8 +429,7 @@ final readonly class PhrReviewQueueService
             static fn (array $row): ?int => $row[1]?->getAttribute('source_document_id'),
             $rows,
         ))));
-        $documents = $documentIds === [] ? collect() : PhrDocument::query()->where('patient_id', $patient->id)
-            ->whereIn('id', $documentIds)->pluck('title', 'id');
+        [$documents, $withdrawals] = PhrWithdrawalDocuments::forReview((int) $patient->id, $rows, $documentIds);
         $clientIds = array_values(array_unique(array_filter(array_map(
             static fn (array $row): ?string => self::agentClientId($row[1]?->getAttribute('import_source')),
             $rows,
@@ -441,7 +440,6 @@ final readonly class PhrReviewQueueService
         $duplicates = $this->openDuplicates($patient, $rows);
         $eobCandidates = $this->eobCandidates($patient, $rows);
         $labIds = array_values(array_map(static fn (array $row): int => (int) $row[1]->getKey(), array_filter($rows, static fn (array $row): bool => $row[1] instanceof PhrLabResult)));
-        $withdrawals = PhrWithdrawalDocuments::forReview((int) $patient->id, $rows);
         $previousLabs = $labIds === [] ? [] : $this->labTrends->previous($patient, $labIds);
         $groups = [];
         $truncated = [];

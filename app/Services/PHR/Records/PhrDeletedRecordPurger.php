@@ -87,21 +87,24 @@ final class PhrDeletedRecordPurger
      */
     public const array DEPENDENTS = [
         'phr_eobs' => [['phr_eob_corrections', 'eob_id'], ['phr_eob_lines', 'eob_id'], ['phr_office_visit_eobs', 'eob_id'], ['phr_procedure_eobs', 'eob_id']],
-        'phr_documents' => [['phr_document_relations', 'document_id'], ['phr_office_visit_documents', 'document_id'], ['phr_ehi_record_links', 'document_id']],
+        'phr_documents' => [['phr_withdrawal_documents', 'record_document_id'], ['phr_withdrawal_documents', 'document_id'], ['phr_document_relations', 'document_id'], ['phr_office_visit_documents', 'document_id'], ['phr_ehi_record_links', 'document_id']],
         'phr_medication_fills' => [['phr_medication_fill_evidence', 'fill_id']],
         'phr_health_logs' => [['phr_health_log_entries', 'health_log_id']],
         'phr_episodes' => [['phr_episode_encounters', 'episode_id']],
         'phr_office_visits' => [
+            ['phr_withdrawal_documents', 'office_visit_id'],
             ['phr_episode_encounters', 'office_visit_id'], ['phr_office_visit_documents', 'office_visit_id'], ['phr_office_visit_eobs', 'office_visit_id'],
             ['phr_office_visit_lab_results', 'office_visit_id'], ['phr_office_visit_medications', 'office_visit_id'], ['phr_office_visit_procedures', 'office_visit_id'],
             ['phr_office_visit_vitals', 'office_visit_id'], ['phr_office_visit_participants', 'office_visit_id'], ['phr_office_visit_dicom_studies', 'office_visit_id'],
             ['phr_ehi_record_links', 'office_visit_id'],
         ],
-        'phr_lab_results' => [['phr_office_visit_lab_results', 'lab_result_id'], ['phr_ehi_record_links', 'lab_result_id']],
-        'phr_patient_vitals' => [['phr_office_visit_vitals', 'vital_id']],
-        'phr_procedures' => [['phr_office_visit_procedures', 'procedure_id'], ['phr_procedure_eobs', 'procedure_id']],
-        'phr_medications' => [['phr_office_visit_medications', 'medication_id'], ['phr_goal_plan_items', 'medication_id']],
-        'phr_immunizations' => [['phr_ehi_record_links', 'immunization_id']],
+        'phr_lab_results' => [['phr_withdrawal_documents', 'lab_result_id'], ['phr_office_visit_lab_results', 'lab_result_id'], ['phr_ehi_record_links', 'lab_result_id']],
+        'phr_patient_vitals' => [['phr_withdrawal_documents', 'vital_id'], ['phr_office_visit_vitals', 'vital_id']],
+        'phr_procedures' => [['phr_withdrawal_documents', 'procedure_id'], ['phr_office_visit_procedures', 'procedure_id'], ['phr_procedure_eobs', 'procedure_id']],
+        'phr_medications' => [['phr_withdrawal_documents', 'medication_id'], ['phr_office_visit_medications', 'medication_id'], ['phr_goal_plan_items', 'medication_id']],
+        'phr_immunizations' => [['phr_withdrawal_documents', 'immunization_id'], ['phr_ehi_record_links', 'immunization_id']],
+        'phr_conditions' => [['phr_withdrawal_documents', 'condition_id']],
+        'phr_allergies' => [['phr_withdrawal_documents', 'allergy_id']],
     ];
 
     /**

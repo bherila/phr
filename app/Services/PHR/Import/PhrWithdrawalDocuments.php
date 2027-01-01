@@ -3,7 +3,6 @@
 namespace App\Services\PHR\Import;
 
 use App\Models\PhrDocument;
-use App\Support\PHR\PhrRecordLifecycle;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -36,12 +35,13 @@ final class PhrWithdrawalDocuments
     }
 
     /**
-     * Return only live documents for records on this page, in one query.
+     * Load original titles and live withdrawal evidence together for this page.
      *
      * @param  list<array{0: string, 1: Model|null}>  $rows
-     * @return array<string, array<int, list<int>>>
+     * @param  list<int>  $originals
+     * @return array{array<int, string|null>, array<string, array<int, list<int>>>}
      */
-    public static function forReview(int $patientId, array $rows): array
+    public static function forReview(int $patientId, array $rows, array $originals): array
     {
         $ids = [];
         foreach ($rows as [, $record]) {
@@ -49,20 +49,27 @@ final class PhrWithdrawalDocuments
                 $ids[self::TARGETS[$record->getTable()]][] = $record->getKey();
             }
         }
-        if ($ids === []) {
-            return [];
+        if ($ids === [] && $originals === []) {
+            return [[], []];
         }
-        $documents = PhrDocument::query()->where('patient_id', $patientId);
-        PhrRecordLifecycle::scopeLive($documents);
         $links = DB::table('phr_withdrawal_documents')->where('patient_id', $patientId)
-            ->whereIn('document_id', $documents->select('id'))
             ->where(static function ($query) use ($ids): void {
+                $query->whereRaw('1 = 0');
                 foreach ($ids as $column => $keys) {
                     $query->orWhereIn($column, $keys);
                 }
-            })->orderBy('id')->get();
-        $result = [];
-        foreach ($links as $link) {
+            });
+        $documents = PhrDocument::query()->where('phr_documents.patient_id', $patientId)
+            ->leftJoinSub($links, 'evidence', 'evidence.document_id', '=', 'phr_documents.id')
+            ->where(fn ($query) => $query->whereIn('phr_documents.id', $originals)->orWhereNotNull('evidence.id'))
+            ->orderBy('evidence.id')->toBase()
+            ->get(['phr_documents.id as source_id', 'phr_documents.title', 'phr_documents.retracted_at', 'evidence.*']);
+        $titles = $result = [];
+        foreach ($documents as $link) {
+            $titles[(int) $link->source_id] = $link->title;
+            if ($link->retracted_at !== null || $link->document_id === null) {
+                continue;
+            }
             foreach (self::TARGETS as $table => $column) {
                 if ($link->{$column} !== null) {
                     $result[$table][(int) $link->{$column}][] = (int) $link->document_id;
@@ -70,6 +77,6 @@ final class PhrWithdrawalDocuments
             }
         }
 
-        return $result;
+        return [$titles, $result];
     }
 }
