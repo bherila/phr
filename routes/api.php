@@ -42,6 +42,7 @@ use App\Http\Controllers\PHR\DICOM\DicomStudyController as PHRDicomStudyControll
 use App\Http\Controllers\PHR\DICOM\DicomUploadController as PHRDicomUploadController;
 use App\Http\Controllers\PHR\DICOM\DicomVolumeCacheController as PHRDicomVolumeCacheController;
 use App\Http\Controllers\PHR\EpisodeController as PHREpisodeController;
+use App\Http\Controllers\PHR\GoalController as PHRGoalController;
 use App\Http\Controllers\PHR\HealthLogController as PHRHealthLogController;
 use App\Http\Controllers\PHR\HealthLogEntryController as PHRHealthLogEntryController;
 use App\Http\Controllers\PHR\ImmunizationController as PHRImmunizationController;
@@ -550,6 +551,13 @@ Route::middleware(['web', 'auth'])
         Route::patch('/patients/{patient}/lab-results/{labResult}', [PHRLabResultController::class, 'update'])->whereNumber(['patient', 'labResult'])->name('patients.lab-results.update');
         Route::delete('/patients/{patient}/lab-results/{labResult}', [PHRLabResultController::class, 'destroy'])->whereNumber(['patient', 'labResult'])->name('patients.lab-results.destroy');
         Route::patch('/patients/{patient}/lab-results/{labResult}/review', [PHRLabResultController::class, 'review'])->whereNumber(['patient', 'labResult'])->name('patients.lab-results.review');
+        Route::get('/patients/{patient}/goals', [PHRGoalController::class, 'index'])->whereNumber('patient')->name('patients.goals.index');
+        Route::get('/patients/{patient}/goals/choices', [PHRGoalController::class, 'choices'])->whereNumber('patient')->name('patients.goals.choices');
+        Route::post('/patients/{patient}/goals', [PHRGoalController::class, 'store'])->whereNumber('patient')->name('patients.goals.store');
+        Route::get('/patients/{patient}/goals/{goal}', [PHRGoalController::class, 'show'])->whereNumber(['patient', 'goal'])->name('patients.goals.show');
+        Route::patch('/patients/{patient}/goals/{goal}', [PHRGoalController::class, 'update'])->whereNumber(['patient', 'goal'])->name('patients.goals.update');
+        Route::delete('/patients/{patient}/goals/{goal}', [PHRGoalController::class, 'destroy'])->whereNumber(['patient', 'goal'])->name('patients.goals.destroy');
+
         Route::get('/patients/{patient}/vitals', [PHRVitalController::class, 'index'])->whereNumber('patient')->name('patients.vitals.index');
         Route::post('/patients/{patient}/vitals', [PHRVitalController::class, 'store'])->whereNumber('patient')->name('patients.vitals.store');
         Route::get('/patients/{patient}/vitals/trend/{metricKey}', [PHRVitalController::class, 'trend'])->whereNumber('patient')->name('patients.vitals.trend');

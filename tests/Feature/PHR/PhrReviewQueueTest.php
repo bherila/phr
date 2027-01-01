@@ -11,6 +11,7 @@ use App\Models\PhrEhiPackage;
 use App\Models\PhrEhiProposal;
 use App\Models\PhrEhiSource;
 use App\Models\PhrImmunization;
+use App\Models\PhrLabResult;
 use App\Models\PhrMedication;
 use App\Models\PhrPatient;
 use App\Models\PhrPatientUserAccess;
@@ -93,6 +94,27 @@ class PhrReviewQueueTest extends TestCase
         self::assertSame(64, strlen($items[$metformin->id]['version']));
         self::assertSame('ICD-10 J30.2', $groups['records:fhir:']['items'][0]['detail']);
         self::assertSame('From a connected app', $groups['records:agent-client:0199f2b7-0000-7000-8000-000000000001:']['label']);
+    }
+
+    public function test_a_lab_result_carries_what_it_is_judged_by_and_the_measurement_before_it(): void
+    {
+        [$owner, $patient] = $this->ownerAndPatient();
+        $lab = fn (array $values): PhrLabResult => $this->record(PhrLabResult::class, $patient, ['test_name' => 'CMP', 'analyte' => 'Glucose', 'unit' => 'mg/dL', 'resulting_lab' => 'Synthetic Lab', ...$values]);
+        $lab(['value' => '5.5', 'unit' => 'mmol/L', 'collection_datetime' => '2025-01-10 08:00:00', 'review_status' => PhrReviewStatus::CONFIRMED]);
+        $lab(['value' => '400', 'collection_datetime' => '2025-06-10 08:00:00', 'review_status' => PhrReviewStatus::REJECTED]);
+        $high = $lab(['value' => '111', 'value_numeric' => 111, 'range_min' => 70, 'range_max' => 99, 'abnormal_flag' => 'H', 'collection_datetime' => '2026-01-10 08:00:00', 'result_datetime' => '2026-01-11 09:00:00']);
+        $first = $lab(['analyte' => 'Sodium', 'value' => '140', 'unit' => 'mmol/L', 'collection_datetime' => '2026-01-10 08:00:00']);
+        $this->record(PhrCondition::class, $patient, ['name' => 'Synthetic rhinitis']);
+
+        $items = collect($this->actingAs($owner)->getJson($this->url($patient))->assertOk()->json('groups'))->flatMap(fn (array $group): array => $group['items'])->keyBy('key');
+        $facts = $items["record:labs:{$high->id}"]['lab'];
+        self::assertSame(['CMP', '2026-01-10 08:00:00', 'Synthetic Lab', '111', 'H'], [$facts['panel'], $facts['at'], $facts['resulting_lab'], $facts['value'], $facts['abnormal_flag']]);
+        self::assertEquals([70, 99], [$facts['range_min'], $facts['range_max']]);
+        // The rejected result between them is not one to compare with.
+        self::assertSame(['2025-01-10 08:00:00', 'mg/dL'], [$facts['previous']['at'], $facts['previous']['unit']]);
+        self::assertEquals([99.09, 111], [$facts['previous']['value'], $facts['previous']['current']]);
+        self::assertNull($items["record:labs:{$first->id}"]['lab']['previous']);
+        self::assertArrayNotHasKey('lab', $items->firstWhere('section', 'conditions'));
     }
 
     public function test_ai_proposals_and_ehi_proposals_wait_in_the_same_queue(): void
@@ -201,6 +223,7 @@ class PhrReviewQueueTest extends TestCase
             foreach (range(1, $n) as $i) {
                 $this->record(PhrMedication::class, $patient, ['name' => "Synthetic {$n}-{$i}", 'import_source' => 'ccda', 'source_document_id' => $document->id]);
                 $this->record(PhrAllergy::class, $patient, ['substance' => "Synthetic {$n}-{$i}", 'import_source' => "agent-client:0199f2b7-0000-7000-8000-00000000000{$n}"]);
+                $this->record(PhrLabResult::class, $patient, ['analyte' => 'Sodium', 'value' => "{$i}", 'unit' => 'mmol/L']);
                 $this->aiResult($this->aiJob($this->document($patient, $owner, "letter-{$n}-{$i}.pdf"), $owner), 0, ['name' => "Synthetic {$n}-{$i}"]);
             }
         };
@@ -208,16 +231,18 @@ class PhrReviewQueueTest extends TestCase
         $seed(1);
         $few = $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient))->assertOk());
         $seed(6);
-        $many = $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient))->assertOk()->assertJsonPath('summary.total', 21));
+        $many = $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient))->assertOk()->assertJsonPath('summary.total', 28));
 
         self::assertSame($few, $many, 'listing more pending items must not issue more queries');
         // Each budget includes the provider identity cutover row, read once per request while the
         // enforcement setting is off: a constant read, never one per item. Pending documents
         // are one more section query (phr#408), pending episodes of care (#415) one more
         // fixed read, and medication transitions (#414) one more clinical section. The access
-        // history (#492) reads once whether anyone else can open the patient.
-        self::assertLessThanOrEqual(31, $many);
-        self::assertLessThanOrEqual(9, $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient).'/summary')->assertOk()));
+        // history (#492) reads once whether anyone else can open the patient. Pending lab results
+        // add one read of the patient's results, for the measurement before each.
+        // The goals in progress, for the sidebar, are one count.
+        self::assertLessThanOrEqual(33, $many);
+        self::assertLessThanOrEqual(10, $this->queriesFor(fn () => $this->actingAs($owner)->getJson($this->url($patient).'/summary')->assertOk()));
     }
 
     public function test_the_patient_overview_counts_every_readable_patient_and_lists_what_needs_attention(): void

@@ -48,7 +48,11 @@ test('One lab test from several labs is one trend, and a panel is a grid of date
   }
 
   await page.goto(`/phr/patient/${patientId}/labs`)
-  await page.getByRole('region', { name: 'Lab trends' }).getByRole('button', { name: 'BMP' }).click()
+  // One row or card per test, whatever each lab called it, with the out-of-range one first.
+  await expect(page.getByText('8 results · 4 tests, 1 out of range at the latest result')).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Out of range' })).toContainText('Above 99')
+  await expect(page.getByRole('table', { name: 'In range' }).getByRole('row', { name: /Sodium/ })).toHaveCount(1)
+  await page.getByRole('button', { name: 'BMP' }).click()
   await expect(page).toHaveURL(new RegExp(`/labs/panel/bmp$`))
   const grid = page.getByRole('region', { name: 'Basic metabolic panel by date' })
   await expect(grid.getByRole('columnheader')).toHaveCount(4)

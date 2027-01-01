@@ -2,9 +2,10 @@ import type { ReactElement } from 'react'
 
 import { cn } from '@/lib/utils'
 
-export type StatusTone = 'success' | 'warning' | 'danger' | 'neutral'
+export type StatusTone = 'primary' | 'success' | 'warning' | 'danger' | 'neutral'
 
 const TONE_CLASS: Record<StatusTone, string> = {
+  primary: 'bg-primary',
   success: 'bg-success',
   warning: 'bg-warning',
   danger: 'bg-destructive',

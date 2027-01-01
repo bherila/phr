@@ -128,6 +128,16 @@ test.describe.serial('PHR first-load preload', () => {
     })
   }
 
+  test('opens Summary, with all of its cards, without a request', async ({ page }) => {
+    await signIn(page)
+    const requests = apiRequests(page)
+    await page.goto(`/phr/patient/${patientId}`)
+    await expect(page.getByRole('main').getByText('Synthetic condition')).toBeVisible()
+    await expect(page.getByRole('main').getByText('Hemoglobin')).toBeVisible()
+    await page.waitForLoadState('networkidle')
+    expect(requests).toEqual([])
+  })
+
   test('uses each entry once: returning to a view after navigating refetches it', async ({ page }) => {
     await signIn(page)
     const requests = apiRequests(page)

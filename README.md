@@ -16,9 +16,14 @@ used through the browser, a versioned OAuth API, or an MCP client.
   them.
 - Shows what is coming up on a patient's Summary: a refill, from an active medication's
   most recent fill and its days' supply (`PHR_REFILL_REMINDER_LEAD_DAYS` ahead). Items are
-  computed from the record on every read; a snooze or dismissal never changes a record.
+  computed from the record on every read, with the goals a person asked to be reminded to
+  measure again; a snooze or dismissal never changes a record.
   There are no immunization or follow-up items, because the record states no next-dose
   or follow-up date for PHR to follow.
+- Tracks health goals: a target a person sets, alone or with a doctor, for a lab test,
+  weight, blood pressure or another measurement. Progress is read from the record's own
+  results and vitals; PHR suggests no target. Goals are used in the browser only, not
+  through the agent API.
 - Imports C-CDA, FHIR R4 bundles, MyChart archives, EOB data, and reviewed structured
   extraction results.
 - Imports and displays DICOM studies, including conventional viewers and a 3D volume

@@ -33,7 +33,7 @@ final class ReminderController extends Controller
         $userId = (int) $request->user()?->id;
         $resolved = $this->accessService->accessiblePatient($patient, $userId);
         $today = PhrReminderService::today();
-        $all = $this->reminders->list($resolved, true, $today);
+        $all = $this->reminders->listWithGoals($resolved, true, $today);
         $includeHidden = (bool) ($validated['include_hidden'] ?? false);
 
         return response()->json([

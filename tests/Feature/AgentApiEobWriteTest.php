@@ -449,6 +449,7 @@ final class AgentApiEobWriteTest extends TestCase
             'before' => $snapshot, 'after' => [...$snapshot, 'provider_name' => 'Example Provider']]];
         $eob->parsed_data = ['written_by' => 'agent_api', 'corrections' => $legacy];
         $eob->save();
+        $eob->refresh();
         $versions = app(AgentClinicalRecordVersion::class);
         $before = $versions->for($eob);
         $timestamp = $eob->updated_at;
@@ -489,7 +490,7 @@ final class AgentApiEobWriteTest extends TestCase
         $zip = new ZipArchive;
         self::assertTrue($zip->open($archive->path));
         $manifest = $archive->manifest;
-        foreach ([...PhrNativeTableCompatibility::LATER_GENERATIONS['eob_corrections'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback']] as $table) {
+        foreach ([...PhrNativeTableCompatibility::LATER_GENERATIONS['eob_corrections'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['encounter_links'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['visit_participants'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['document_relations'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['episodes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['medication_transitions'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['agent_record_changes'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['sinus_event_feedback'], ...PhrNativeTableCompatibility::LATER_GENERATIONS['goals']] as $table) {
             $zip->deleteName($manifest['tables'][$table]['path']);
             unset($manifest['tables'][$table]);
         }
@@ -638,6 +639,8 @@ final class AgentApiEobWriteTest extends TestCase
         }
         $eob->parsed_data = ['corrections' => $legacy];
         $eob->save();
+        // The update query can write updated_at a second later than the model saw during save.
+        $eob->refresh();
         self::assertGreaterThan(config('phr.native_restore_max_record_bytes'), strlen($eob->getRawOriginal('parsed_data')));
         $version = app(AgentClinicalRecordVersion::class)->for($eob);
         $archive = app(PhrNativeArchiveBuilder::class)->build($this->patient);

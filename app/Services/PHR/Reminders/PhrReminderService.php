@@ -2,10 +2,15 @@
 
 namespace App\Services\PHR\Reminders;
 
+use App\Models\PhrGoal;
 use App\Models\PhrMedication;
 use App\Models\PhrMedicationFill;
 use App\Models\PhrPatient;
 use App\Models\PhrReminderState;
+use App\Services\PHR\Goals\GoalReading;
+use App\Services\PHR\Goals\PhrGoalProgress;
+use App\Services\PHR\Goals\PhrGoalReadings;
+use App\Services\PHR\Goals\PhrGoalService;
 use App\Support\PHR\PhrRecordLifecycle;
 use App\Support\PHR\PhrReviewStatus;
 use App\Support\PHR\PhrRowLock;
@@ -21,8 +26,9 @@ use Illuminate\Support\Facades\DB;
  * stored thing is what a person did with an item (snoozed or dismissed it), kept in
  * phr_reminder_states by the item's stable key; it hides the item and changes nothing else.
  *
- * There is one rule, the refill. PHR does not invent clinical schedules: an item exists only
- * where the patient's own record states the date it follows from. Immunizations carry no
+ * There are two rules, the refill and the recheck. PHR does not invent clinical schedules: an
+ * item exists only where the patient's own record, or a goal the person set, states the date it
+ * follows from. Immunizations carry no
  * next-dose date (only a dose number and series size), and visits and stays carry no
  * follow-up date or instruction field (only free-text plan and assessment), so neither
  * yields an item.
@@ -33,6 +39,12 @@ use Illuminate\Support\Facades\DB;
  * refill_reminder_overdue_days after. A later fill replaces it (the later fill decides, and
  * without a days' supply yields nothing); so does the medication ending, or being due to
  * end by the day the supply runs out.
+ *
+ * Recheck: a goal in progress whose person asked to be reminded is due so long after its newest
+ * reading (PhrGoalProgress::recheckBy()). The key names that reading as well as the day: a next
+ * reading can be due the same day (a month after January 30 and 31), and dismissing one recheck
+ * never hides the one after it. Only the browser's panel lists
+ * these: reminders.list keeps to refills, whose shape its clients were given.
  *
  * @phpstan-type Reminder array{
  *     key: string,
@@ -47,19 +59,38 @@ use Illuminate\Support\Facades\DB;
  *     medication: array{id: int, name: string},
  *     fill: array{id: int, filled_on: string, days_supply: int, pharmacy_name: string|null},
  * }
+ * @phpstan-type Recheck array{
+ *     key: string,
+ *     kind: string,
+ *     title: string,
+ *     due_on: string,
+ *     remind_on: string,
+ *     due_in_days: int,
+ *     status: string,
+ *     state: string,
+ *     snoozed_until: string|null,
+ *     goal: array{id: int, name: string, measure: string, unit: string|null, direction: string, target_low: float|null, target_high: float|null, target_secondary: float|null},
+ * }
  */
 final class PhrReminderService
 {
     public const string KIND_REFILL = 'refill';
 
+    public const string KIND_RECHECK = 'recheck';
+
+    /** How many days ahead a recheck shows, by how often it comes round. */
+    private const array RECHECK_LEAD_DAYS = ['week' => 0, 'month' => 3, '3_months' => 14, '6_months' => 14, 'year' => 30];
+
     /** An item's state when nothing hides it: neither dismissed nor snoozed until a date still ahead. */
     public const string OPEN = 'open';
 
-    /** An item key: its kind and the id of the record it follows from. */
-    public const string KEY_PATTERN = 'refill-[1-9][0-9]{0,18}';
+    /** An item key: its kind and the id of the record it follows from, and for a recheck the day it is due and the reading it counts from (0 for none). */
+    public const string KEY_PATTERN = '(?:refill-[1-9][0-9]{0,18}|recheck-[1-9][0-9]{0,18}-[0-9]{8}-[0-9]{1,19})';
+
+    public function __construct(private readonly PhrGoalReadings $goalReadings) {}
 
     /**
-     * The patient's items, soonest due first. Snoozed and dismissed items are left out
+     * The patient's refills, soonest due first. Snoozed and dismissed items are left out
      * unless asked for.
      *
      * @return list<Reminder>
@@ -67,8 +98,41 @@ final class PhrReminderService
     public function list(PhrPatient $patient, bool $includeHidden = false, ?CarbonImmutable $today = null): array
     {
         $today ??= self::today();
+
+        return self::listed($patient, $this->refills($patient, $today), $includeHidden, $today);
+    }
+
+    /**
+     * Refills and goals to measure again, as list().
+     *
+     * @return list<Reminder|Recheck>
+     */
+    public function listWithGoals(PhrPatient $patient, bool $includeHidden = false, ?CarbonImmutable $today = null): array
+    {
+        $today ??= self::today();
+        $goals = PhrGoal::query()->where('patient_id', $patient->id)->where('status', PhrGoal::ACTIVE)->whereNotNull('recheck_every')->get();
+        $readings = $goals->isEmpty() ? [] : $this->goalReadings->forGoals($patient, $goals);
+        $rechecks = [];
+        foreach ($goals as $goal) {
+            $item = self::recheck($goal, $readings[(int) $goal->id], $today);
+            if ($item !== null) {
+                $rechecks[] = $item;
+            }
+        }
+
+        return self::listed($patient, [...$this->refills($patient, $today), ...$rechecks], $includeHidden, $today);
+    }
+
+    /**
+     * @template TItem of Reminder|Recheck
+     *
+     * @param  list<TItem>  $computed
+     * @return list<TItem>
+     */
+    private static function listed(PhrPatient $patient, array $computed, bool $includeHidden, CarbonImmutable $today): array
+    {
         $items = [];
-        foreach ($this->refills($patient, $today) as $item) {
+        foreach ($computed as $item) {
             $items[$item['key']] = $item;
         }
         $states = $items === [] ? collect() : PhrReminderState::query()
@@ -94,9 +158,9 @@ final class PhrReminderService
      * Snooze an item until a date, dismiss it, or (status null) show it again. The item must
      * be one the record still yields: the patient, the medication and the fill it follows
      * from are re-read under their locks, and one deleted or withdrawn since the person's
-     * page read it refuses the write (404).
+     * page read it refuses the write (404). A recheck is re-read the same way, from its goal.
      *
-     * @return Reminder
+     * @return Reminder|Recheck
      */
     public function decide(PhrPatient $patient, string $key, ?string $status, ?CarbonImmutable $snoozedUntil = null, ?CarbonImmutable $today = null): array
     {
@@ -104,7 +168,7 @@ final class PhrReminderService
 
         return DB::transaction(function () use ($patient, $key, $status, $snoozedUntil, $today): array {
             $patient = PhrRowLock::refresh($patient);
-            $item = $this->lockedRefill($patient, $key, $today) ?? throw (new ModelNotFoundException)->setModel(PhrReminderState::class, [$key]);
+            $item = $this->lockedRefill($patient, $key, $today) ?? $this->lockedRecheck($patient, $key, $today) ?? throw (new ModelNotFoundException)->setModel(PhrReminderState::class, [$key]);
 
             if ($status === null) {
                 PhrReminderState::query()->where('patient_id', $patient->id)->where('item_key', $key)->delete();
@@ -180,7 +244,7 @@ final class PhrReminderService
      */
     private function lockedRefill(PhrPatient $patient, string $key, CarbonImmutable $today): ?array
     {
-        if (preg_match('/^'.self::KEY_PATTERN.'$/', $key) !== 1) {
+        if (preg_match('/^'.self::KEY_PATTERN.'$/', $key) !== 1 || ! str_starts_with($key, self::KIND_REFILL.'-')) {
             return null;
         }
         $fill = self::standing(PhrMedicationFill::query()->where('patient_id', $patient->id))
@@ -209,6 +273,74 @@ final class PhrReminderService
             ->exists();
 
         return $later ? null : self::refill($medication, $fill, $today);
+    }
+
+    /**
+     * The recheck `$key` names, from its goal as it now stands, locked. Null when the goal no
+     * longer asks for it: it ended, asks for none, or was measured since.
+     *
+     * @return Recheck|null
+     */
+    private function lockedRecheck(PhrPatient $patient, string $key, CarbonImmutable $today): ?array
+    {
+        if (preg_match('/^'.self::KEY_PATTERN.'$/', $key) !== 1 || ! str_starts_with($key, self::KIND_RECHECK.'-')) {
+            return null;
+        }
+        $goal = PhrGoal::query()->where('patient_id', $patient->id)->find((int) explode('-', $key)[1]);
+        if (! $goal instanceof PhrGoal) {
+            return null;
+        }
+        $goal = PhrRowLock::refresh($goal);
+        $item = self::recheck($goal, $this->goalReadings->forGoals($patient, [$goal])[(int) $goal->id], $today);
+
+        return $item !== null && $item['key'] === $key ? $item : null;
+    }
+
+    /**
+     * @param  list<GoalReading>  $readings
+     * @return Recheck|null
+     */
+    private static function recheck(PhrGoal $goal, array $readings, CarbonImmutable $today): ?array
+    {
+        $newest = $readings === [] ? null : $readings[array_key_last($readings)];
+        $dueOn = $goal->status === PhrGoal::ACTIVE ? PhrGoalProgress::recheckBy($goal, $newest) : null;
+        if ($dueOn === null) {
+            return null;
+        }
+        $remindOn = $dueOn->subDays(self::RECHECK_LEAD_DAYS[(string) $goal->recheck_every] ?? 0);
+        if ($today->lt($remindOn)) {
+            return null;
+        }
+        $name = in_array($goal->measure, [PhrGoal::WEIGHT, PhrGoal::BLOOD_PRESSURE], true) ? lcfirst($goal->name) : $goal->name;
+        $dueIn = (int) $today->diffInDays($dueOn, false);
+
+        return [
+            'key' => self::KIND_RECHECK.'-'.$goal->id.'-'.$dueOn->format('Ymd').'-'.($newest->id ?? 0),
+            'kind' => self::KIND_RECHECK,
+            'title' => 'Recheck '.$name,
+            'due_on' => $dueOn->toDateString(),
+            'remind_on' => $remindOn->toDateString(),
+            'due_in_days' => $dueIn,
+            'status' => self::dueStatus($dueIn),
+            'state' => self::OPEN,
+            'snoozed_until' => null,
+            'goal' => [
+                'id' => (int) $goal->id,
+                'name' => $goal->name,
+                'measure' => $goal->measure,
+                'unit' => $goal->unit,
+                ...PhrGoalService::target($goal),
+            ],
+        ];
+    }
+
+    private static function dueStatus(int $dueIn): string
+    {
+        return match (true) {
+            $dueIn > 0 => 'upcoming',
+            $dueIn === 0 => 'due',
+            default => 'overdue',
+        };
     }
 
     /** @return array{0: string, 1: int} */
@@ -244,11 +376,7 @@ final class PhrReminderService
             'due_on' => $dueOn->toDateString(),
             'remind_on' => $remindOn->toDateString(),
             'due_in_days' => $dueIn,
-            'status' => match (true) {
-                $dueIn > 0 => 'upcoming',
-                $dueIn === 0 => 'due',
-                default => 'overdue',
-            },
+            'status' => self::dueStatus($dueIn),
             'state' => self::OPEN,
             'snoozed_until' => null,
             'medication' => ['id' => (int) $medication->id, 'name' => (string) $medication->name],
@@ -264,8 +392,10 @@ final class PhrReminderService
     /**
      * A snooze whose date has arrived no longer hides the item.
      *
-     * @param  Reminder  $item
-     * @return Reminder
+     * @template TItem of Reminder|Recheck
+     *
+     * @param  TItem  $item
+     * @return TItem
      */
     private static function withState(array $item, ?PhrReminderState $state, CarbonImmutable $today): array
     {

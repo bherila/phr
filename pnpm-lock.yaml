@@ -211,8 +211,8 @@ importers:
         specifier: ^5.3.1
         version: 5.3.1
       bwh-auth:
-        specifier: 0.12.0
-        version: 0.12.0(lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: 0.13.0
+        version: 0.13.0(lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       class-variance-authority:
         specifier: ^0.7.1
         version: 0.7.1
@@ -2124,8 +2124,8 @@ packages:
   bser@2.1.2:
     resolution: {integrity: sha512-V2o8YS2EhrKMO9AumnkK0ynynfFlsajpYupwq7S46H5mhcanwxDkNTw3K67wPIcKTH1ffkA4vhMOtAc7gRmPZw==}
 
-  bwh-auth@0.12.0:
-    resolution: {integrity: sha512-XCt7ZbK4QMI47SOASahpBSqp9kl2lC157y0TEfn3STg4oPKXBmXZtoLES8rx6YjKasPO5CyxnpeEj/5/WJRcxQ==}
+  bwh-auth@0.13.0:
+    resolution: {integrity: sha512-IE3R5GAvpONgjhkdM9vCY8rf3XxZEIpVLUX60/00NpyI2COg/A7KsLkf5SxqB4CLJGTVDpQ4oDgCHP0Uqm7RhQ==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
     peerDependencies:
       lucide-react: '>=0.468.0 <2.0.0'
@@ -5184,7 +5184,7 @@ snapshots:
     dependencies:
       node-int64: 0.4.0
 
-  bwh-auth@0.12.0(lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  bwh-auth@0.13.0(lucide-react@1.96.0(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       lucide-react: 1.96.0(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1

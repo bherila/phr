@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\UserAiExecutionModeController;
 use App\Http\Controllers\PHR\AllergyController;
 use App\Http\Controllers\PHR\ConditionController;
 use App\Http\Controllers\PHR\DICOM\DicomStudyController;
+use App\Http\Controllers\PHR\GoalController;
 use App\Http\Controllers\PHR\HealthLogController;
 use App\Http\Controllers\PHR\HealthLogEntryController;
 use App\Http\Controllers\PHR\ImmunizationController;
@@ -19,7 +20,6 @@ use App\Http\Controllers\PHR\PatientController;
 use App\Http\Controllers\PHR\PhrDataHubController;
 use App\Http\Controllers\PHR\PhrDocumentController;
 use App\Http\Controllers\PHR\PhrEhiImportController;
-use App\Http\Controllers\PHR\PhrExportController;
 use App\Http\Controllers\PHR\PhrNativeRestoreController;
 use App\Http\Controllers\PHR\PhrPatientDeletionController;
 use App\Http\Controllers\PHR\PhrReviewController;
@@ -100,6 +100,8 @@ final class PhrPreloadBuilder
         ImmunizationController::class.'@show',
         AllergyController::class.'@index',
         AllergyController::class.'@show',
+        GoalController::class.'@index',
+        GoalController::class.'@show',
         HealthLogController::class.'@index',
         HealthLogEntryController::class.'@index',
         PhrDocumentController::class.'@index',
@@ -107,7 +109,6 @@ final class PhrPreloadBuilder
         DicomStudyController::class.'@index',
         DicomStudyController::class.'@show',
         DicomStudyController::class.'@viewerJson',
-        PhrExportController::class.'@index',
         ReminderController::class.'@index',
         PhrDataHubController::class.'@index',
         PhrPatientDeletionController::class.'@index',

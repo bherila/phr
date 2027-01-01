@@ -16,6 +16,8 @@ interface RecordFormDialogProps {
   onSubmit: (event: FormEvent<HTMLFormElement>) => void
   onClose: () => void
   formRef?: RefObject<HTMLFormElement | null>
+  /** Room for something beside the fields. */
+  wide?: boolean
   children: ReactNode
 }
 
@@ -23,11 +25,11 @@ interface RecordFormDialogProps {
  * Adds or edits a record over the page, so the list beside it never moves and a detail panel
  * keeps its place. A click outside does not discard what was typed; Cancel and Esc do.
  */
-export function RecordFormDialog({ title, description, submitLabel, busy, error = null, fieldErrors = {}, onSubmit, onClose, formRef, children }: RecordFormDialogProps): ReactElement {
+export function RecordFormDialog({ title, description, submitLabel, busy, error = null, fieldErrors = {}, onSubmit, onClose, formRef, wide = false, children }: RecordFormDialogProps): ReactElement {
   const messages = Object.entries(fieldErrors).filter((entry): entry is [string, string] => Boolean(entry[1]))
   return (
     <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose() }} disablePointerDismissal>
-      <DialogContent className="max-h-dvh overflow-y-auto sm:max-w-2xl">
+      <DialogContent className={`max-h-dvh overflow-y-auto ${wide ? 'sm:max-w-4xl' : 'sm:max-w-2xl'}`}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">{description}</DialogDescription>

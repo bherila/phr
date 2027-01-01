@@ -269,7 +269,8 @@ test.describe.serial('PHR browser journeys', () => {
     await expect(page).toHaveURL(new RegExp(`/phr/patient/${patientId}/documents$`))
     await expect(page.getByRole('heading', { name: 'Documents' })).toBeVisible()
 
-    const uploadForm = page.getByRole('heading', { name: 'Upload' }).locator('..')
+    await page.getByRole('button', { name: 'Add document' }).click()
+    const uploadForm = page.getByRole('dialog', { name: 'Add document' })
     await uploadForm.locator('input[type="file"]').setInputFiles({
       name: 'synthetic-note.txt',
       mimeType: 'text/plain',
@@ -298,8 +299,8 @@ test.describe.serial('PHR browser journeys', () => {
     await page.goto(`/phr/patient/${patientId}`)
     await expect(page.getByRole('heading', { name: patientName })).toBeVisible()
 
-    await page.getByRole('button', { name: 'Generate' }).click()
-    await expect(page.getByText('ready')).toBeVisible()
+    await page.getByRole('button', { name: 'Export' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Generate' }).click()
     const downloadLink = page.getByRole('link', { name: 'Download' })
     await expect(downloadLink).toBeVisible()
 
@@ -684,7 +685,7 @@ test.describe.serial('PHR browser journeys', () => {
     await expect(page.getByText(/the default applies: the AI Agent Inbox/)).toBeVisible()
   })
 
-  test('approves one item from the Review page and the sidebar count drops', async ({ page }, testInfo) => {
+  test('approves a lab report, then one item, from the Review page and the sidebar count drops', async ({ page }, testInfo) => {
     await signIn(page, ownerCredentials)
     const patientName = patientNameForAttempt(testInfo.retry)
     const patientId = await ownerPatientId(page, patientName)
@@ -704,13 +705,21 @@ test.describe.serial('PHR browser journeys', () => {
     expect(before).toBeGreaterThan(0)
 
     const imported = page.getByRole('region', { name: /^C-CDA import/ })
-    await imported.getByRole('checkbox', { name: /^Select all in / }).uncheck()
-    await imported.getByRole('checkbox', { name: /^Select (?!all in )/ }).first().check()
-    await imported.getByRole('button', { name: 'Approve 1 selected' }).click()
+    const waiting = (count: number) => sidebar.getByRole('link', { name: count > 0 ? `Review, ${count} waiting for review` : 'Review', exact: true })
+    await imported.getByRole('article', { name: /^Lab report, \d/ }).getByRole('button', { name: /^Approve all 3 in / }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Approve 3', exact: true }).click()
+    await expect(page.getByText('Approved 3.', { exact: true })).toBeVisible()
+    await expect(waiting(before - 3)).toBeVisible()
+
+    await page.getByRole('radio', { name: 'By section' }).click()
+    const section = page.getByRole('region', { name: 'Procedures', exact: true })
+    await section.getByRole('checkbox', { name: /^Select all in / }).uncheck()
+    await section.getByRole('checkbox', { name: /^Select (?!all in )/ }).first().check()
+    await section.getByRole('button', { name: 'Approve 1 selected' }).click()
     await page.getByRole('alertdialog').getByRole('button', { name: 'Approve 1', exact: true }).click()
 
     await expect(page.getByText('Approved 1.', { exact: true })).toBeVisible()
-    await expect(sidebar.getByRole('link', { name: before - 1 > 0 ? `Review, ${before - 1} waiting for review` : 'Review', exact: true })).toBeVisible()
+    await expect(waiting(before - 4)).toBeVisible()
   })
 
   test('attaches an existing lab result to an in-progress stay from its page, then removes it', async ({ page }, testInfo) => {

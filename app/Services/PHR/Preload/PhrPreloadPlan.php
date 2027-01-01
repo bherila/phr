@@ -16,15 +16,16 @@ final readonly class PhrPreloadPlan
 {
     /** PHR_PAGE_IDS; PageController::PATIENT_PAGES serves the shell for exactly these. */
     private const array PAGES = [
-        'review', 'summary', 'health-log', 'labs', 'vitals', 'office-visits', 'medications', 'medication-fills', 'conditions',
+        'review', 'summary', 'goals', 'health-log', 'labs', 'vitals', 'office-visits', 'medications', 'medication-fills', 'conditions',
         'procedures', 'immunizations', 'allergies', 'documents', 'imaging', 'access',
     ];
 
     /** Details shown on their own full-width page, without the list (PHR_DETAIL_ROUTES). */
-    private const array PAGE_DETAILS = ['document-viewer', 'imaging-study-detail', 'vitals-trend', 'lab-trend', 'lab-panel-history'];
+    private const array PAGE_DETAILS = ['goal-detail', 'document-viewer', 'imaging-study-detail', 'vitals-trend', 'lab-trend', 'lab-panel-history'];
 
     /** Each page's own record type (the detail at /{page}/{id}). */
     private const array PRIMARY_DETAILS = [
+        'goals' => 'goal-detail',
         'labs' => 'lab-panel-detail',
         'vitals' => 'vitals-reading-detail',
         'imaging' => 'imaging-study-detail',
@@ -125,7 +126,8 @@ final readonly class PhrPreloadPlan
     {
         return match ($page) {
             'review' => ["{$base}/review"],
-            'summary' => [$base, "{$base}/lab-results", "{$base}/vitals", "{$base}/dicom/studies", "{$base}/exports", "{$base}/reminders"],
+            'summary' => [$base, "{$base}/allergies", "{$base}/conditions", "{$base}/lab-trends", "{$base}/vitals", "{$base}/medications", "{$base}/office-visits", "{$base}/dicom/studies", "{$base}/reminders", "{$base}/goals"],
+            'goals' => ["{$base}/goals"],
             'health-log' => ["{$base}/health-logs"],
             // Each list, and whether an EHI import has its records waiting (its banner). Labs also
             // opens with the tests that have a trend.
@@ -161,6 +163,7 @@ final readonly class PhrPreloadPlan
         }
 
         return match ($module) {
+            'goal-detail' => ["{$base}/goals/{$id}"],
             'lab-panel-detail' => ["{$base}/labs/{$id}", "{$base}/lab-results/{$id}"],
             'vitals-reading-detail' => ["{$base}/vitals/{$id}"],
             'imaging-study-detail' => ["{$base}/dicom/studies/{$id}", "{$base}/dicom/studies/{$id}/viewer-json"],

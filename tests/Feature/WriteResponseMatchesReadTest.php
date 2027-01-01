@@ -172,6 +172,7 @@ final class WriteResponseMatchesReadTest extends TestCase
             'immunizations' => ['phr.patients.immunizations.store', 'phr.patients.immunizations.update', 'immunization', ['vaccine_name' => 'Synthetic vaccine'], ['site' => 'Left deltoid']],
             'allergies' => ['phr.patients.allergies.store', 'phr.patients.allergies.update', 'allergy', ['substance' => 'Synthetic substance'], ['reaction' => 'Synthetic hives']],
             'episodes' => ['phr.patients.episodes.store', 'phr.patients.episodes.update', 'episode', ['title' => 'Synthetic episode'], ['reason' => 'Synthetic reason']],
+            'goals' => ['phr.patients.goals.store', 'phr.patients.goals.update', 'goal', ['measure' => 'vital', 'name' => 'Synthetic pulse', 'unit' => 'bpm', 'direction' => 'under', 'target_high' => 70, 'set_on' => '2026-03-01'], ['visit_note' => 'Synthetic note', 'plan' => [['text' => 'Synthetic walk']]]],
             'documents' => ['phr.patients.documents.store', 'phr.patients.documents.update', 'document', ['document_type' => 'other'], ['summary' => 'Synthetic summary']],
             'health logs' => ['phr.patients.health-logs.store', 'phr.patients.health-logs.update', 'health_log', ['name' => 'Synthetic log', 'kind' => 'custom'], ['description' => 'Synthetic description']],
             'health log entries' => ['phr.patients.health-logs.entries.store', 'phr.patients.health-logs.entries.update', 'entry', ['occurred_at' => '2026-03-01T08:30:00Z'], ['notes' => 'Synthetic entry note']],

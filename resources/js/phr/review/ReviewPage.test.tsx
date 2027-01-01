@@ -472,4 +472,96 @@ describe('ReviewPage claims to match', () => {
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1))
     expect(mockPatch.mock.calls[0][0]).toContain('/conditions/83')
   })
+
+  describe('a lab report', () => {
+    function lab(id: number, title: string, value: string, extra: Record<string, unknown> = {}, item: Record<string, unknown> = {}) {
+      return {
+        ...record(id, 'labs', title), review_segment: 'lab-results', ...item,
+        lab: {
+          panel: 'BMP', at: '2026-03-01 08:00:00', resulting_lab: 'Lab A', value, value_numeric: value, value_comparator: null, unit: 'mmol/L', range_min: '135', range_max: '145',
+          range_min_inclusive: null, range_max_inclusive: null, range_unit: 'mmol/L', reference_range_text: null, abnormal_flag: null, previous: null, ...extra,
+        },
+      }
+    }
+    const labs = [
+      lab(21, 'Chloride', '140'),
+      lab(22, 'Sodium', '150', { abnormal_flag: 'H', previous: { at: '2025-03-01 08:00:00', value: 141, current: 150, unit: 'mmol/L' } }),
+      lab(23, 'Appearance', 'Clear', { value_numeric: null, range_min: null, range_max: null }),
+    ]
+    const report = (): HTMLElement => screen.getByRole('article', { name: 'Lab report, 2026-03-01' })
+
+    beforeEach(() => {
+      mockPatch.mockResolvedValue({})
+      mockPost.mockResolvedValue({ done: [], failed: {} })
+    })
+
+    it('is one card: out of range on top, the rest folded, one button for all of it', async () => {
+      mockGet.mockResolvedValue(queue([group('records:fhir:', 'records', 'FHIR import', labs)]))
+      render(<ReviewPage patientId={PATIENT} />)
+      await screen.findByRole('article', { name: 'Lab report, 2026-03-01' })
+
+      const card = within(report())
+      expect(card.getByText('Lab A · BMP · 3 results, 1 out of range')).toBeInTheDocument()
+      const rows = card.getAllByRole('row').slice(1)
+      expect(rows).toHaveLength(1)
+      expect(rows[0]).toHaveTextContent('Above 145')
+      expect(rows[0]).toHaveTextContent('Up from 141 on 2025-03-01')
+      // A result nothing can be judged by is not counted as in range.
+      expect(card.getByRole('button', { name: '1 in range' })).toHaveAttribute('aria-expanded', 'false')
+      expect(card.getByRole('button', { name: '1 not compared with a range' })).toBeInTheDocument()
+      // The report is all there is, so the source has no second pair of buttons.
+      expect(screen.queryByRole('button', { name: /selected$/ })).toBeNull()
+
+      fireEvent.click(card.getByRole('button', { name: 'Approve all 3 in Lab report, 2026-03-01' }))
+      expect(await screen.findByRole('alertdialog', { name: 'Approve 3 items?' })).toBeInTheDocument()
+    })
+
+    it('names the unit of the result before it where that is not the unit of this one', async () => {
+      const glucose = lab(25, 'Glucose', '5.5', { range_min: '3.9', range_max: '5.4', previous: { at: '2025-03-01 08:00:00', value: 90, current: 99.1, unit: 'mg/dL' } })
+      mockGet.mockResolvedValue(queue([group('records:fhir:', 'records', 'FHIR import', [glucose])]))
+      render(<ReviewPage patientId={PATIENT} />)
+      await screen.findByRole('article', { name: 'Lab report, 2026-03-01' })
+      expect(within(report()).getAllByRole('row')[1]).toHaveTextContent('Up from 90 mg/dL on 2025-03-01')
+    })
+
+    it('leaves out a result a person unchecked, and says so while it is folded away', async () => {
+      mockGet.mockResolvedValue(queue([group('records:fhir:', 'records', 'FHIR import', labs)]))
+      render(<ReviewPage patientId={PATIENT} />)
+      await screen.findByRole('article', { name: 'Lab report, 2026-03-01' })
+      const card = within(report())
+      fireEvent.click(card.getByRole('button', { name: '1 in range' }))
+      fireEvent.click(card.getByRole('checkbox', { name: 'Select Chloride' }))
+      fireEvent.click(card.getByRole('button', { name: '1 in range, 1 not selected' }))
+      expect(card.queryByRole('checkbox', { name: 'Select Chloride' })).toBeNull()
+
+      fireEvent.click(card.getByRole('button', { name: 'Approve 2 of 3 in Lab report, 2026-03-01' }))
+      expect(await screen.findByRole('alertdialog', { name: 'Approve 2 items?' })).toBeInTheDocument()
+    })
+
+    it('never folds away or preselects a flagged result', async () => {
+      const flagged = lab(24, 'Potassium', '140', {}, { flags: [{ code: 'withdrawn', message: 'Its source has withdrawn this result.' }] })
+      mockGet.mockResolvedValue(queue([group('records:fhir:', 'records', 'FHIR import', [...labs, flagged])]))
+      render(<ReviewPage patientId={PATIENT} />)
+      await screen.findByRole('article', { name: 'Lab report, 2026-03-01' })
+      const card = within(report())
+      expect(card.getByText('Its source has withdrawn this result.')).toBeInTheDocument()
+      expect(card.getByRole('checkbox', { name: 'Select Potassium' })).not.toBeChecked()
+      expect(card.getByRole('button', { name: 'Approve 3 of 4 in Lab report, 2026-03-01' })).toHaveTextContent('Approve 3 of 4')
+    })
+
+    it('stands beside the other records of its source, which keep their own list', async () => {
+      const older = lab(25, 'Sodium', '139', { at: '2025-03-01 08:00:00' })
+      mockGet.mockResolvedValue(queue([group('records:fhir:', 'records', 'FHIR import', [record(11, 'conditions', 'Synthetic rhinitis'), ...labs, older])]))
+      render(<ReviewPage patientId={PATIENT} />)
+      await screen.findByRole('article', { name: 'Lab report, 2026-03-01' })
+      expect(screen.getAllByRole('article').map((card) => within(card).getByRole('heading').textContent)).toEqual(['Lab report, 2026-03-01', 'Lab report, 2025-03-01'])
+      expect(within(screen.getByRole('table', { name: 'FHIR import' })).getAllByRole('row')).toHaveLength(2)
+      // Everything from the source can still be approved at once.
+      expect(screen.getByRole('button', { name: 'Approve 5 selected' })).toBeEnabled()
+
+      fireEvent.click(screen.getByRole('radio', { name: 'By section' }))
+      expect(screen.queryByRole('article')).toBeNull()
+      expect(within(section('Labs')).getAllByRole('row')).toHaveLength(5)
+    })
+  })
 })
