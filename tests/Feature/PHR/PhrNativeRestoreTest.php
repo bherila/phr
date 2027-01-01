@@ -30,6 +30,7 @@ use App\Services\PHR\Encounters\PhrEncounterLinks;
 use App\Services\PHR\Encounters\PhrEpisodeLinks;
 use App\Services\PHR\Fills\FillEobLinker;
 use App\Services\PHR\Fills\FillEobLinkPlanner;
+use App\Services\PHR\Import\PhrFhirImporter;
 use App\Services\PHR\NativeBackup\NativeRestoreException;
 use App\Services\PHR\NativeBackup\PhrNativeBackupService;
 use App\Services\PHR\NativeBackup\PhrNativeLifecycleCompatibility;
@@ -1669,6 +1670,33 @@ final class PhrNativeRestoreTest extends TestCase
         $this->assertSame(1, $again->plan_counts_json['tables']['phr_office_visits']['skip']);
         @unlink($current);
         @unlink($older);
+    }
+
+    public function test_restored_fhir_versions_ignore_late_withdrawals_and_keep_their_evidence_separate(): void
+    {
+        $owner = User::factory()->create(['user_role' => 'user']);
+        $patient = $this->patientWithOwnerGrant((int) $owner->id);
+        $this->metadataOnlyDocument($patient, (int) $owner->id, 'Synthetic source');
+        $lab = ['resourceType' => 'Observation', 'id' => 'shared', 'status' => 'final', 'code' => ['text' => 'Synthetic sodium'], 'valueInteger' => 142];
+        $bundle = static fn (int $day, string $status): array => ['resourceType' => 'Bundle', 'type' => 'collection', 'entry' => [['resource' => [
+            ...$lab, 'status' => $status, 'meta' => ['lastUpdated' => "2026-01-0{$day}T08:00:00Z"],
+        ]]]];
+        app(PhrFhirImporter::class)->importBundle($bundle(5, 'final'), $patient, $owner->id);
+        $archive = $this->archiveCopy($patient, $owner->id);
+        DB::table('phr_patients')->where('id', $patient->id)->delete();
+        $attempt = $this->readyAttempt($archive, $owner->id);
+        app(PhrNativeRestoreService::class)->apply($attempt->refresh(), $owner->id);
+        $target = PhrPatient::query()->findOrFail($attempt->refresh()->target_patient_root_id);
+        $source = PhrDocument::query()->where('patient_id', $target->id)->sole();
+        $restored = PhrLabResult::query()->where('patient_id', $target->id)->sole();
+
+        app(PhrFhirImporter::class)->importBundle($bundle(4, 'cancelled'), $target, $owner->id, $source);
+        $this->assertNull($restored->refresh()->result_status);
+        $this->assertDatabaseCount('phr_withdrawal_documents', 0);
+        app(PhrFhirImporter::class)->importBundle($bundle(6, 'cancelled'), $target, $owner->id, $source);
+        $this->assertSame('cancelled', $restored->refresh()->result_status);
+        $this->assertDatabaseHas('phr_withdrawal_documents', ['lab_result_id' => $restored->id, 'document_id' => $source->id]);
+        @unlink($archive);
     }
 
     public function test_encounter_links_survive_a_round_trip_and_an_archive_written_before_them_restores_with_none(): void

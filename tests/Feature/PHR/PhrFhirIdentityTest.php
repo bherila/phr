@@ -161,6 +161,47 @@ final class PhrFhirIdentityTest extends TestCase
         $this->assertSame('entered-in-error', PhrOfficeVisit::query()->sole()->encounter_state);
     }
 
+    public function test_an_older_file_cannot_replace_newer_facts_or_withdraw_a_newer_correction(): void
+    {
+        $lab = [...self::LAB, 'valueInteger' => 145];
+        $visit = ['resourceType' => 'Encounter', 'id' => 'stay', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];
+        $note = ['resourceType' => 'DocumentReference', 'id' => 'note', 'status' => 'current', 'docStatus' => 'final', 'description' => 'Synthetic summary', 'content' => [['attachment' => ['title' => 'summary.txt']]]];
+        $this->read([self::LAB, $visit, $note], 1);
+        $this->read([[...self::LAB, 'status' => 'cancelled']], 3);
+        $this->read([$lab, $visit, $note], 5);
+        foreach ([PhrLabResult::class, PhrDocument::class, PhrOfficeVisit::class] as $model) {
+            $model::query()->update(['review_status' => PhrReviewStatus::CONFIRMED]);
+        }
+        $result = $this->read([self::LAB, [...$visit, 'status' => 'planned'], [...$note, 'docStatus' => 'preliminary']], 4);
+        $this->assertSame([0, 3], [$result->updated, $result->unchanged]);
+        $this->assertSame('145', PhrLabResult::query()->sole()->value);
+
+        $stale = $this->read(array_map(static fn (array $resource): array => [...$resource, 'status' => 'entered-in-error'], [$lab, $visit, $note]), 4);
+        $this->assertSame([0, 3], [$stale->updated, $stale->unchanged]);
+        $this->assertSame('finished', PhrOfficeVisit::query()->sole()->encounter_state);
+        $this->assertSame('final', PhrDocument::query()->sole()->doc_status);
+        $this->assertNull(PhrLabResult::query()->sole()->notes);
+        foreach ([PhrLabResult::class, PhrDocument::class, PhrOfficeVisit::class] as $model) {
+            $this->assertSame(PhrReviewStatus::CONFIRMED, $model::query()->sole()->review_status);
+        }
+        $this->assertSame(1, $this->read([[...$lab, 'status' => 'cancelled']], 6)->updated);
+    }
+
+    public function test_a_paired_request_uses_its_own_source_time_for_withdrawals(): void
+    {
+        $statement = ['resourceType' => 'MedicationStatement', 'id' => 'ms', 'status' => 'active', 'basedOn' => [['reference' => 'MedicationRequest/mr']], 'medicationCodeableConcept' => ['text' => 'Synthetic drug'], 'meta' => ['lastUpdated' => '2026-01-09T08:00:00Z']];
+        $request = ['resourceType' => 'MedicationRequest', 'id' => 'mr', 'status' => 'active', 'intent' => 'order', 'medicationCodeableConcept' => ['text' => 'Synthetic drug'], 'meta' => ['lastUpdated' => '2026-01-05T08:00:00Z']];
+        $this->read([$statement, $request]);
+        $older = [...$request, 'meta' => ['lastUpdated' => '2026-01-04T08:00:00Z'], 'requester' => ['display' => 'Synthetic old prescriber']];
+        $this->assertSame(1, $this->read([$statement, $older])->unchanged);
+        $this->assertNull(PhrMedication::query()->sole()->prescriber_name);
+        $withdrawal = [...$request, 'doNotPerform' => true];
+        $this->assertSame(1, $this->read([$withdrawal], 4)->unchanged);
+        $this->assertNull(PhrMedication::query()->sole()->review_flags);
+        $this->assertSame(1, $this->read([$withdrawal], 6)->updated);
+        $this->assertSame(PhrSourceWithdrawal::REQUEST_PROHIBITED, PhrMedication::query()->sole()->review_flags[0]['code']);
+    }
+
     public function test_latest_known_withdrawal_survives_an_older_or_undated_file_without_another_review(): void
     {
         $resources = [
