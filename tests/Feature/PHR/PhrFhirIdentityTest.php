@@ -257,6 +257,20 @@ final class PhrFhirIdentityTest extends TestCase
         $this->assertSame("Synthetic corrected\n\nSynthetic valid", $stored->refresh()->assessment);
     }
 
+    public function test_a_withdrawal_arriving_without_its_encounter_still_removes_the_matching_folded_assessment(): void
+    {
+        $visit = ['resourceType' => 'Encounter', 'id' => 'visit', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];
+        $impression = ['resourceType' => 'ClinicalImpression', 'id' => 'assessment', 'status' => 'completed', 'encounter' => ['reference' => 'Encounter/visit'], 'summary' => 'Synthetic incorrect', 'description' => 'Synthetic complaint'];
+        $this->read([$visit, $impression], 3);
+        $stored = PhrOfficeVisit::query()->sole();
+        $this->read([[...$impression, 'status' => 'entered-in-error']], 5);
+        $this->assertSame(['finished', null, null], [$stored->refresh()->encounter_state, $stored->assessment, $stored->chief_complaint]);
+        $this->read([$impression], 4);
+        $this->assertNull($stored->refresh()->assessment);
+        $this->read([[...$impression, 'summary' => 'Synthetic corrected']], 6);
+        $this->assertSame('Synthetic corrected', PhrOfficeVisit::query()->sole()->assessment);
+    }
+
     public function test_an_older_visit_still_receives_the_new_records_that_reference_it(): void
     {
         $visit = ['resourceType' => 'Encounter', 'id' => 'visit', 'status' => 'finished', 'period' => ['start' => '2026-01-01T08:00:00Z']];

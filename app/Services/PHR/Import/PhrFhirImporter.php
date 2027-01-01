@@ -825,6 +825,15 @@ class PhrFhirImporter
     {
         $resourceType = (string) ($resource['resourceType'] ?? '');
         $externalId = self::externalId($resource, $fullUrl);
+        if ($resourceType === 'ClinicalImpression') {
+            $entry = PhrFhirImpressions::entry($resource, $fullUrl);
+            $visit = PhrFhirImpressions::visit($patient, $entry);
+            if ($visit !== null) {
+                return $visit->encounter_state === 'entered-in-error'
+                    ? new PhrImportResult(unchanged: 1)
+                    : $this->updateAssessment($patient, $visit, [$entry], false);
+            }
+        }
         $reason = $this->reasonToLeaveOut($resource);
         if ($reason !== null) {
             return $this->leaveOut($resource, $patient, $externalId, $reason, $position);
@@ -861,7 +870,7 @@ class PhrFhirImporter
                     $this->matchedVisits[$position] = $stored;
                 }
                 if ($impressions !== []) {
-                    return $this->updateAssessment($stored, $impressions);
+                    return $this->updateAssessment($patient, $stored, $impressions, true);
                 }
             }
 
@@ -1645,14 +1654,14 @@ class PhrFhirImporter
     }
 
     /**
-     * The Encounter was stale. Update only the folded assessment, retaining
+     * The Encounter was stale or absent. Update only the assessment, retaining
      * the locked visit's clinical fields, participants, and source version.
      *
      * @param  list<array<string, mixed>>  $impressions
      */
-    private function updateAssessment(PhrOfficeVisit $visit, array $impressions): PhrImportResult
+    private function updateAssessment(PhrPatient $patient, PhrOfficeVisit $visit, array $impressions, bool $olderEncounter): PhrImportResult
     {
-        $latest = PhrFhirImpressions::latest($visit, $impressions, true);
+        $latest = PhrFhirImpressions::latest($visit, $impressions, $olderEncounter);
         $raw = json_decode((string) $visit->raw_text, true);
         $encounter = $raw[0] ?? $raw;
         $retained = json_encode([$encounter, ...$latest], JSON_THROW_ON_ERROR);
@@ -1660,12 +1669,32 @@ class PhrFhirImporter
             return new PhrImportResult(unchanged: 1);
         }
 
-        $updated = $this->structuredImporter->upsertUnreviewed(PhrOfficeVisit::class, [
-            'patient_id' => $visit->patient_id, 'import_source' => 'fhir', 'external_id' => $visit->external_id,
-            'assessment' => $this->assessment(PhrFhirImpressions::active($latest), $visit->chief_complaint), 'raw_text' => $retained,
-        ]);
+        $active = PhrFhirImpressions::active($latest);
+        $before = PhrFhirImpressions::active(PhrFhirImpressions::latest($visit, []));
+        $complaint = $visit->chief_complaint === $this->complaint($encounter, $before)
+            ? $this->complaint($encounter, $active) : $visit->chief_complaint;
+        $changes = ['assessment' => $this->assessment($active, $complaint), 'chief_complaint' => $complaint, 'raw_text' => $retained];
+        $withdrawn = in_array('entered-in-error', array_column(array_column($impressions, 'resource'), 'status'), true);
+        $updated = $withdrawn
+            ? $this->structuredImporter->amendStored(PhrOfficeVisit::class, $patient, 'fhir', (string) $visit->external_id, static fn (Model $row): array => $changes)
+            : $this->structuredImporter->upsertUnreviewed(PhrOfficeVisit::class, [
+                'patient_id' => $visit->patient_id, 'import_source' => 'fhir', 'external_id' => $visit->external_id, ...$changes,
+            ]);
 
-        return $updated->wasChanged() ? new PhrImportResult(updated: 1) : new PhrImportResult(unchanged: 1);
+        return $updated?->wasChanged() ? new PhrImportResult(updated: 1) : new PhrImportResult(unchanged: 1);
+    }
+
+    /**
+     * @param  array<string, mixed>  $resource
+     * @param  list<array<string, mixed>>  $impressions
+     */
+    private function complaint(array $resource, array $impressions): ?string
+    {
+        $descriptions = array_values(array_filter(array_map(fn (array $impression): ?string => $this->text($impression['description'] ?? null), $impressions)));
+
+        return $this->codeableText(data_get($resource, 'reasonCode.0'))
+            ?? ($descriptions[0] ?? null)
+            ?? $this->text($resource['description'] ?? null);
     }
 
     /**
@@ -1682,10 +1711,7 @@ class PhrFhirImporter
         $retained = $impressions === [] ? $resource : [$resource, ...$impressions];
         $impressions = PhrFhirImpressions::active($impressions);
         $hospitalization = is_array($resource['hospitalization'] ?? null) ? $resource['hospitalization'] : [];
-        $descriptions = array_values(array_filter(array_map(fn (array $impression): ?string => $this->text($impression['description'] ?? null), $impressions)));
-        $complaint = $this->codeableText(data_get($resource, 'reasonCode.0'))
-            ?? ($descriptions[0] ?? null)
-            ?? $this->text($resource['description'] ?? null);
+        $complaint = $this->complaint($resource, $impressions);
         $participants = $this->encounterParticipants($resource);
         foreach ($careTeams as $careTeam) {
             $participants = PhrVisitParticipants::merge($participants, $this->careTeamMembers($careTeam));
