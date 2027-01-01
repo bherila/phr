@@ -28,40 +28,58 @@ final class PhrFhirLimitsAndWithdrawalExportTest extends TestCase
         $this->patient = PhrPatient::query()->findOrFail((int) $response->json('patient.id'));
     }
 
-    /** @return array<string, array{string, string, ?string, string}> */
+    /** @return array<string, array{0: string, 1: ?string, 2: ?string, 3: string, 4?: string}> */
     public static function limits(): array
     {
         return [
             'systolic only' => ['Systolic >200', 'mmHg', null, 'Systolic >200 mmHg'],
             'diastolic only' => ['Diastolic <50', 'mm[Hg]', 'mm[Hg]', 'Diastolic <50 mm[Hg]'],
             'both' => ['>200/>100', 'mmHg', 'mmHg', '>200/>100 mmHg'],
+            'pressure name only' => ['>200/>100', null, null, '>200/>100', 'BP'],
+            'UCUM pressure unit only' => ['>200/>100', 'mm[Hg]', 'mm[Hg]', '>200/>100 mm[Hg]', 'Presión arterial'],
+            'kilopascals only' => ['>26/>13', 'kPa', 'kPa', '>26/>13 kPa', 'Presión arterial'],
             'different units' => ['>=200 mmHg / >13.3 kPa', 'mmHg', 'kPa', '>=200 mmHg / >13.3 kPa'],
         ];
     }
 
     #[DataProvider('limits')]
-    public function test_pressure_limits_keep_their_units_and_never_become_measured_numbers(string $value, string $unit, ?string $secondUnit, string $expected): void
+    public function test_pressure_limits_keep_their_units_and_never_become_measured_numbers(string $value, ?string $unit, ?string $secondUnit, string $expected, string $name = 'Blood pressure'): void
     {
         PhrPatientVital::query()->create([
             'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'review_status' => PhrReviewStatus::CONFIRMED,
-            'vital_name' => 'Blood pressure', 'vital_date' => '2026-01-01', 'vital_value' => $value, 'unit' => $unit, 'secondary_unit' => $secondUnit,
+            'vital_name' => $name, 'vital_date' => '2026-01-01', 'vital_value' => $value, 'unit' => $unit, 'secondary_unit' => $secondUnit,
         ]);
         $bundle = $this->export();
-        $this->assertSame($expected, $bundle['entry'][1]['resource']['valueString']);
+        $observation = $bundle['entry'][1]['resource'];
+        $this->assertSame($expected, $observation['valueString']);
+        if (str_contains($value, '/')) {
+            $this->assertSame(['Systolic', 'Diastolic'], array_column(array_column($observation['component'], 'code'), 'text'));
+        }
 
         app(PhrFhirImporter::class)->importBundle($bundle, $this->patient, $this->owner->id);
         $read = PhrPatientVital::query()->where('import_source', 'fhir')->sole();
         $this->assertSame([$value, $unit, $secondUnit, null, null], [$read->vital_value, $read->unit, $read->secondary_unit, $read->value_numeric, $read->value_numeric_secondary]);
     }
 
-    public function test_unrelated_text_is_not_reinterpreted_as_a_pressure(): void
+    /** @return array<string, array{string, ?string, ?string}> */
+    public static function unrelatedRatios(): array
+    {
+        return [
+            'unitless' => ['>5/>2', null, null],
+            'both units present' => ['>5/>2', 'mg/L', 'mg/L'],
+            'conflicting units' => ['>5 mmHg / >2 mg/L', 'mmHg', 'mg/L'],
+        ];
+    }
+
+    #[DataProvider('unrelatedRatios')]
+    public function test_unrelated_text_is_not_reinterpreted_as_a_pressure(string $value, ?string $unit, ?string $secondUnit): void
     {
         PhrPatientVital::query()->create([
             'patient_id' => $this->patient->id, 'user_id' => $this->owner->id, 'review_status' => PhrReviewStatus::CONFIRMED,
-            'vital_name' => 'Synthetic ratio', 'vital_date' => '2026-01-01', 'vital_value' => '>5/>2', 'notes' => 'Private notes',
+            'vital_name' => 'Synthetic ratio', 'vital_date' => '2026-01-01', 'vital_value' => $value, 'unit' => $unit, 'secondary_unit' => $secondUnit, 'notes' => 'Private notes',
         ]);
         $observation = $this->export()['entry'][1]['resource'];
-        $this->assertSame('>5/>2', $observation['valueString']);
+        $this->assertSame($value, $observation['valueString']);
         $this->assertArrayNotHasKey('component', $observation);
         $this->assertArrayNotHasKey('note', $observation);
     }
