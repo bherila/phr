@@ -47,7 +47,7 @@ class PhrFhirImporter
     /** @var array<string, int> fullUrl, as written and without a `_history` version => entry position */
     private array $fullUrls = [];
 
-    /** @var array<string, int> `Type/id` => entry position, for relative references */
+    /** @var array<string, int|null> `Type/id` => unique entry position, or null if ambiguous */
     private array $typeIds = [];
 
     /** @var array<int, string> entry position => its fullUrl */
@@ -128,12 +128,8 @@ class PhrFhirImporter
         private PhrStructuredDataImporter $structuredImporter,
         private PhrEncounterLinks $encounterLinks,
         private PhrMedicationTransitionIntegrity $transitionIntegrity,
-        PhrDocumentRelations $relations,
-    ) {
-        // The same importer, so collectingWritten() sees the documents a DocumentReference
-        // becomes and linkEncounters() can put them on their encounter (#411).
-        $this->documentReferences = new PhrFhirDocumentReferences($structuredImporter, $relations);
-    }
+        private PhrDocumentRelations $relations,
+    ) {}
 
     public function importFile(string $path, PhrPatient $patient, int $actorUserId): PhrImportResult
     {
@@ -173,7 +169,10 @@ class PhrFhirImporter
         $result = new PhrImportResult;
         $bundleEntries = is_array($bundle['entry'] ?? null) ? $bundle['entry'] : [];
         $this->index($bundleEntries);
-        $index = $this->referenceIndex($bundle);
+        // A failed ZIP member can leave addenda waiting for targets. Its
+        // pending links belong to that bundle alone, even after rollback.
+        $this->documentReferences = new PhrFhirDocumentReferences($this->structuredImporter, $this->relations);
+        $index = $this->referenceIndex();
         $folded = $this->foldedImpressions();
         $written = [];
         $documentKeys = [];
@@ -227,7 +226,8 @@ class PhrFhirImporter
             });
             foreach ($written[$position] as $row) {
                 if ($row instanceof PhrDocument && $row->external_id !== null) {
-                    $documentKeys[self::externalId($entry['resource'], $fullUrl)] = $row->external_id;
+                    $local = self::externalId($entry['resource'], $fullUrl);
+                    $documentKeys[$local] = array_key_exists($local, $documentKeys) && $documentKeys[$local] !== $row->external_id ? null : $row->external_id;
                     if ($fullUrl !== null) {
                         $documentKeys[$fullUrl] = $row->external_id;
                     }
@@ -281,7 +281,7 @@ class PhrFhirImporter
             if ($medication === null) {
                 continue;
             }
-            foreach ($this->statedTransitions($resource, $medication, $written) as $transition) {
+            foreach ($this->statedTransitions($resource, $medication, $written, $position) as $transition) {
                 if ($transition === null || $this->transitionIntegrity->problems(new PhrMedicationTransition([...$transition, 'patient_id' => $patient->id])) !== []) {
                     $skipped++;
 
@@ -313,7 +313,7 @@ class PhrFhirImporter
      * @param  array<int, list<Model>>  $written
      * @return list<array<string, mixed>|null>
      */
-    private function statedTransitions(array $resource, PhrMedication $medication, array $written): array
+    private function statedTransitions(array $resource, PhrMedication $medication, array $written, int $position): array
     {
         $isRequest = ($resource['resourceType'] ?? null) === 'MedicationRequest';
         $stated = [];
@@ -329,9 +329,9 @@ class PhrFhirImporter
                     $parts[$part['url']] = $part;
                 }
             }
-            $visit = $this->writtenVisit($this->resolve($parts['encounter']['valueReference'] ?? null), $written);
+            $visit = $this->writtenVisit($this->resolve($parts['encounter']['valueReference'] ?? null, $position), $written);
             $homeReference = $parts['homeMedication']['valueReference'] ?? null;
-            $home = $isRequest ? ($homeReference === null ? null : $this->writtenMedication($this->resolve($homeReference), $written)) : $medication;
+            $home = $isRequest ? ($homeReference === null ? null : $this->writtenMedication($this->resolve($homeReference, $position), $written)) : $medication;
             if ($visit === null || ($homeReference !== null && $home === null)) {
                 $stated[] = null;
 
@@ -359,7 +359,7 @@ class PhrFhirImporter
         };
         $basedOn = is_array($resource['basedOn'] ?? null) && array_is_list($resource['basedOn']) ? $resource['basedOn'] : [];
         foreach ([$resource['priorPrescription'] ?? null, ...$basedOn] as $reference) {
-            $target = $this->resolve($reference);
+            $target = $this->resolve($reference, $position);
             if ($target === null || ($this->resources[$target]['resourceType'] ?? null) !== 'MedicationRequest') {
                 // A CarePlan or ServiceRequest it is based on is not a medication it carries on.
                 continue;
@@ -370,7 +370,7 @@ class PhrFhirImporter
             }
             $visits = [];
             foreach ($this->encounterReferences($resource) as $encounter) {
-                $visit = $this->writtenVisit($this->resolve($encounter), $written);
+                $visit = $this->writtenVisit($this->resolve($encounter, $position), $written);
                 if ($visit !== null) {
                     $visits[(int) $visit->id] = $visit;
                 }
@@ -557,7 +557,8 @@ class PhrFhirImporter
             }
             $id = $resource['id'] ?? null;
             if (is_string($id) && trim($id) !== '' && is_string($resource['resourceType'] ?? null)) {
-                $this->typeIds[$resource['resourceType'].'/'.trim($id)] ??= $position;
+                $local = $resource['resourceType'].'/'.trim($id);
+                $this->typeIds[$local] = array_key_exists($local, $this->typeIds) ? null : $position;
             }
         }
     }
@@ -697,7 +698,7 @@ class PhrFhirImporter
                 continue;
             }
             if (is_array($resource['encounter'] ?? null)) {
-                $named = $this->resolve($resource['encounter']);
+                $named = $this->resolve($resource['encounter'], $position);
                 $target = $named !== null && isset($encounters[$named]) ? $named : null;
             } else {
                 $within = array_keys(array_filter($encounters, fn (array $encounter): bool => $this->periodWithin($resource['period'] ?? null, $encounter['period'] ?? null)));
@@ -761,27 +762,13 @@ class PhrFhirImporter
         return $a[0]->getTimestamp() <=> $b[0]->getTimestamp();
     }
 
-    /**
-     * The bundle's resources by `Type/id` and by fullUrl, as PhrFhirDocumentReferences
-     * resolves a document's author and relatesTo (phr#409).
-     *
-     * @param  array<string, mixed>  $bundle
-     * @return array<string, array<string, mixed>>
-     */
-    private function referenceIndex(array $bundle): array
+    /** @return array<string, array<string, mixed>> */
+    private function referenceIndex(): array
     {
         $index = [];
-        foreach (is_array($bundle['entry'] ?? null) ? $bundle['entry'] : [] as $entry) {
-            $resource = is_array($entry) && is_array($entry['resource'] ?? null) ? $entry['resource'] : null;
-            if ($resource === null) {
-                continue;
-            }
-            $id = $resource['id'] ?? null;
-            if (is_string($id) && is_string($resource['resourceType'] ?? null)) {
-                $index[$resource['resourceType'].'/'.$id] = $resource;
-            }
-            if (is_string($entry['fullUrl'] ?? null) && $entry['fullUrl'] !== '') {
-                $index[$entry['fullUrl']] = $resource;
+        foreach ([...$this->typeIds, ...$this->fullUrls] as $key => $position) {
+            if ($position !== null) {
+                $index[$key] = $this->resources[$position];
             }
         }
 
@@ -800,7 +787,7 @@ class PhrFhirImporter
         $externalId = self::externalId($resource, $fullUrl);
         $reason = $this->reasonToLeaveOut($resource);
         if ($reason !== null) {
-            return $this->leaveOut($resource, $patient, $externalId, $reason);
+            return $this->leaveOut($resource, $patient, $externalId, $reason, $position);
         }
 
         $model = $resourceType === 'Observation' && $this->hasCategory($resource, 'vital-signs')
@@ -810,7 +797,7 @@ class PhrFhirImporter
         }
         $names = [];
         if ($model === PhrMedication::class) {
-            $record = $this->medicationRecord($resource, $externalId);
+            $record = $this->medicationRecord($resource, $externalId, $position);
             $names[] = $record['name'] ?? null;
             $this->adoptUnscoped($patient, $externalId, (string) $record['external_id']);
             $externalId = (string) $record['external_id'];
@@ -893,7 +880,7 @@ class PhrFhirImporter
                 'encounter_state' => null,
                 'raw_text' => json_encode($resource),
             ]], ['import_source' => 'fhir']),
-            'DocumentReference' => $this->documentReferences->import($resource, $index, $patient, $actorUserId, $externalId),
+            'DocumentReference' => $this->documentReferences->import($resource, $index, $patient, $actorUserId, $externalId, self::restfulBase($fullUrl)),
             default => new PhrImportResult(skipped: 1),
         };
     }
@@ -1000,7 +987,7 @@ class PhrFhirImporter
      *
      * @param  array<string, mixed>  $resource
      */
-    private function leaveOut(array $resource, PhrPatient $patient, string $externalId, string $reason): PhrImportResult
+    private function leaveOut(array $resource, PhrPatient $patient, string $externalId, string $reason, ?int $position = null): PhrImportResult
     {
         $this->leftOut[$reason] = ($this->leftOut[$reason] ?? 0) + 1;
         $type = (string) ($resource['resourceType'] ?? '');
@@ -1010,7 +997,7 @@ class PhrFhirImporter
             $externalId = $scoped;
         }
         $result = new PhrImportResult;
-        $names = [in_array($type, ['MedicationStatement', 'MedicationRequest'], true) ? $this->medicationRecord($resource, $externalId)['name'] ?? null : null];
+        $names = [in_array($type, ['MedicationStatement', 'MedicationRequest'], true) ? $this->medicationRecord($resource, $externalId, $position)['name'] ?? null : null];
         foreach (self::NOTED_MODELS[$type] ?? [] as $modelClass) {
             $identity = PhrFhirIdentity::resolve($modelClass, $patient, $externalId, $resource, $names, withdrawal: true);
             if ($identity->stored === null) {
@@ -1131,12 +1118,12 @@ class PhrFhirImporter
      */
     private function importMedication(array $resource, PhrPatient $patient, int $actorUserId, string $externalId, ?int $position): PhrImportResult
     {
-        $record = $this->medicationRecord($resource, $externalId);
+        $record = $this->medicationRecord($resource, $externalId, $position);
         // A statement's paired request (requests that pair are not read on their own).
         $paired = $position === null ? null : ($this->medicationPairs['request_of'][$position] ?? null);
         if ($paired !== null) {
             $request = $this->resources[$paired];
-            foreach ($this->medicationRecord($request, $this->externalId($request, $this->entryUrls[$paired] ?? null)) as $field => $value) {
+            foreach ($this->medicationRecord($request, $this->externalId($request, $this->entryUrls[$paired] ?? null), $paired) as $field => $value) {
                 if (in_array($field, ['external_id', 'raw_text', 'review_flags'], true) || ($record[$field] ?? null) !== null) {
                     continue;
                 }
@@ -1152,7 +1139,7 @@ class PhrFhirImporter
         $flagged = $position === null ? null : ($this->medicationPairs['flagged'][$position] ?? null);
         $counterpart = $flagged !== null
             ? $this->externalId($this->resources[$flagged], $this->entryUrls[$flagged] ?? null)
-            : ($paired === null ? $this->storedCounterpart($patient, $resource, $record) : null);
+            : ($paired === null ? $this->storedCounterpart($patient, $resource, $record, $position) : null);
         $record['review_flags'] = $counterpart === null ? null : [[
             'code' => 'possible_duplicate',
             'message' => 'May be the same home medication as another imported medication ('.$counterpart.'). Keep one and reject the other.',
@@ -1166,13 +1153,13 @@ class PhrFhirImporter
      * @param  array<string, mixed>  $resource
      * @return array<string, mixed>
      */
-    private function medicationRecord(array $resource, string $externalId): array
+    private function medicationRecord(array $resource, string $externalId, ?int $position): array
     {
         $isRequest = ($resource['resourceType'] ?? null) === 'MedicationRequest';
         $category = PhrMedicationCategory::fromFhir($resource['category'] ?? null);
         $dosage = data_get($resource, $isRequest ? 'dosageInstruction.0' : 'dosage.0');
         $dosage = is_array($dosage) ? $dosage : [];
-        $concept = $this->medicationConcept($resource);
+        $concept = $this->medicationConcept($resource, $position);
         $status = $resource['status'] ?? null;
 
         if ($isRequest) {
@@ -1228,7 +1215,7 @@ class PhrFhirImporter
      *
      * @param  array<string, mixed>  $resource
      */
-    private function medicationConcept(array $resource): mixed
+    private function medicationConcept(array $resource, ?int $position): mixed
     {
         if (is_array($resource['medicationCodeableConcept'] ?? null)) {
             return $resource['medicationCodeableConcept'];
@@ -1241,7 +1228,7 @@ class PhrFhirImporter
                 }
             }
         }
-        $resolved = $this->resolve($resource['medicationReference'] ?? null);
+        $resolved = $this->resolve($resource['medicationReference'] ?? null, $position);
 
         return $resolved === null ? null : ($this->resources[$resolved]['code'] ?? null);
     }
@@ -1304,7 +1291,7 @@ class PhrFhirImporter
 
         $codes = [];
         foreach ([...$statements, ...$requests] as $position) {
-            $codes[$position] = $this->codeForSystem($this->medicationConcept($this->resources[$position]), 'rxnorm');
+            $codes[$position] = $this->codeForSystem($this->medicationConcept($this->resources[$position], $position), 'rxnorm');
         }
         // Of these positions, those whose RxNorm code is this one.
         $sharing = static fn (array $positions, ?string $code): array => $code === null ? [] : array_values(array_filter($positions, static fn (int $position): bool => $codes[$position] === $code));
@@ -1318,8 +1305,8 @@ class PhrFhirImporter
 
                 continue;
             }
-            $name = $this->comparableName($this->resources[$request]);
-            $named = $name === null ? [] : array_values(array_filter($statements, fn (int $statement): bool => $this->comparableName($this->resources[$statement]) === $name));
+            $name = $this->comparableName($this->resources[$request], $request);
+            $named = $name === null ? [] : array_values(array_filter($statements, fn (int $statement): bool => $this->comparableName($this->resources[$statement], $statement) === $name));
             if (($maybe = $coded[0] ?? $sharing($statements, $codes[$request])[0] ?? $named[0] ?? null) !== null) {
                 $pairs['flagged'][$request] = $maybe;
             }
@@ -1334,7 +1321,7 @@ class PhrFhirImporter
         $resource = $this->resources[$statement];
         foreach (['basedOn', 'derivedFrom'] as $field) {
             foreach (is_array($resource[$field] ?? null) ? $resource[$field] : [] as $reference) {
-                if ($this->resolve($reference) === $request) {
+                if ($this->resolve($reference, $statement) === $request) {
                     return true;
                 }
             }
@@ -1346,9 +1333,9 @@ class PhrFhirImporter
     /**
      * @param  array<string, mixed>  $resource
      */
-    private function comparableName(array $resource): ?string
+    private function comparableName(array $resource, ?int $position): ?string
     {
-        $name = $this->codeableText($this->medicationConcept($resource)) ?? $this->text(data_get($resource, 'medicationReference.display'));
+        $name = $this->codeableText($this->medicationConcept($resource, $position)) ?? $this->text(data_get($resource, 'medicationReference.display'));
 
         return $name === null ? null : mb_strtolower((string) preg_replace('/\s+/', ' ', $name));
     }
@@ -1361,9 +1348,9 @@ class PhrFhirImporter
      * @param  array<string, mixed>  $resource
      * @param  array<string, mixed>  $record
      */
-    private function storedCounterpart(PhrPatient $patient, array $resource, array $record): ?string
+    private function storedCounterpart(PhrPatient $patient, array $resource, array $record, ?int $position): ?string
     {
-        $name = $this->comparableName($resource);
+        $name = $this->comparableName($resource, $position);
         if ($name === null || ! PhrMedicationCategory::isHomeList($record['category'] ?? null)) {
             return null;
         }

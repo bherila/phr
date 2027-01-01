@@ -42,7 +42,7 @@ final class PhrFhirDocumentReferences
 
     private const string IMPORT_SOURCE = 'fhir';
 
-    /** @var list<array{document: string, relation: string, reference: string, target: string|null}> */
+    /** @var list<array{document: string, relation: string, reference: string, lookup: string}> */
     private array $pendingRelations = [];
 
     public function __construct(
@@ -54,13 +54,13 @@ final class PhrFhirDocumentReferences
      * @param  array<string, mixed>  $resource
      * @param  array<string, array<string, mixed>>  $index  the bundle's resources, by `Type/id` and fullUrl
      */
-    public function import(array $resource, array $index, PhrPatient $patient, int $actorUserId, ?string $externalId): PhrImportResult
+    public function import(array $resource, array $index, PhrPatient $patient, int $actorUserId, ?string $externalId, ?string $base = null): PhrImportResult
     {
         $type = is_array($resource['type'] ?? null) ? $resource['type'] : [];
         $loinc = PhrClinicalNote::loinc($this->codeForSystem($type, PhrClinicalNote::LOINC_SYSTEM));
         $attachment = is_array(data_get($resource, 'content.0.attachment')) ? data_get($resource, 'content.0.attachment') : [];
-        [$authorName, $authorRole] = $this->person($resource['author'][0] ?? null, $resource, $index);
-        [$cosigner] = $this->person($resource['authenticator'] ?? null, $resource, $index);
+        [$authorName, $authorRole] = $this->person($resource['author'][0] ?? null, $resource, $index, $base);
+        [$cosigner] = $this->person($resource['authenticator'] ?? null, $resource, $index, $base);
         $docStatus = PhrClinicalNote::docStatus($resource['docStatus'] ?? null);
         $creation = $this->string(data_get($resource, 'content.0.attachment.creation'));
         $date = $this->string($resource['date'] ?? null);
@@ -100,7 +100,10 @@ final class PhrFhirDocumentReferences
             $reference = is_array($relation) ? $this->string(data_get($relation, 'target.reference')) : null;
             if ($externalId !== null && $code !== null && $reference !== null) {
                 // One relation per document: the first PHR keeps.
-                $this->pendingRelations[] = ['document' => $externalId, 'relation' => $code, 'reference' => $reference, 'target' => $this->referencedExternalId($reference, $index)];
+                $this->pendingRelations[] = [
+                    'document' => $externalId, 'relation' => $code, 'reference' => $reference,
+                    'lookup' => self::lookup($reference, $index, $base),
+                ];
 
                 break;
             }
@@ -114,7 +117,7 @@ final class PhrFhirDocumentReferences
      * then resolve kept references a document read now answers.
      *
      * @param  array<string, array<string, mixed>>  $index
-     * @param  array<string, string>  $documentKeys  the actual keys chosen for this bundle, including siblings with the same local id
+     * @param  array<string, string|null>  $documentKeys  the actual keys chosen for this bundle, including siblings with the same local id
      */
     public function linkRelations(PhrPatient $patient, array $index, array $documentKeys = []): void
     {
@@ -125,7 +128,7 @@ final class PhrFhirDocumentReferences
             if (! $document instanceof PhrDocument) {
                 continue;
             }
-            $targetKey = $documentKeys[$relation['reference']] ?? $relation['target'];
+            $targetKey = $this->referencedExternalId($relation['lookup'], $index, $documentKeys);
             $target = $targetKey === null ? null : $this->document($patient, $targetKey);
             $changed = $this->relations->setFromSource($document, $relation['relation'], $relation['reference'], $target?->id);
             if ($changed) {
@@ -138,7 +141,18 @@ final class PhrFhirDocumentReferences
                 }
             }
         }
-        $this->relations->resolvePending((int) $patient->id, self::IMPORT_SOURCE, fn (string $reference): ?string => $documentKeys[$reference] ?? $this->referencedExternalId($reference, $index));
+        $this->relations->resolvePending((int) $patient->id, self::IMPORT_SOURCE, fn (string $reference): ?string => $this->referencedExternalId($reference, $index, $documentKeys));
+    }
+
+    /**
+     * Keep the exact reference for review, but look it up on the referring
+     * server first. An absolute reference already states its server.
+     *
+     * @param  array<string, array<string, mixed>>  $index
+     */
+    private static function lookup(string $reference, array $index, ?string $base): string
+    {
+        return $base !== null && isset($index[$base.$reference]) ? $base.$reference : $reference;
     }
 
     private function document(PhrPatient $patient, string $externalId): ?PhrDocument
@@ -159,9 +173,15 @@ final class PhrFhirDocumentReferences
      *   a document read earlier without an id is found by it.
      *
      * @param  array<string, array<string, mixed>>  $index
+     * @param  array<string, string|null>  $documentKeys
      */
-    private function referencedExternalId(string $reference, array $index): ?string
+    private function referencedExternalId(string $reference, array $index, array $documentKeys): ?string
     {
+        // A null key is ambiguous. Never fall through to the historical base
+        // row when the bundle gave the same local id to several documents.
+        if (array_key_exists($reference, $documentKeys)) {
+            return $documentKeys[$reference];
+        }
         $resource = $index[$reference] ?? null;
         if (is_array($resource)) {
             return ($resource['resourceType'] ?? null) === 'DocumentReference' ? PhrFhirImporter::externalId($resource, $reference) : null;
@@ -225,13 +245,13 @@ final class PhrFhirDocumentReferences
      * @param  array<string, array<string, mixed>>  $index
      * @return array{0: string|null, 1: string|null}
      */
-    private function person(mixed $reference, array $resource, array $index): array
+    private function person(mixed $reference, array $resource, array $index, ?string $base): array
     {
         if (! is_array($reference)) {
             return [null, null];
         }
         $display = $this->string($reference['display'] ?? null);
-        $target = $this->resolve($this->string($reference['reference'] ?? null), $resource, $index);
+        $target = $this->resolve($this->string($reference['reference'] ?? null), $resource, $index, $base);
         if ($target === null) {
             return [$this->bounded($display), null];
         }
@@ -239,7 +259,7 @@ final class PhrFhirDocumentReferences
         if (($target['resourceType'] ?? null) === 'PractitionerRole') {
             $role = $this->codeableText($target['code'][0] ?? null) ?? $this->codeableText($target['specialty'][0] ?? null);
             $practitioner = is_array($target['practitioner'] ?? null) ? $target['practitioner'] : [];
-            $resolved = $this->resolve($this->string($practitioner['reference'] ?? null), $resource, $index);
+            $resolved = $this->resolve($this->string($practitioner['reference'] ?? null), $resource, $index, $base);
             $name = ($resolved === null ? null : $this->humanName($resolved)) ?? $this->string($practitioner['display'] ?? null) ?? $display;
 
             return [$this->bounded($name), $this->bounded($role)];
@@ -253,7 +273,7 @@ final class PhrFhirDocumentReferences
      * @param  array<string, array<string, mixed>>  $index
      * @return array<string, mixed>|null
      */
-    private function resolve(?string $reference, array $resource, array $index): ?array
+    private function resolve(?string $reference, array $resource, array $index, ?string $base): ?array
     {
         if ($reference === null) {
             return null;
@@ -268,7 +288,7 @@ final class PhrFhirDocumentReferences
             return null;
         }
 
-        return is_array($index[$reference] ?? null) ? $index[$reference] : null;
+        return $index[self::lookup($reference, $index, $base)] ?? null;
     }
 
     /** @param array<string, mixed> $resource */
